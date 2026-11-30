@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import asyncio
 import base64
-import hashlib
 import logging
 import re
 from datetime import datetime, timedelta
@@ -11,7 +10,7 @@ from typing import Any, Dict, List, Optional
 
 import aiohttp
 
-from .const import API_BASE_URL, CALLS_URL, LOGIN_URL, SALT_URL
+from .const import API_BASE_URL, CALLS_URL, LOGIN_URL
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -40,92 +39,17 @@ class SchulmanagerAPI:
     async def authenticate(self, *, institution_id: Optional[int] = None) -> None:
         """Authenticate with the API. Pass institution_id to select a school when required."""
         try:
-            # Get salt (pass institution_id for multi-school accounts)
-            salt = await self._get_salt(institution_id=institution_id)
-            
-            # Generate salted hash
-            salted_hash = self._generate_salted_hash(self.password, salt)
-            
-            # Login
-            await self._login(salted_hash, institution_id=institution_id)
-            
+            await self._login(institution_id=institution_id)
+
         except Exception as e:
             _LOGGER.error("Authentication failed: %s", e)
             raise SchulmanagerAPIError(f"Authentication failed: {e}") from e
 
-    async def _get_salt(self, *, institution_id: Optional[int] = None) -> str:
-        """Get salt for password hashing. Pass institution_id for multi-school accounts."""
-        payload = {
-            "emailOrUsername": self.email,
-            "mobileApp": False,
-            "institutionId": institution_id
-        }
-        
-        _LOGGER.debug("🧂 Requesting salt from: %s", SALT_URL)
-        _LOGGER.debug("🧂 Salt request payload: %s", payload)
-        
-        async with self.session.post(SALT_URL, json=payload) as response:
-            _LOGGER.debug("🧂 Salt response status: %d", response.status)
-            
-            if response.status != 200:
-                error_text = await response.text()
-                _LOGGER.error("❌ Salt request failed: %d - %s", response.status, error_text)
-                raise SchulmanagerAPIError(f"Failed to get salt: {response.status}")
-            
-            try:
-                data = await response.json()
-                _LOGGER.debug("🧂 Salt response JSON: %s", data)
-                # Handle both string response and object response
-                if isinstance(data, str):
-                    salt = data
-                else:
-                    salt = data.get("salt")
-            except Exception as e:
-                _LOGGER.debug("🧂 Salt response not JSON, trying as text: %s", e)
-                # If JSON parsing fails, try text
-                salt = await response.text()
-                _LOGGER.debug("🧂 Salt response text: %s", salt[:50] + "..." if len(salt) > 50 else salt)
-            
-            if not salt:
-                _LOGGER.error("❌ No salt received in response")
-                raise SchulmanagerAPIError("No salt received")
-            
-            _LOGGER.debug("✅ Salt received: %s characters", len(salt))
-            return salt
-
-    def _generate_salted_hash(self, password: str, salt: str) -> str:
-        """
-        Generate salted hash using PBKDF2-SHA512
-        Basierend auf der JavaScript-Implementierung:
-        - PBKDF2 mit SHA-512
-        - 512 Bytes Output (4096 Bits) = 1024 Hex-Zeichen
-        - Salt als UTF-8 encodiert (nicht Hex!)
-        - 99999 Iterationen
-        """
-        try:
-            # Password als bytes (binary)
-            password_bytes = password.encode('utf-8')
-            
-            # Salt als UTF-8 encodiert (WICHTIG: nicht hex!)
-            salt_bytes = salt.encode('utf-8')
-            
-            # PBKDF2 mit SHA-512, 512 Bytes Output, 99999 Iterationen
-            hash_bytes = hashlib.pbkdf2_hmac('sha512', password_bytes, salt_bytes, 99999, dklen=512)
-            
-            # Convert to hex (1024 characters)
-            hash_hex = hash_bytes.hex()
-            
-            return hash_hex
-            
-        except Exception as e:
-            raise SchulmanagerAPIError(f"Hash generation failed: {e}") from e
-
-    async def _login(self, salted_hash: str, *, institution_id: Optional[int] = None) -> None:
-        """Login with salted hash."""
+    async def _login(self, *, institution_id: Optional[int] = None) -> None:
+        """Login with the configured password over HTTPS."""
         payload = {
             "emailOrUsername": self.email,
             "password": self.password,
-            "hash": salted_hash,
             "mobileApp": False,
             "institutionId": institution_id,
         }
