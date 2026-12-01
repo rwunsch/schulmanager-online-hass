@@ -262,19 +262,70 @@ class APIMaintenanceTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_real_authentication_and_multi_school_login_paths(self):
         client = api_module.SchulmanagerAPI("synthetic-user", "synthetic-password", Session(replies=[
-            Response(data={"salt": "synthetic-salt"}),
             Response(data={"jwt": "synthetic-token", "user": {"institutionId": 42}}),
         ]))
-        client._generate_salted_hash = Mock(return_value="synthetic-hash")
         await client.authenticate(institution_id=42)
         self.assertEqual(client.token, "synthetic-token")
         self.assertEqual(client.institution_id, 42)
         self.assertGreater(client.token_expires, datetime.now())
-        self.assertEqual([p[1]["json"]["institutionId"] for p in client.session.posts], [42, 42])
+        self.assertEqual(client.session.posts, [(api_module.LOGIN_URL, {"json": {
+            "emailOrUsername": "synthetic-user", "password": "synthetic-password",
+            "mobileApp": False, "institutionId": 42,
+        }})])
         client.session = Session(replies=[Response(data={"multipleAccounts": [{"id": 42}, {"id": 43}]})])
-        await client._login("synthetic-hash")
+        await client.authenticate()
         self.assertIsNone(client.token)
         self.assertEqual(len(client.get_multiple_accounts()), 2)
+        self.assertEqual(len(client.session.posts), 1)
+        self.assertIsNone(client.session.posts[0][1]["json"]["institutionId"])
+
+    async def test_single_school_login_and_expired_token_use_direct_login(self):
+        session = Session(replies=[
+            Response(data={"jwt": "first-token", "user": {"institutionId": 42}}),
+            Response(data={"token": "renewed-token", "user": {"institutionId": 42}}),
+        ])
+        client = api_module.SchulmanagerAPI("synthetic-user", "synthetic-password", session)
+        await client.authenticate()
+        self.assertEqual(client.institution_id, 42)
+        client.token_expires = datetime.now() - timedelta(seconds=1)
+        await client._ensure_authenticated()
+        self.assertEqual(client.token, "renewed-token")
+        self.assertEqual([url for url, _ in session.posts], [api_module.LOGIN_URL] * 2)
+        self.assertEqual([p[1]["json"]["institutionId"] for p in session.posts], [None, 42])
+        self.assertTrue(all("hash" not in p[1]["json"] for p in session.posts))
+
+    async def test_login_failures_are_bounded_and_do_not_log_credentials(self):
+        for reply in (Response(status=401), Response(status=403), Response(status=429),
+                      Response(status=500), Response(data={})):
+            with self.subTest(status=reply.status):
+                session = Session(replies=[reply])
+                client = api_module.SchulmanagerAPI("private-email", "private-password", session)
+                with self.assertLogs(api_module._LOGGER, "ERROR") as logs:
+                    with self.assertRaises(api_module.SchulmanagerAPIError) as err:
+                        await client.authenticate(institution_id=42)
+                self.assertEqual(len(session.posts), 1)
+                self.assertIsNone(client.token)
+                self.assertNotIn("private", str(err.exception) + " ".join(logs.output))
+
+    async def test_api_auth_rejection_reauthenticates_with_new_login_protocol(self):
+        success = {"results": [{"status": 200, "data": []}]}
+        session = Session(replies=[
+            Response(data={"jwt": "initial-token", "user": {"institutionId": 42}}),
+            Response(status=401, data={}),
+            Response(data={"jwt": "refreshed-token", "user": {"institutionId": 42}}),
+            Response(data=success),
+        ])
+        client = api_module.SchulmanagerAPI("synthetic-user", "synthetic-password", session)
+        client._detect_bundle_version = AsyncMock(return_value=VERSION)
+        await client.authenticate(institution_id=42)
+        with self.assertLogs(api_module._LOGGER, "WARNING"):
+            self.assertEqual(await client._make_api_call([]), success)
+        self.assertEqual([url for url, _ in session.posts], [
+            api_module.LOGIN_URL, api_module.CALLS_URL,
+            api_module.LOGIN_URL, api_module.CALLS_URL,
+        ])
+        self.assertEqual(session.posts[2][1]["json"]["institutionId"], 42)
+        self.assertEqual(session.posts[3][1]["headers"]["Authorization"], "Bearer refreshed-token")
 
     async def test_schedule_cannot_add_a_second_nested_retry_budget(self):
         client = self.client([Response(status=401, data={}), Response(data={"results": [{"status": 403}]})])
