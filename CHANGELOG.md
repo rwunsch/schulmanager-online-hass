@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.3.2
+
+- Restore authentication after Schulmanager removed `/api/get-salt` (HTTP 404). Match the current web application's direct HTTPS `/api/login` request and remove the obsolete salt/hash step.
+- Preserve school selection, existing credentials and the bounded authentication-refresh retry. No account reconfiguration is required.
+- Add regressions for direct login, school selection, token renewal, login failures and reauthentication after an API rejection.
+
 ## 1.3.1
 
 - Register student devices with `via_device_id` and config-entry-scoped identifier lookups. Preserve existing IDs, aliases and user metadata; do not automatically delete or merge ambiguous legacy devices.
