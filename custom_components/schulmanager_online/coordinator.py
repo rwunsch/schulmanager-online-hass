@@ -29,6 +29,7 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
         self.options = options
         self.students: List[Dict[str, Any]] = []
         self.previous_data: Dict[str, Any] = {}  # For change detection
+        self._current_class_hours: List[Dict[str, Any]] = []
         self._initial_refresh_done = False
         self._seen_homework: set = set()
         self._seen_grades: set = set()
@@ -111,6 +112,9 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
                         _LOGGER.warning(f"Failed to fetch class hours: {e}")
                         data["class_hours"] = []
                     
+                    # Use this student's freshly fetched grid, not the previous refresh.
+                    self._current_class_hours = data.get("class_hours", [])
+
                     # Process regular schedule data
                     processed_schedule = self._process_schedule_data(schedule_data)
                     
@@ -400,14 +404,12 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
         except (ValueError, TypeError):
             hour_number = 1
         
-        # Get class hours from API data
-        if self.data and "class_hours" in self.data:
-            class_hours = self.data["class_hours"]
-            for class_hour in class_hours:
-                if str(class_hour.get("number", "")) == str(hour_number):
-                    start_time = class_hour.get("from", "08:00:00")
-                    end_time = class_hour.get("until", "08:45:00")
-                    return start_time, end_time
+        # Use the class hours fetched for the schedule currently being processed.
+        for class_hour in self._current_class_hours:
+            if str(class_hour.get("number", "")) == str(hour_number):
+                start_time = class_hour.get("from", "08:00:00")
+                end_time = class_hour.get("until", "08:45:00")
+                return start_time, end_time
         
         # Fallback to default times if API data not available (should not happen)
         default_times = {
