@@ -10,6 +10,7 @@
 | [Homework and grade events](Integration_Events.md) | Event payloads, refresh behavior and notification automations |
 | [Bundled timetable card](Custom_Card_Documentation.md) | Implemented views, legacy entity discovery and limits; distinct from the extended dashboard |
 | [Calendar 1.2.2 verification](Calendar_Fix_2026-10-22.md) | Missing-subject/unnumbered-lesson fixes, tests, backup, deployment and live acceptance |
+| [Login repair 1.3.2](Login_Fix_2026-12.md) | Removed salt endpoint, current login protocol, regression and isolated live checks |
 | [Changelog](../CHANGELOG.md) | Release history |
 
 The current user guides distinguish the integration from separately configured

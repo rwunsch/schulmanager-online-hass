@@ -32,7 +32,6 @@ PLATFORMS: Final = [Platform.SENSOR, Platform.CALENDAR, Platform.BUTTON, Platfor
 # API Configuration
 API_BASE_URL: Final = "https://login.schulmanager-online.de"
 LOGIN_URL: Final = f"{API_BASE_URL}/api/login"
-SALT_URL: Final = f"{API_BASE_URL}/api/get-salt"
 CALLS_URL: Final = f"{API_BASE_URL}/api/calls"
 
 # Token and session management
