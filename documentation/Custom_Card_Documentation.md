@@ -53,4 +53,7 @@ For a dependable display with current entities, standard HA calendar/entities
 cards can consume the integration directly. The separate extended dashboard
 uses explicit sensor attributes and separately configured calendar helpers.
 
+For copyable examples based on explicit entity IDs and standard HA cards, see
+the [dashboard gallery](dashboard-gallery/README.md).
+
 [Back to README](../README.md)

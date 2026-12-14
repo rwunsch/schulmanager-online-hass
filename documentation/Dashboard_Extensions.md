@@ -5,6 +5,10 @@ lessons (Zusatzunterricht), hiding periods and replacing lessons with school
 events. Their behavior was checked against the local dashboard and the active
 HA calendar-bridge/helper templates for release 1.3.0.
 
+For a separate copyable example using only built-in HA cards, see the
+[dashboard gallery](dashboard-gallery/README.md). It includes a test package
+with fictional data and a day-only calendar-rule example.
+
 ## Components and prerequisites
 
 The Python integration provides timetable and exam sensors plus generated

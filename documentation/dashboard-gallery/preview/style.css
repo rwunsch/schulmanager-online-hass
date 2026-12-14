@@ -1,0 +1,44 @@
+:root {
+  color-scheme: light;
+  font: 16px/1.5 system-ui, sans-serif;
+  color: #172539;
+  background: #eaf1f8;
+}
+* { box-sizing: border-box; }
+body { margin: 0; }
+main { width: min(950px, 100%); margin: auto; padding: 28px clamp(14px, 3vw, 36px) 20px; }
+header {
+  background: linear-gradient(120deg, #102740, #194c69);
+  color: #fff;
+  border-radius: 22px;
+  padding: clamp(18px, 3vw, 30px);
+  margin: 0 0 20px;
+}
+.eyebrow, .kicker, footer, .date span {
+  font-size: .73rem; font-weight: 750; letter-spacing: .13em;
+}
+.eyebrow { display: flex; justify-content: space-between; align-items: center; gap: .6rem; }
+.tag { background: #d7fdeb; color: #14463a; padding: 4px 10px; border-radius: 20px; white-space: nowrap; }
+.hero { display: flex; gap: 16px; justify-content: space-between; align-items: center; margin: 16px 0 0; }
+.kicker { color: #a2edda; margin: 0 0 2px; }
+h1 { font-size: clamp(1.75rem, 5vw, 2.8rem); margin: 0; line-height: 1.12; letter-spacing: -.04em; }
+.subtitle { margin: 7px 0 0; color: #e0edf5; }
+.identity { margin: 13px 0 0; color: #e0edf5; font-size: .84rem; }
+.identity span { padding: 0 .4em; }
+.date { background: #ffffff17; padding: 8px 14px; border-radius: 12px; text-align: center; flex: none; }
+.date b { display: block; font-size: 1.8rem; line-height: 1.1; }
+.date span { white-space: nowrap; font-size: .62rem; }
+section {
+  background: #fff; padding: 16px clamp(12px, 2.5vw, 23px) 20px; border-radius: 16px;
+  border: 1px solid #d5e0ec; margin-bottom: 12px;
+}
+h2 { margin: 0 0 8px; font-size: clamp(1.08rem, 3vw, 1.3rem); letter-spacing: -.02em; }
+.table-wrap { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-size: .91rem; line-height: 1.48; }
+th, td { padding: .48rem .6rem; text-align: left; vertical-align: top; }
+th { background: #eaf1f8; color: #294c69; }
+td { border-bottom: 1px solid #e8eff5; }
+tr:nth-child(even) td { background: #f7fafc; }
+section p { margin: 6px 0 10px; font-size: .9rem; }
+footer { color: #455e75; font-size: .68rem; padding: 4px 1px 0; }
+@media (max-width: 500px) { .date { display: none; } th, td { padding: .35rem; } }
