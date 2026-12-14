@@ -1,0 +1,65 @@
+# Contents of a HA package, not the dashboard editor.
+# Replace calendar.example_school_overrides in all three listed places.
+template:
+  - triggers:
+      - trigger: homeassistant
+        event: start
+      - trigger: time_pattern
+        minutes: "/15"
+      - trigger: state
+        entity_id: calendar.example_school_overrides
+    actions:
+      - action: calendar.get_events
+        target:
+          entity_id: calendar.example_school_overrides
+        data:
+          start_date_time: "{{ today_at('00:00') }}"
+          end_date_time: "{{ today_at('00:00') + timedelta(days=1) }}"
+        response_variable: agenda
+        continue_on_error: true
+      - variables:
+          calendar_id: calendar.example_school_overrides
+          result: "{{ (agenda | default({})).get(calendar_id) }}"
+    sensor:
+      - name: Schulmanager Gallery Calendar Rules
+        unique_id: schulmanager_gallery_calendar_rules
+        default_entity_id: sensor.schulmanager_gallery_calendar_rules
+        state: "{{ 'ready' if result is mapping and 'events' in result else 'unavailable' }}"
+        attributes:
+          date: "{{ now().date().isoformat() }}"
+          rules: |-
+            {% set ns = namespace(rules=[]) %}
+            {% if result is mapping %}
+              {% for event in result.get('events', []) | sort(attribute='start') %}
+                {# All-day entries have date-only start/end, so skip them. #}
+                {% set start = as_datetime(event.start, none) if event.start | length > 10 else none %}
+                {% set end = as_datetime(event.end, none) if event.end | length > 10 else none %}
+                {% if start and end and end > start and as_local(start).date() == now().date() and as_local(end).date() == now().date() %}
+                  {% set fields = namespace(action='add', period='', room=event.location | default('', true), teacher='') %}
+                  {% for line in (event.description | default('', true)).splitlines() if ':' in line %}
+                    {% set key, value = line.split(':', 1) %}
+                    {% set key = key | trim | lower %}
+                    {% set value = value | trim %}
+                    {% if key in ['action', 'aktion'] %}{% set fields.action = value | lower %}
+                    {% elif key in ['class hour', 'stunde', 'schulstunde'] %}{% set fields.period = value %}
+                    {% elif key in ['room', 'raum'] %}{% set fields.room = value %}
+                    {% elif key in ['teacher', 'lehrer'] %}{% set fields.teacher = value %}
+                    {% endif %}
+                  {% endfor %}
+                  {% set bounds = fields.period.split('-') %}
+                  {% set first = bounds[0] | trim | int(0) %}
+                  {% set last = bounds[-1] | trim | int(0) %}
+                  {% set valid_period = bounds | count <= 2 and 0 < first <= last <= 99 %}
+                  {% if fields.action == 'add' or (fields.action in ['hide', 'replace'] and valid_period) %}
+                    {% set ns.rules = ns.rules + [{
+                      'action': fields.action, 'first': first if valid_period else 0, 'last': last if valid_period else 0,
+                      'title': event.summary | default('Zusatztermin', true),
+                      'room': fields.room, 'teacher': fields.teacher,
+                      'time': as_local(start).strftime('%H:%M') ~ '–' ~ as_local(end).strftime('%H:%M'),
+                      'start': as_local(start).strftime('%H:%M')
+                    }] %}
+                  {% endif %}
+                {% endif %}
+              {% endfor %}
+            {% endif %}
+            {{ ns.rules }}
