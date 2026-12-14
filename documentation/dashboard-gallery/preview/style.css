@@ -42,3 +42,8 @@ tr:nth-child(even) td { background: #f7fafc; }
 section p { margin: 6px 0 10px; font-size: .9rem; }
 footer { color: #455e75; font-size: .68rem; padding: 4px 1px 0; }
 @media (max-width: 500px) { .date { display: none; } th, td { padding: .35rem; } }
+
+.badges { list-style: none; display: flex; flex-wrap: wrap; gap: .55rem; padding: 0; margin: .7rem 0 0; }
+.badges li { background: #ecf2f7; border-radius: 1.4rem; border-inline-start: .25rem solid var(--badge-color); padding: .5rem .85rem; }
+.badges span { display: block; color: #425b71; font-size: .79rem; }
+.badges strong { display: block; font-size: .9rem; }

@@ -28,6 +28,8 @@ BREAKDOWN = (
     ("02-day-and-week.yaml", "02-tagesplan", 0, "02", "Tagesplan mit Änderungen", "Vertretung, Ausfall und Prüfung direkt am betroffenen Eintrag."),
     ("02-day-and-week.yaml", "02-wochenplan", 1, "02", "Die Schulwoche", "Fünf Tage im Überblick – mit Schultermin und unnummerierter AG."),
     ("03-calendar-overrides.yaml", "03-kalenderregeln", 0, "03", "Platz für eigene Termine", "Projekttag, ausgeblendete Stunde und eine zusätzliche AG."),
+    ("04-badges.yaml", "04-badges", 0, "04", "Schulstatus als Badges", "Fünf Kennzahlen aus dem Stundenplan, direkt oben im Dashboard."),
+    ("05-week-grid.yaml", "05-wochentafel", 0, "05", "Die ganze Woche als Tafel", "Montag bis Freitag, mit Zeiten, Räumen, Änderungen und Prüfungen."),
 )
 
 
@@ -52,27 +54,37 @@ def demo_fixture():
         lesson(DEMO_DAY, 4, "10:50-11:35", "Biologie", "D-305", "Demo-Lehrkraft C"),
         lesson(DEMO_DAY, 5, "11:45-12:30", "Kunst", "D-011", "Demo-Lehrkraft D"),
     ]
+    today.append(lesson(DEMO_DAY, 6, "12:45-13:25", "Technik", "D-207", "Demo E"))
     week = list(today)
+    times = ("08:10-08:55", "09:00-09:45", "10:00-10:45", "10:50-11:35", "11:45-12:30", "12:45-13:25")
     for offset, subjects in enumerate([
-        ("Deutsch", "Physik", "Musik"),
-        ("Mathematik", "Englisch", "Geschichte"),
-        ("Deutsch", "Geografie", "Kunst"),
-        ("Medienwerkstatt", "Mathematik", "Französisch"),
+        ("Deutsch", "Physik", "Informatik", "Geografie", "Sport", "Geschichte"),
+        ("Politik", "Musik", "Mathematik", "Englisch", "Chemie", ""),
+        ("Deutsch", "Geografie", "Kunst", "Ethik", "Französisch", "Mathematik"),
+        ("Medienwerkstatt", "Mathematik", "Französisch", "Biologie", "Musik", "Deutsch"),
     ], 1):
         day = (DEMO_TIME + timedelta(days=offset)).date().isoformat()
-        week.extend(lesson(day, hour, time, subject, "D-101") for hour, (time, subject)
-                    in enumerate(zip(("08:10-08:55", "09:00-09:45", "10:00-10:45"), subjects), 1))
-    week.append(lesson((DEMO_TIME + timedelta(days=3)).date().isoformat(), "",
-                       "14:10-15:20", "Schach-AG", "D-104"))
-    next(row for row in week if row["subject"] == "Medienwerkstatt")["type"] = "event"
-    exams = [{"date": DEMO_DAY, "class_hour": 4, "subject": "Biologie", "title": "Zellkunde"}]
+        week.extend(lesson(day, hour, time, subject, "D-101" if subject else "", "Demo E" if subject else "",
+                           kind="freeHour" if not subject else "event" if subject == "Medienwerkstatt" else "regularLesson")
+                    for hour, (time, subject) in enumerate(zip(times, subjects), 1))
+    wednesday = (DEMO_TIME + timedelta(days=2)).date().isoformat()
+    thursday = (DEMO_TIME + timedelta(days=3)).date().isoformat()
+    friday = (DEMO_TIME + timedelta(days=4)).date().isoformat()
+    week.append(lesson(wednesday, 7, "13:35-14:15", "Zeichenwerkstatt", "D-011", "Demo F"))
+    week.append(lesson(thursday, "", "14:10-15:20", "Schach-AG", "D-104"))
+    biology = {"date": DEMO_DAY, "class_hour": 4, "subject": "Biologie", "title": "Zellkunde", "time": "10:50-11:35"}
+    french = {"date": friday, "class_hour": 3, "subject": "Französisch", "title": "Wortschatz", "time": "10:00-10:45"}
     states = {
-        TODAY: ("5", {"lessons": today, "data_status": "loaded"}),
-        "sensor.example_lessons_this_week": ("18", {"lessons": week, "data_status": "loaded"}),
-        "sensor.example_current_lesson": ("Biologie", {"subject": "Biologie"}),
+        TODAY: ("6", {"lessons": today, "data_status": "loaded"}),
+        "sensor.example_lessons_this_week": (str(len(week)), {"lessons": week, "data_status": "loaded"}),
+        "sensor.example_current_lesson": ("Biologie", {"subject": "Biologie", "room": "D-305"}),
         "sensor.example_next_lesson": ("Kunst", {"subject": "Kunst"}),
-        "sensor.example_exams_today": ("1", {"exams": exams}),
-        "sensor.example_exams_this_week": ("1", {"exams": exams}),
+        "sensor.example_exams_today": ("1", {"exams": [biology]}),
+        "sensor.example_exams_this_week": ("2", {"exams": [biology, french]}),
+        "sensor.example_lessons_next_school_day": ("6", {"lessons": [r for r in week if r["date"] ==
+            (DEMO_TIME + timedelta(days=1)).date().isoformat()], "data_status": "loaded"}),
+        "sensor.example_lessons_changes_today": ("2", {"count": 2}),
+        "sensor.example_exams_upcoming": ("2", {"exams": [biology, french]}),
     }
 
     def event(start, end, summary, description, location=""):
@@ -132,10 +144,27 @@ def rules_for(result):
 
 def cards(filename, index, states):
     view = yaml_file(filename)["views"][index]
+    if "badges" in view:
+        data = badge_values(states)
+        badges = "".join(
+            f'<li style="--badge-color:{escape(badge["color"])}"><span>{escape(badge["name"])}</span>'
+            f'<strong>{escape(data[badge["entity"]])}</strong></li>'
+            for badge in view["badges"]
+        )
+        return [("Übersicht am oberen Rand", f'<ul class="badges">{badges}</ul>')]
     return [
         (card["title"], environment(states).from_string(card["content"]).render())
         for card in view["cards"]
     ]
+
+
+def badge_values(states):
+    sensors = yaml_file("04-badge-sensors.yaml")["template"][0]["sensor"]
+    env = environment(states)
+    return {
+        sensor["default_entity_id"]: env.from_string(sensor["state"]).render(sensor["variables"]).strip()
+        for sensor in sensors
+    }
 
 
 def automated_checks(source, events):
@@ -197,6 +226,42 @@ def automated_checks(source, events):
     check("local-ag-available-without-school-plan", "Roboter-AG" in cards(
         "03-calendar-overrides.yaml", 0, {**unavailable, RULE_SENSOR: (state, attrs)}
     )[0][1])
+    values = badge_values(source)
+    check("badge-calculations", list(values.values()) == [
+        "Biologie · D-305", "5 Std. · Aus 13:25", "2 Änderungen", "6 Std. · Aus 13:25", "Französisch · in 4 T.",
+    ])
+    duplicate = {**source, TODAY: ("7", {"lessons": source[TODAY][1]["lessons"] + [
+        {**source[TODAY][1]["lessons"][0], "class_hour": "1"},
+        lesson(DEMO_DAY, "", "14:00:00-15:10:00", "Demo-AG"),
+        lesson(DEMO_DAY, 7, "15:30-16:15", "Ausfall", kind="cancelledLesson"),
+        lesson(DEMO_DAY, 8, "16:20-17:05", "", kind="freeHour"),
+    ]})}
+    check("badge-deduplicates-count-and-uses-last-active-end", badge_values(duplicate)[
+        "sensor.schulmanager_gallery_today"] == "5 Std. · Aus 15:10")
+    bad_source = {**source, TODAY: ("0", {"lessons": [], "data_status": "stale"})}
+    check("badge-stale-is-not-empty", badge_values(bad_source)["sensor.schulmanager_gallery_today"] == "Keine Daten")
+    empty_source = {**source, TODAY: ("0", {"lessons": [], "data_status": "loaded"})}
+    check("badge-valid-empty-is-distinct", badge_values(empty_source)["sensor.schulmanager_gallery_today"] == "Kein Unterricht")
+    check("badge-no-placeholder-data-for-missing-sources", set(badge_values({}).values()) == {"Keine Daten"})
+    weeksrc = "sensor.example_lessons_this_week"
+    grid = cards("05-week-grid.yaml", 0, source)[0][1]
+    check("grid-date-and-period-dimensions", all(day in grid for day in
+          ["Mo 03.02.", "Di 04.02.", "Mi 05.02.", "Do 06.02.", "Fr 07.02.", "<th>7</th>"]))
+    check("grid-shows-distinct-states-and-unnumbered-ag", all(token in grid for token in
+          ["🟢 Jetzt", "🟠 Geändert", "🔴 Ausfall", "🟣 Prüfung: Wortschatz", "🟣 Prüfung: Zellkunde",
+           "Frei", "Raum vorher: D-102", "Schach-AG", "Weitere", "Zeichenwerkstatt"]))
+    check("grid-exam-is-matched-once-to-its-slot", grid.count("🟣 Prüfung: Wortschatz") == 1)
+    check("grid-empty-and-unavailable-have-different-text",
+          "keine Einträge" in cards("05-week-grid.yaml", 0, {**source, weeksrc: ("0", {"lessons": []})})[0][1]
+          and "Keine Stundenplandaten" in cards("05-week-grid.yaml", 0, {})[0][1])
+    weekend_and_tall = {**source, weeksrc: ("2", {"lessons": [
+        lesson((DEMO_TIME + timedelta(days=5)).date().isoformat(), 1, "08:10-08:55", "Wochenend-Termin"),
+        lesson(DEMO_DAY, 9, "15:00-15:45", "Späte Demo-Stunde"),
+    ]})}
+    grid_variant = cards("05-week-grid.yaml", 0, weekend_and_tall)[0][1]
+    check("grid-keeps-later-periods-and-excludes-weekends", "<th>9</th>" in grid_variant
+          and "Späte Demo-Stunde" in grid_variant and "Wochenend-Termin" not in grid_variant)
+
     package = yaml.safe_load(demo_package(source))
     rendered_ids = {}
     runtime = environment(source)
@@ -232,6 +297,9 @@ def demo_package(states):
                 for offset in range(5):
                     date = (DEMO_TIME + timedelta(days=offset)).date().isoformat()
                     day = "now().date() - timedelta(days=now().weekday())" if entity.endswith("this_week") else "now().date()"
+                    if entity.endswith("next_school_day"):
+                        # Fixture is already +1; add enough to skip the weekend.
+                        day += " + timedelta(days=2 if now().weekday() == 4 else 1 if now().weekday() == 5 else 0)"
                     rows = rows.replace(f'"{date}"', f'"{{{{ ({day} + timedelta(days={offset})).isoformat() }}}}"')
                 # Only Jinja interpolations are processed; JSON remains a normal
                 # Python-style literal for HA's native template result parser.
@@ -255,7 +323,7 @@ def document(cards_content, index, title, subtitle):
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; base-uri 'none'; img-src 'none'">
 <title>{escape(title)} – Schulmanager Demo</title><style>{css}</style></head>
 <body><main><header><div class="eyebrow"><span>SCHULMANAGER ONLINE</span><span class="tag">PSEUDODATEN</span></div>
-<div class="hero"><div><p class="kicker">BEISPIEL {index} / 03</p><h1>{escape(title)}</h1>
+<div class="hero"><div><p class="kicker">BEISPIEL {index} / 05</p><h1>{escape(title)}</h1>
 <p class="subtitle">{escape(subtitle)}</p></div><div class="date"><b>03</b><span>FEB · 2031</span></div></div>
 <p class="identity">Demo-Schüler 01 <span>·</span> Fiktive Demo-Schule</p></header>
 {sections}<footer>ISOLIERTE DEMO · Alle Namen, Räume und Termine sind frei erfunden.</footer></main></body></html>"""

@@ -16,7 +16,7 @@ Home Assistant **2026.10.0 or newer** is required for entry-scoped device regist
 
 [![Schulmanager timetable with a room change, cancellation and exam — synthetic data](documentation/dashboard-gallery/screenshots/02-tagesplan.png)](documentation/dashboard-gallery/README.md)
 
-[Open the dashboard gallery](documentation/dashboard-gallery/README.md) for three copyable Home Assistant examples: a quick overview, day/week plans with changes and exams, and calendar rules for extra lessons, hiding and replacing periods. The preview images use **entirely fictional data** and show the rendered templates in an offline demo.
+[Open the dashboard gallery](documentation/dashboard-gallery/README.md) for five copyable Home Assistant examples: a quick overview, day/week lists, local calendar rules, calculated badges, and a complete Monday–Friday timetable grid. The preview images use **entirely fictional data** and show the rendered templates in an offline demo.
 
 ## Feature map
 

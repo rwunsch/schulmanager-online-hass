@@ -1,0 +1,105 @@
+# HA package. Replace sensor.example_* once per source below.
+template:
+  - sensor:
+      - name: Schulmanager Gallery Now
+        unique_id: schulmanager_gallery_now
+        default_entity_id: sensor.schulmanager_gallery_now
+        variables:
+          source: sensor.example_current_lesson
+        state: >-
+          {% set subject = state_attr(source, 'subject') %}
+          {% set room = state_attr(source, 'room') %}
+          {% if not has_value(source) or state_attr(source, 'data_status') in ['not_loaded', 'stale'] %}
+          Keine Daten
+          {% elif subject %}
+          {{ subject }}{{ ' · ' ~ room if room else '' }}
+          {% else %}
+          Kein Unterricht
+          {% endif %}
+
+      - name: Schulmanager Gallery Today
+        unique_id: schulmanager_gallery_today
+        default_entity_id: sensor.schulmanager_gallery_today
+        variables:
+          source: sensor.example_lessons_today
+        state: &school_day_summary >-
+          {% set rows = state_attr(source, 'lessons') %}
+          {% set freshness = state_attr(source, 'data_status') %}
+          {% if not has_value(source) or rows is none or freshness in ['not_loaded', 'stale'] %}
+          Keine Daten
+          {% else %}
+          {% set ns = namespace(periods=[], ends=[], active=0) %}
+          {% for row in rows if row.type not in ['cancelledLesson', 'freeHour'] %}
+            {% set ns.active = ns.active + 1 %}
+            {% set period = row.class_hour | default(0, true) | int(0) %}
+            {% if period > 0 and period not in ns.periods %}
+              {% set ns.periods = ns.periods + [period] %}
+            {% endif %}
+            {% set time = row.time | default('', true) | replace('–', '-') %}
+            {% if '-' in time %}
+              {% set end = time.split('-')[-1] | trim %}
+              {% set hh = end[:2] | int(-1) %}
+              {% set mm = end[3:5] | int(-1) %}
+              {% if end | length >= 5 and end[2] == ':' and 0 <= hh < 24 and 0 <= mm < 60 %}
+                {% set ns.ends = ns.ends + [end[:5]] %}
+              {% endif %}
+            {% endif %}
+          {% endfor %}
+          {% if ns.active == 0 %}
+          Kein Unterricht
+          {% else %}
+          {{ (ns.periods | count) ~ ' Std.' if ns.periods else 'Ohne Std.-Nr.' }}{{ ' · Aus ' ~ (ns.ends | max) if ns.ends else '' }}
+          {% endif %}
+          {% endif %}
+
+      - name: Schulmanager Gallery Changes
+        unique_id: schulmanager_gallery_changes
+        default_entity_id: sensor.schulmanager_gallery_changes
+        variables:
+          source: sensor.example_lessons_changes_today
+        state: >-
+          {% set count = state_attr(source, 'count') | int(-1) %}
+          {% if not has_value(source) or state_attr(source, 'data_status') in ['not_loaded', 'stale'] or count < 0 %}
+          Keine Daten
+          {% else %}
+          {{ count }} {{ 'Änderung' if count == 1 else 'Änderungen' }}
+          {% endif %}
+
+      - name: Schulmanager Gallery Next Day
+        unique_id: schulmanager_gallery_next_day
+        default_entity_id: sensor.schulmanager_gallery_next_day
+        variables:
+          source: sensor.example_lessons_next_school_day
+        state: *school_day_summary
+
+      - name: Schulmanager Gallery Next Exam
+        unique_id: schulmanager_gallery_next_exam
+        default_entity_id: sensor.schulmanager_gallery_next_exam
+        variables:
+          source: sensor.example_exams_upcoming
+        state: >-
+          {% set exams = state_attr(source, 'exams') %}
+          {% if not has_value(source) or exams is none or state_attr(source, 'data_status') in ['not_loaded', 'stale', 'partial'] %}
+          Keine Daten
+          {% else %}
+          {% set current = now() %}
+          {% set ns = namespace(item=none, date=none) %}
+          {% for exam in exams | sort(attribute='date,time') %}
+            {% set date = as_datetime(exam.date, none) %}
+            {% set raw = (exam.time | default('', true) | trim)[:5] %}
+            {% set hh = raw[:2] | int(-1) %}
+            {% set mm = raw[3:5] | int(-1) %}
+            {% set known_time = raw | length == 5 and raw[2] == ':' and 0 <= hh < 24 and 0 <= mm < 60 %}
+            {% if ns.item is none and date and (date.date() > current.date() or
+              (date.date() == current.date() and (not known_time or raw >= current.strftime('%H:%M')))) %}
+              {% set ns.item = exam %}
+              {% set ns.date = date.date() %}
+            {% endif %}
+          {% endfor %}
+          {% if ns.item is none %}
+          Keine Prüfung
+          {% else %}
+          {% set days = (ns.date - current.date()).days %}
+          {{ ns.item.subject | default(ns.item.title | default('Prüfung', true), true) }} · {{ 'heute' if days == 0 else 'morgen' if days == 1 else 'in ' ~ days ~ ' T.' }}
+          {% endif %}
+          {% endif %}

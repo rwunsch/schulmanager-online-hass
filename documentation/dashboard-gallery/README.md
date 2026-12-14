@@ -1,6 +1,6 @@
 # Dashboard gallery · Dashboard-Galerie
 
-Three copyable Home Assistant dashboard examples for Schulmanager Online.
+Five copyable Home Assistant dashboard examples for Schulmanager Online.
 The YAML and example labels are in German. **All preview data is fictional.**
 Images are generated from the same YAML templates in an offline renderer,
 with custom preview styling. They do not show a live Home Assistant instance;
@@ -11,22 +11,27 @@ spacing and styling in Lovelace depend on your theme and screen.
 | [01 · Schnellstart](#01--schnellstart) | Aktuelle/nächste Stunde und heutige Einträge | Standardkarten und drei Stundenplansensoren |
 | [02 · Tag und Woche](#02--tag-und-woche) | Änderungen, Ausfälle, Prüfungen, Schultermine und AGs | Standardkarten, zwei Stundenplansensoren, optional zwei Prüfungssensoren |
 | [03 · Kalenderregeln](#03--kalenderregeln) | Zusatzunterricht, ausgeblendete Stunden und Ersatztermine | Standardkarte, ein Stundenplansensor und ein separater Kalender mit Template-Helfer |
+| [04 · Badges](#04--badges) | Laufende Stunde, Stundenanzahl, Schulende, Änderungen und nächste Prüfung | Standard-Badges und fünf berechnete Template-Sensoren |
+| [05 · Wochentafel](#05--wochentafel) | Mo–Fr als Spalten und Stunden als Zeilen | Standardkarte, ein Wochensensor und optional ein Prüfungssensor |
 
 ## Einbau in Home Assistant
 
 1. Lege unter **Einstellungen → Dashboards** ein neues Dashboard an.
 2. Öffne das neue Dashboard. Wähle **Bearbeiten → ⋮ → Rohkonfigurationseditor** und füge eine der Dashboard-Dateien vollständig ein. In einem bestehenden Dashboard ergänze nur die Ansichten unter `views:`, damit du keine vorhandene Ansicht überschreibst.
 3. Ersetze die Platzhalter laut Tabelle mit den tatsächlichen IDs aus **Einstellungen → Geräte & Dienste → Schulmanager Online → Gerät → Entitäten**. Die verwendeten Attribute kannst du unter **Entwicklerwerkzeuge → Zustände** prüfen.
-4. Speichere. Die Dateien verwenden die [Markdown-Standardkarte](https://www.home-assistant.io/dashboards/markdown/). Mushroom, Button Card und die experimentelle Schulmanager-Karte sind dafür nicht erforderlich.
+4. Speichere. Die Karten in den Beispielen 01–03 und 05 verwenden die [Markdown-Standardkarte](https://www.home-assistant.io/dashboards/markdown/). Mushroom, Button Card und die experimentelle Schulmanager-Karte sind dafür nicht erforderlich.
 
 | YAML-Platzhalter | Entität je Schüler | Beispiele |
 | --- | --- | --- |
-| `sensor.example_current_lesson` | Aktuelle Stunde | 01 |
+| `sensor.example_current_lesson` | Aktuelle Stunde | 01, 04 |
 | `sensor.example_next_lesson` | Nächste Stunde | 01 |
-| `sensor.example_lessons_today` | Unterricht heute, Attribut `lessons` | 01, 02, 03 |
-| `sensor.example_lessons_this_week` | Unterricht diese Woche, Attribut `lessons` | 02 |
+| `sensor.example_lessons_today` | Unterricht heute, Attribut `lessons` | 01–04 |
+| `sensor.example_lessons_this_week` | Unterricht diese Woche, Attribut `lessons` | 02, 05 |
 | `sensor.example_exams_today` | Prüfungen heute, Attribut `exams` | 02, optional |
-| `sensor.example_exams_this_week` | Prüfungen diese Woche, Attribut `exams` | 02, optional |
+| `sensor.example_exams_this_week` | Prüfungen diese Woche, Attribut `exams` | 02, 05; optional |
+| `sensor.example_lessons_changes_today` | Änderungen heute, Attribut `count` | 04 |
+| `sensor.example_lessons_next_school_day` | Unterricht am nächsten Schultag, Attribut `lessons` | 04 |
+| `sensor.example_exams_upcoming` | Kommende Prüfungen, Attribut `exams` | 04, optional |
 | `calendar.example_school_overrides` | Eigener Kalender für lokale Termine | 03 |
 
 ### 01 · Schnellstart
@@ -95,11 +100,63 @@ Kalender. Bei nicht erreichbarem Kalender bleibt der Schulplan sichtbar.
 Das [erweiterte Dashboard](../Dashboard_Extensions.md) beschreibt darüber hinaus
 eine andere, individuell aufgebaute Konfiguration mit Regeln für mehrere Ansichten.
 
+### 04 · Badges
+
+![Fünf Badges für Schulstatus und berechnetes Schulende – Pseudodaten](screenshots/04-badges.png)
+
+**[Template-Sensoren: 04-badge-sensors.yaml](examples/04-badge-sensors.yaml)** ·
+**[Dashboard-YAML: 04-badges.yaml](examples/04-badges.yaml)**
+
+Lege die Template-Sensoren wie in Beispiel 03 als eigenes Package ab.
+Passe die `source`-IDs anhand der Tabelle an und lade die Template-Entitäten
+nach der Konfigurationsprüfung neu. Danach kannst du den Block `badges:` aus
+der Beispieldatei in **jede Dashboard-Ansicht mit Badge-Unterstützung**
+kopieren, etwa direkt über die Wochentafel aus Beispiel 05. Dafür reichen die
+[nativen Entitäts-Badges](https://www.home-assistant.io/dashboards/badges/);
+Mushroom und weitere Frontend-Plugins sind nicht nötig. Falls HA eine
+Helfer-ID abweichend vergeben hat, verwende im Badge die tatsächliche ID.
+
+| Badge | Daten und Berechnung |
+| --- | --- |
+| **Jetzt** | Fach und Raum aus dem Sensor für die aktuell laufende Stunde. Ohne laufende Stunde steht dort „Kein Unterricht“. |
+| **Heute** | Zählt jede belegte, nummerierte Stunde einmal. Ausfälle und Freistunden werden übersprungen; nummerierte Schultermine zählen mit. „Aus“ ist das späteste gültige Ende eines aktiven Eintrags, einschließlich AGs ohne Stundennummer. |
+| **Änderungen heute** | Übernimmt `count` aus dem Änderungssensor. Wie ein Ausfall mitgezählt wird, richtet sich nach der Integration. |
+| **Nächster Schultag** | Dieselbe Berechnung wie „Heute“, mit dem Sensor für den nächsten Schultag statt mit „Morgen“. |
+| **Nächste Prüfung** | Frühester anstehender Prüfungstermin, sortiert nach Datum und Zeit. Heutige Prüfungen mit bereits vergangener bekannter Startzeit werden übersprungen. Ohne Uhrzeit zählt der heutige Termin noch mit. |
+
+Fehlende oder als veraltet markierte Daten ergeben **„Keine Daten“**.
+Eine belegte Zeit ohne Stundennummer kann das Schulende verschieben und erhöht
+die Stundenzahl nicht. Ohne gültige Endzeit wird kein „Aus“ angezeigt. Die Badges
+berechnen den Schulplan aus den Schulmanager-Sensoren; lokale Änderungen aus
+Beispiel 03 fließen separat in dessen Tagesansicht ein.
+Wer den Prüfungs-Badge nicht benötigt, lässt ihn weg. Unter **Sichtbarkeit**
+lässt sich ein Badge auch abhängig vom Zustand seines Helfers ein- und ausblenden.
+
+### 05 · Wochentafel
+
+![Vollständige Wochentafel Montag bis Freitag, Stunden 1–7 und weitere Termine – Pseudodaten](screenshots/05-wochentafel.png)
+
+**[Dashboard-YAML: 05-week-grid.yaml](examples/05-week-grid.yaml)**
+
+Die Tafel zeigt Montag bis Freitag nebeneinander. Sie enthält mindestens sieben
+Stundenzeilen und erweitert sie bei Bedarf bis 24. Unnummerierte AGs und
+Einträge außerhalb dieses Rasters erscheinen unten unter **Weitere** mit ihren
+tatsächlichen Zeiten. Mehrere Einträge in derselben Stunde bleiben in einer
+Zelle sichtbar. Die Tafel markiert den heutigen Tag, laufende Stunden,
+Änderungen, Ausfälle, Schultermine und Prüfungen mit Symbol und Text.
+„Frei“ ist eine explizite Freistunde, „–“ eine leere Zelle. Prüfungen werden
+über Datum, Fach und Stundennummer zugeordnet. Auf schmalen Displays kann die
+Listenansicht aus Beispiel 02 besser lesbar sein.
+
+Die neutrale Vorschau verwendet farbige Flächen zusätzlich zu den
+Statusmarkierungen. Die native Karte übernimmt die Tabellenstruktur, Symbole
+und Texte; die Zellgestaltung oben ist Teil der Offline-Vorschau.
+
 ## Ausschließlich mit Pseudodaten ausprobieren
 
 In einer **separaten Testinstanz** kannst du
 [`00-demo-sensors.yaml`](examples/00-demo-sensors.yaml) als Package einbinden
-und die Dashboard-Dateien 01 und 02 unverändert einfügen. Die Beispielsensoren
+und die Dashboard-Dateien 01, 02 und 05 unverändert einfügen. Für 04 kommt das Package mit den Badge-Sensoren hinzu; die IDs in der Badge-Datei passen dann zu diesem Beispiel. Die Beispielsensoren
 ziehen die gespeicherten Pseudodaten auf den aktuellen Tag bzw. die aktuelle
 Woche. Für 03 legst du zusätzlich den Kalender und die drei Termine von oben
 an. Die Vorschau zeigt als festes Beispiel Montag, den 03.02.2031. Das

@@ -5,7 +5,7 @@
 | Guide | Contents |
 | --- | --- |
 | [Repository README](../README.md) | Installation, feature map, current options, calendars, services and examples |
-| [Dashboard gallery](dashboard-gallery/README.md) | Three copyable YAML examples, preview images and a test package with fictional data |
+| [Dashboard gallery](dashboard-gallery/README.md) | Five copyable YAML examples, including badges and a week grid, previews and a fictional test package |
 | [Dashboard extensions](Dashboard_Extensions.md) | Additional lessons, manual period hiding/replacement, calendar descriptions, helpers and day/week plans |
 | [Sensor reference](Sensors_Documentation.md) | Sensor inventory, lesson types, original values, occupied periods and freshness |
 | [Homework and grade events](Integration_Events.md) | Event payloads, refresh behavior and notification automations |

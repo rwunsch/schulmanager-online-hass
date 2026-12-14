@@ -59,7 +59,7 @@ def fonts():
     regular, bold = next((a, b) for a, b in candidates if Path(a).is_file() and Path(b).is_file())
     return {key: ImageFont.truetype(bold if weight else regular, size)
             for key, size, weight in [("hero", 41, True), ("heading", 23, True), ("date", 35, True),
-                                      ("body", 17, False), ("label", 15, True), ("fine", 13, True)]}
+                                      ("grid", 15, False), ("body", 17, False), ("label", 15, True), ("fine", 13, True)]}
 
 
 def capture(cards, index, title, subtitle, path):
@@ -99,7 +99,7 @@ def capture(cards, index, title, subtitle, path):
     text(50, 44, "SCHULMANAGER ONLINE  /  DEMO", "fine", "#a9e7d8")
     draw.rounded_rectangle((814, 36, 949, 64), radius=14, fill="#c8f5e1")
     text(830, 44, "PSEUDODATEN", "fine", "#175445")
-    text(50, 76, f"BEISPIEL {index} / 03", "fine", "#a9e7d8")
+    text(50, 76, f"BEISPIEL {index} / 05", "fine", "#a9e7d8")
     text(49, 97, title, "hero", "#ffffff")
     text(51, 148, subtitle, "body", "#e5f1f8")
     text(51, 177, "Demo-Schüler 01  ·  Fiktive Demo-Schule", "fine", "#c5e1ed")
@@ -108,15 +108,30 @@ def capture(cards, index, title, subtitle, path):
 
     y = 224
     for heading, html in cards:
+        if html.startswith('<ul class="badges">'):
+            from html import unescape
+
+            chips = re.findall(r'<li style="--badge-color:(#[0-9a-f]{6})"><span>(.*?)</span><strong>(.*?)</strong></li>', html)
+            assert len(chips) == 5
+            draw.rounded_rectangle((24, y, 976, y + 134), radius=17, fill="white", outline="#d9e3ed")
+            text(48, y + 18, heading, "heading")
+            for i, (color, label, value) in enumerate(chips):
+                x = 46 + i * 182
+                draw.rounded_rectangle((x, y + 55, x + 172, y + 113), radius=16, fill="#ecf2f7")
+                draw.ellipse((x + 11, y + 71, x + 21, y + 81), fill=color)
+                text(x + 27, y + 66, unescape(label), "fine", SECONDARY)
+                text(x + 12, y + 88, unescape(value), "label")
+            y += 146
+            continue
         card = Card(html)
         assert card.rows, heading
         columns = len(card.rows[0])
-        fractions = {2: (.25, .75), 3: (.24, .45, .31), 4: (.17, .29, .28, .26)}[columns]
+        fractions = {2: (.25, .75), 3: (.24, .45, .31), 4: (.17, .29, .28, .26), 6: (.075, .185, .185, .185, .185, .185)}[columns]
         sizes = [int(fraction * 904) for fraction in fractions]
         widths = [(46 + sum(sizes[:i]), size) for i, size in enumerate(sizes)]
         row_sizes = []
         for i, row in enumerate(card.rows):
-            style = "label" if i == 0 else "body"
+            style = "label" if i == 0 else "grid" if columns == 6 else "body"
             assert len(row) == columns, row
             cells = [wrap(value, size - 26, style) for value, size in zip(row, sizes)]
             row_sizes.append((cells, max(map(len, cells)) * 25 + 12, style))
@@ -133,7 +148,12 @@ def capture(cards, index, title, subtitle, path):
             draw.rectangle((46, pos, 950, pos + h), fill=color)
             if i > 0:
                 draw.line((46, pos + h, 950, pos + h), fill="#e2ebf3")
-            for (x, _), lines in zip(widths, cells):
+            for (x, size), lines in zip(widths, cells):
+                if columns == 6 and i > 0:
+                    fills = {"🟢": "#e9f4ed", "🟠": "#fff2e3", "🔴": "#fbecee", "🟣": "#f1ebfb", "🔵": "#e7f2fa"}
+                    marked = next((fill for symbol, fill in fills.items() if any(symbol in line for line in lines)), None)
+                    if marked:
+                        draw.rounded_rectangle((x + 3, pos + 3, x + size - 3, pos + h - 3), radius=8, fill=marked)
                 for line_number, line in enumerate(lines):
                     blocks(x + 12, pos + 9 + line_number * 25, line, style)
             pos += h
