@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.3.3
+
+- Add a [dashboard gallery](documentation/dashboard-gallery/) with five copyable Home Assistant YAML examples and six previews generated exclusively from fictional data.
+- Include calculated status badges, a complete Monday–Friday timetable grid, day and week views, and optional local calendar overrides.
+- Provide a synthetic demo sensor package and an offline preview renderer. The examples are configured separately and do not install dashboard cards automatically.
+- Documentation release: the integration behavior and minimum Home Assistant version are unchanged.
+
 ## 1.3.2
 
 - Restore authentication after Schulmanager removed `/api/get-salt` (HTTP 404). Match the current web application's direct HTTPS `/api/login` request and remove the obsolete salt/hash step.
