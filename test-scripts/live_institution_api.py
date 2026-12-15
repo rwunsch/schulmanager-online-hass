@@ -15,8 +15,10 @@ import base64
 from typing import Dict, Any
 
 
-EMAIL = "parent@example.com"
-PASSWORD = "REDACTED-CREDENTIAL"
+from live_credentials import get_live_credentials, require_live_opt_in
+
+EMAIL = ""  # set at run time from user-supplied credentials
+PASSWORD = ""  # set at run time from user-supplied credentials
 
 SALT_URL = "https://login.schulmanager-online.de/api/get-salt"
 LOGIN_URL = "https://login.schulmanager-online.de/api/login"
@@ -252,5 +254,7 @@ async def test_institution_endpoints():
 
 
 if __name__ == "__main__":
+    require_live_opt_in()
+    EMAIL, PASSWORD = get_live_credentials()
     asyncio.run(test_institution_endpoints())
 

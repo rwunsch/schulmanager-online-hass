@@ -10,8 +10,10 @@ API_BASE_URL = "https://login.schulmanager-online.de"
 SALT_URL = f"{API_BASE_URL}/api/get-salt"
 LOGIN_URL = f"{API_BASE_URL}/api/login"
 
-EMAIL = "parent@example.com"
-PASSWORD = "REDACTED-CREDENTIAL"
+from live_credentials import get_live_credentials, require_live_opt_in
+
+EMAIL = ""  # set at run time from user-supplied credentials
+PASSWORD = ""  # set at run time from user-supplied credentials
 
 
 def generate_salted_hash(password: str, salt: str) -> str:
@@ -121,5 +123,7 @@ async def check_student_data():
 
 
 if __name__ == "__main__":
+    require_live_opt_in()
+    EMAIL, PASSWORD = get_live_credentials()
     asyncio.run(check_student_data())
 

@@ -38,6 +38,9 @@ ehthumbs.db
 Thumbs.db
 test-scripts/.credentials
 test-scripts/api_response_debug.json
+# Local Home Assistant test instance: auth store, config entries, recorder DB, logs.
+# Never commit any of it (it held real account data in the past).
+test-scripts/ha-config/
 test-scripts/ha-config/.storage/
 test-scripts/ha-config/home-assistant_v2.db
 test-scripts/ha-config/home-assistant_v2.db-shm

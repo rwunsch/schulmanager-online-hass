@@ -322,7 +322,7 @@ A standalone test script is available to verify the endpoint:
 
 ```bash
 cd test-scripts
-python3 test_institution_api.py
+python3 live_institution_api.py --live   # live login, prompts for your own credentials
 ```
 
 This script:
@@ -449,7 +449,7 @@ institution = await api.get_institution()
 **Testing the endpoint?**
 ```bash
 cd test-scripts
-python3 test_institution_api.py
+python3 live_institution_api.py --live   # live login, prompts for your own credentials
 ```
 
 ---
