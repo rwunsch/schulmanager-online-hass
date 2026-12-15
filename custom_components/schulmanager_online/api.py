@@ -16,6 +16,8 @@ from .bundle import BundleDetectionError, detect_bundle_version
 _LOGGER = logging.getLogger(__name__)
 
 RETRYABLE_LOGIN_STATUSES = frozenset({408, 429, 500, 502, 503, 504})
+RELOGIN_MIN_TOKEN_AGE = timedelta(seconds=60)
+FORBIDDEN_CONFIRMED_WINDOW = timedelta(hours=1)
 
 
 class SchulmanagerAPIError(Exception):
@@ -86,6 +88,19 @@ class SchulmanagerAPI:
         # Set once the login was rejected: no further login is attempted with the
         # same credentials. A new instance (after reauth/reload) starts clean.
         self._auth_rejected = False
+        # A re-login answers a rejected call only when it can change the outcome:
+        # not right after a login, and not while a module is known to be forbidden.
+        self._token_issued: Optional[datetime] = None
+        self._forbidden_confirmed: Optional[datetime] = None
+
+    def _relogin_is_futile(self) -> bool:
+        now = datetime.now()
+        if self._token_issued and now - self._token_issued < RELOGIN_MIN_TOKEN_AGE:
+            return True
+        return bool(
+            self._forbidden_confirmed
+            and now - self._forbidden_confirmed < FORBIDDEN_CONFIRMED_WINDOW
+        )
 
     @property
     def auth_rejected(self) -> bool:
@@ -162,7 +177,8 @@ class SchulmanagerAPI:
             self.user_data = data.get("user", {})
             
             # Set token expiration (1 hour from now)
-            self.token_expires = datetime.now() + timedelta(hours=1)
+            self._token_issued = datetime.now()
+            self.token_expires = self._token_issued + timedelta(hours=1)
             
             # Persist institution id if present in response and not passed explicitly
             if institution_id is not None:
@@ -282,14 +298,18 @@ class SchulmanagerAPI:
             # Arbitrary values in nested status fields may be server content.
             safe_statuses = [code for code in statuses if type(code) is int and 100 <= code <= 599]
             _LOGGER.debug("API response HTTP %s, nested HTTP statuses %s", status, safe_statuses)
-            if (auth_rejected or version_rejected) and attempt == 0:
+            # A rejected HTTP request always gets one fresh login. A rejection that
+            # only appears inside a 200 answer is a module permission; re-logging in
+            # for it is skipped right after a login and while one is confirmed.
+            relogin = auth_rejected and not (status == 200 and self._relogin_is_futile())
+            if (relogin or version_rejected) and attempt == 0:
                 _LOGGER.warning(
                     "API rejected %s; refreshing and retrying once",
-                    "authentication" if auth_rejected else "bundleVersion",
+                    "authentication" if relogin else "bundleVersion",
                 )
                 # Keep last successful value available if public discovery is down.
                 self.bundle_version_expires = None
-                if auth_rejected:
+                if relogin:
                     self.token = None
                     self.token_expires = None
                     await self.authenticate(institution_id=self.institution_id)
@@ -297,6 +317,9 @@ class SchulmanagerAPI:
             if status != 200 or auth_rejected or version_rejected:
                 # Login worked a moment ago, so a remaining 401/403 is a module or
                 # school permission problem, never a reason to ask for new credentials.
+                if auth_rejected and status == 200 and attempt == 1:
+                    # Nested 403 survived a fresh login: skip further re-logins for a while.
+                    self._forbidden_confirmed = datetime.now()
                 raise SchulmanagerAPIError(
                     f"API request rejected (HTTP {status}, nested HTTP statuses {safe_statuses})",
                     reason="access_denied" if auth_rejected else "cannot_connect",
@@ -307,6 +330,30 @@ class SchulmanagerAPI:
                 self.last_successful_bundle_version = version
             return data
         raise SchulmanagerAPIError("API retry budget exhausted")
+
+    @staticmethod
+    def _unwrap_result(response: Any, index: int, label: str, *keys: str) -> Dict[str, Any]:
+        """Return one validated result envelope or raise a typed, content-free error.
+
+        Separates a failed module (non-200 status), a missing result and an
+        invalid payload from a valid empty answer (status 200 with an empty
+        list), which callers must treat as the new, authoritative content.
+        """
+        results = response.get("results") if isinstance(response, dict) else None
+        if not isinstance(results, list) or len(results) <= index:
+            raise SchulmanagerAPIError(f"{label}: result missing", reason="missing_result")
+        item = results[index]
+        if not isinstance(item, dict):
+            raise SchulmanagerAPIError(f"{label}: invalid result", reason="invalid_response")
+        status = item.get("status")
+        safe = status if type(status) is int and 100 <= status <= 599 else "invalid"
+        if status in (401, 403):
+            raise SchulmanagerAPIError(f"{label}: access denied (HTTP {safe})", reason="access_denied")
+        if status != 200:
+            raise SchulmanagerAPIError(f"{label}: module status {safe}", reason="module_error")
+        if keys and not any(isinstance(item.get(key), list) for key in keys):
+            raise SchulmanagerAPIError(f"{label}: invalid payload", reason="invalid_response")
+        return item
 
     async def get_students(self) -> List[Dict[str, Any]]:
         """Get list of students (children) from user data."""
@@ -441,19 +488,10 @@ class SchulmanagerAPI:
         try:
             
             response = await self._make_api_call(requests)
-            results = response.get("results", [])
+            schedule_data = self._unwrap_result(response, 0, "schedule", "data", "lessons")
 
-            _LOGGER.debug("Schedule API response - Got %d results", len(results))
-            
-            if not results:
-                raise SchulmanagerAPIError("No schedule response")
-            
-            schedule_data = results[0]
-            if schedule_data.get("status") != 200:
-                raise SchulmanagerAPIError("Schedule API returned an unsuccessful status")
-            
             # Extract lessons from the data field
-            data = schedule_data.get("data", [])
+            data = schedule_data.get("data")
             lessons = data if isinstance(data, list) else schedule_data.get("lessons", [])
             
             _LOGGER.info("Found %d lessons", len(lessons))
@@ -481,12 +519,7 @@ class SchulmanagerAPI:
         
         try:
             response = await self._make_api_call(requests)
-            responses = response.get("results", [])
-            
-            if not responses:
-                raise SchulmanagerAPIError("No homework response")
-            
-            homework_data = responses[0]
+            homework_data = self._unwrap_result(response, 0, "homework", "homeworks", "data")
             homeworks = homework_data.get("homeworks", homework_data.get("data", []))
             
             _LOGGER.debug("Found %d homework assignments", len(homeworks))
@@ -544,12 +577,7 @@ class SchulmanagerAPI:
 
         try:
             response = await self._make_api_call(requests)
-            responses = response.get("results", [])
-
-            if not responses:
-                raise SchulmanagerAPIError("No grades response")
-
-            grades_data = responses[0]
+            grades_data = self._unwrap_result(response, 0, "grades", "grades", "data")
             grades = grades_data.get("grades", grades_data.get("data", []))
             
             _LOGGER.debug("Found %d grades", len(grades))
@@ -580,12 +608,7 @@ class SchulmanagerAPI:
         
         try:
             response = await self._make_api_call(requests)
-            responses = response.get("results", [])
-            
-            if not responses:
-                raise SchulmanagerAPIError("No exams response")
-            
-            exams_data = responses[0]
+            exams_data = self._unwrap_result(response, 0, "exams", "exams", "data")
             exams = exams_data.get("exams", exams_data.get("data", []))
             
             _LOGGER.debug("Found %d exams", len(exams))
@@ -615,15 +638,8 @@ class SchulmanagerAPI:
         
         try:
             response = await self._make_api_call(requests)
-            results = response.get("results", [])
-            
-            if len(results) < 2:
-                raise SchulmanagerAPIError("Incomplete letters response")
-            
-            letters_data = results[1]  # Second response is the letters
-            
-            if letters_data.get("status") != 200:
-                raise SchulmanagerAPIError("Letters API returned an unsuccessful status")
+            # The second response is the letters; the first only probes notifications.
+            letters_data = self._unwrap_result(response, 1, "letters", "data")
             
             _LOGGER.debug("Found %d letters", len(letters_data.get("data", [])))
             
@@ -711,16 +727,7 @@ class SchulmanagerAPI:
         
         try:
             response = await self._make_api_call(requests)
-            results = response.get("results", [])
-            
-            if not results:
-                raise SchulmanagerAPIError("No class hours response")
-            
-            class_hours_data = results[0]
-            
-            if class_hours_data.get("status") != 200:
-                raise SchulmanagerAPIError("Class hours API returned an unsuccessful status")
-            
+            class_hours_data = self._unwrap_result(response, 0, "class hours", "data")
             class_hours = class_hours_data.get("data", [])
             _LOGGER.debug("Retrieved %d class hours", len(class_hours))
             

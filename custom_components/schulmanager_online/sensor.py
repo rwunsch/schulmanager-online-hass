@@ -411,6 +411,8 @@ class SchulmanagerOnlineSensor(CoordinatorEntity, SensorEntity):
 
         attributes["data_status"] = student_data.get("_data_status", "loaded")
         attributes["last_error"] = student_data.get("_last_error", "")
+        # Per-source status (schedule, homework, grades, exams) with last success time.
+        attributes["source_status"] = student_data.get("_sources", {})
 
         # Schedule sensors
         if self.entity_description.key == SENSOR_CURRENT_LESSON:

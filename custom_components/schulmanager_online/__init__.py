@@ -75,6 +75,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # Create API instances and collect students
     api_instances = {}
     all_students = []
+    pending_school_ids: set = set()
     
     try:
         if schools:
@@ -143,6 +144,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                     reason = failure_reason(err)
                     if is_temporary_connection_error(err):
                         retry_reason = reason
+                        pending_school_ids.add(school_id)
                     elif isinstance(err, SchulmanagerAuthError):
                         auth_rejections += 1
                     _LOGGER.warning("Failed to set up a school (%s)", reason)
@@ -235,6 +237,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     coordinator = SchulmanagerDataUpdateCoordinator(
         hass, api_instances, entry.options, config_entry=entry
     )
+    if schools and pending_school_ids:
+        # Schools that failed temporarily are probed on later refreshes; once one
+        # answers, the entry is reloaded so its students get their entities.
+        coordinator.pending_school_ids = set(pending_school_ids)
+        coordinator.resume_school = lambda school_id: _async_probe_school(
+            session, email, password, school_id
+        )
     
     # Store coordinator, API instances, and students in hass data
     hass.data.setdefault(DOMAIN, {})
@@ -263,6 +272,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await _async_register_services(hass)
     
     return True
+
+
+async def _async_probe_school(session, email: str, password: str, school_id) -> bool:
+    """True when the school accepts the login and lists students again."""
+    api = SchulmanagerAPI(email, password, session)
+    await api.authenticate(institution_id=school_id)
+    return bool(await api.get_students())
 
 
 async def async_update_options(hass: HomeAssistant, entry: ConfigEntry) -> None:

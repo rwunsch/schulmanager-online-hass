@@ -8,7 +8,8 @@ import types
 import unittest
 from datetime import datetime, timedelta
 from pathlib import Path
-from unittest.mock import AsyncMock, Mock
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock, patch
 from zoneinfo import ZoneInfo
 
 
@@ -299,6 +300,190 @@ class CoordinatorFallbackTest(unittest.IsolatedAsyncioTestCase):
         data = await coordinator._async_update_data()
         self.assertEqual(data["students"][1]["_data_status"], "not_loaded")
         self.assertIn("access_denied", data["students"][1]["_last_error"])
+
+
+class PartialUpdateTest(unittest.IsolatedAsyncioTestCase):
+    """Each school, student and API module succeeds or fails on its own."""
+
+    T1, T2, T3 = (datetime(2999, 1, 1, 8, 0), datetime(2999, 1, 1, 8, 15), datetime(2999, 1, 1, 8, 30))
+
+    @classmethod
+    def setUpClass(cls):
+        _install_homeassistant_stubs()
+        cls.coordinator_module = importlib.import_module(f"{PACKAGE_NAME}.coordinator")
+        cls.api_module = importlib.import_module(f"{PACKAGE_NAME}.api")
+
+    def error(self, reason="module_error"):
+        return self.api_module.SchulmanagerAPIError("synthetic failure", reason=reason)
+
+    def fake_api(self):
+        return Mock(
+            auth_rejected=False,
+            get_schedule=AsyncMock(return_value={"lessons": []}),
+            get_class_hours=AsyncMock(return_value=[{"number": 1}]),
+            get_homework=AsyncMock(return_value={"status": 200, "data": [{"id": "hw-1"}]}),
+            get_exams=AsyncMock(return_value={"status": 200, "data": [{"id": "ex-1"}]}),
+            get_grades=AsyncMock(return_value={"status": 200, "data": []}),
+            get_letters=AsyncMock(return_value={"status": 200, "data": [{"id": "l-1"}]}),
+        )
+
+    def coordinator_for(self, api_instances, students, **options):
+        options = {"include_homework": True, "include_exams": True, "include_letters": True, **options}
+        coordinator = self.coordinator_module.SchulmanagerDataUpdateCoordinator(
+            hass=Mock(), api_instances=api_instances, options=options,
+        )
+        coordinator.students = students
+        return coordinator
+
+    async def refresh(self, coordinator, when):
+        with patch.object(self.coordinator_module, "_now_local", return_value=when):
+            return await coordinator._async_update_data()
+
+    async def test_failed_module_keeps_last_valid_data_and_success_time(self):
+        api = self.fake_api()
+        coordinator = self.coordinator_for({1: api}, [{"id": 5, "_institution_id": 1}])
+        first = await self.refresh(coordinator, self.T1)
+        self.assertEqual(first["students"][5]["_data_status"], "loaded")
+        api.get_homework.side_effect = self.error()
+        api.get_exams.return_value = {"status": 200, "data": [{"id": "ex-2"}]}
+        second = await self.refresh(coordinator, self.T2)
+        student = second["students"][5]
+        self.assertEqual(student["_data_status"], "partial")
+        self.assertEqual(student["homework"]["data"], [{"id": "hw-1"}])      # last valid
+        self.assertEqual(student["exams"]["data"], [{"id": "ex-2"}])          # other module fresh
+        sources = student["_sources"]
+        self.assertEqual(sources["homework"]["status"], "stale")
+        self.assertEqual(sources["homework"]["last_success"], self.T1.isoformat())
+        self.assertEqual(sources["homework"]["last_error"], "module_error")
+        self.assertEqual(sources["exams"]["last_success"], self.T2.isoformat())
+        self.assertEqual(sources["schedule"]["last_success"], self.T2.isoformat())
+        # Recovery: the module becomes ok again and advances its own timestamp.
+        api.get_homework.side_effect = None
+        third = await self.refresh(coordinator, self.T3)
+        self.assertEqual(third["students"][5]["_data_status"], "loaded")
+        self.assertEqual(third["students"][5]["_sources"]["homework"]["last_success"], self.T3.isoformat())
+
+    async def test_valid_empty_answer_replaces_content_but_failures_do_not(self):
+        api = self.fake_api()
+        coordinator = self.coordinator_for({1: api}, [{"id": 5, "_institution_id": 1}])
+        await self.refresh(coordinator, self.T1)
+        api.get_homework.return_value = {"status": 200, "data": []}
+        data = await self.refresh(coordinator, self.T2)
+        self.assertEqual(data["students"][5]["homework"]["data"], [])
+        self.assertEqual(data["students"][5]["_sources"]["homework"]["last_success"], self.T2.isoformat())
+        for failure in (self.error("missing_result"), self.error("invalid_response"),
+                        self.error("access_denied"), asyncio.TimeoutError()):
+            with self.subTest(failure=type(failure).__name__ + getattr(failure, "reason", "")):
+                api.get_homework.return_value = {"status": 200, "data": [{"id": "hw-9"}]}
+                await self.refresh(coordinator, self.T2)
+                api.get_homework.side_effect = failure
+                data = await self.refresh(coordinator, self.T3)
+                api.get_homework.side_effect = None
+                self.assertEqual(data["students"][5]["homework"]["data"], [{"id": "hw-9"}])
+                self.assertEqual(data["students"][5]["_sources"]["homework"]["last_success"], self.T2.isoformat())
+
+    async def test_schedule_failure_does_not_hide_valid_modules(self):
+        api = self.fake_api()
+        coordinator = self.coordinator_for({1: api}, [{"id": 5, "_institution_id": 1}])
+        await self.refresh(coordinator, self.T1)
+        api.get_schedule.side_effect = self.error()
+        api.get_homework.return_value = {"status": 200, "data": [{"id": "hw-2"}]}
+        student = (await self.refresh(coordinator, self.T2))["students"][5]
+        self.assertEqual(student["_data_status"], "stale")
+        self.assertEqual(student["homework"]["data"], [{"id": "hw-2"}])
+        self.assertEqual(student["_sources"]["schedule"]["last_success"], self.T1.isoformat())
+        self.assertEqual(student["_sources"]["homework"]["last_success"], self.T2.isoformat())
+
+    async def test_connection_outage_keeps_everything_stale_and_recovers(self):
+        api = self.fake_api()
+        coordinator = self.coordinator_for({1: api}, [{"id": 5, "_institution_id": 1}])
+        await self.refresh(coordinator, self.T1)
+        api.get_schedule.side_effect = asyncio.TimeoutError()
+        api.get_homework.reset_mock(); api.get_exams.reset_mock()
+        data = await self.refresh(coordinator, self.T2)
+        student = data["students"][5]
+        api.get_homework.assert_not_awaited()           # no timeout storm per module
+        api.get_exams.assert_not_awaited()
+        self.assertEqual(student["_data_status"], "stale")
+        self.assertEqual(student["homework"]["data"], [{"id": "hw-1"}])
+        for name in ("schedule", "homework", "exams"):
+            self.assertEqual(student["_sources"][name]["status"], "stale")
+            self.assertEqual(student["_sources"][name]["last_success"], self.T1.isoformat())
+        api.get_schedule.side_effect = None
+        student = (await self.refresh(coordinator, self.T3))["students"][5]
+        self.assertEqual(student["_data_status"], "loaded")
+        self.assertEqual(student["_sources"]["homework"]["last_success"], self.T3.isoformat())
+
+    async def test_one_school_failing_keeps_the_other_and_its_own_last_data(self):
+        a, b = self.fake_api(), self.fake_api()
+        students = [{"id": 1, "_institution_id": 11}, {"id": 2, "_institution_id": 22}]
+        coordinator = self.coordinator_for({11: a, 22: b}, students)
+        await self.refresh(coordinator, self.T1)
+        a.get_schedule.side_effect = self.error()
+        a.get_homework.side_effect = self.error()
+        a.get_letters.side_effect = self.error()
+        b.get_homework.return_value = {"status": 200, "data": [{"id": "hw-b2"}]}
+        b.get_letters.return_value = {"status": 200, "data": [{"id": "l-b2"}]}
+        data = await self.refresh(coordinator, self.T2)
+        self.assertEqual(data["students"][2]["_data_status"], "loaded")
+        self.assertEqual(data["students"][2]["homework"]["data"], [{"id": "hw-b2"}])
+        self.assertEqual(data["students"][1]["_data_status"], "stale")
+        self.assertEqual(data["students"][1]["homework"]["data"], [{"id": "hw-1"}])
+        letters = sorted(letter["id"] for letter in data["letters"]["data"])
+        self.assertEqual(letters, ["l-1", "l-b2"])       # school A keeps its last letters
+        self.assertEqual(data["sources"]["letters"][11]["status"], "stale")
+        self.assertEqual(data["sources"]["letters"][11]["last_success"], self.T1.isoformat())
+        self.assertEqual(data["sources"]["letters"][22]["last_success"], self.T2.isoformat())
+
+    async def test_valid_empty_letters_replace_and_failed_class_hours_reuse_last_grid(self):
+        api = self.fake_api()
+        coordinator = self.coordinator_for({1: api}, [{"id": 5, "_institution_id": 1}])
+        await self.refresh(coordinator, self.T1)
+        api.get_letters.return_value = {"status": 200, "data": []}
+        api.get_class_hours.side_effect = self.error()
+        data = await self.refresh(coordinator, self.T2)
+        self.assertEqual(data["letters"]["data"], [])
+        self.assertEqual(data["class_hours"], [{"number": 1}])
+        self.assertEqual(data["sources"]["class_hours"][1]["status"], "stale")
+        self.assertEqual(data["sources"]["class_hours"][1]["last_success"], self.T1.isoformat())
+
+    async def test_total_outage_never_raises_and_publishes_stale_data(self):
+        api = self.fake_api()
+        coordinator = self.coordinator_for({1: api}, [{"id": 5, "_institution_id": 1}])
+        await self.refresh(coordinator, self.T1)
+        for name in ("get_schedule", "get_class_hours", "get_homework", "get_exams", "get_letters"):
+            getattr(api, name).side_effect = asyncio.TimeoutError()
+        data = await self.refresh(coordinator, self.T2)
+        self.assertEqual(data["students"][5]["_data_status"], "stale")
+        self.assertEqual(data["letters"]["data"], [{"id": "l-1", "_institution_id": 1}])
+        self.assertEqual(data["students"][5]["_sources"]["schedule"]["last_success"], self.T1.isoformat())
+
+    async def test_no_previous_data_gives_not_loaded_not_stale(self):
+        api = self.fake_api()
+        api.get_homework.side_effect = self.error()
+        coordinator = self.coordinator_for({1: api}, [{"id": 5, "_institution_id": 1}])
+        student = (await self.refresh(coordinator, self.T1))["students"][5]
+        self.assertEqual(student["homework"], {"homeworks": []})
+        self.assertEqual(student["_sources"]["homework"]["status"], "not_loaded")
+        self.assertIsNone(student["_sources"]["homework"]["last_success"])
+
+    async def test_pending_school_resume_schedules_one_reload_when_it_answers(self):
+        api = self.fake_api()
+        coordinator = self.coordinator_for({1: api}, [{"id": 5, "_institution_id": 1}])
+        coordinator.hass = SimpleNamespace(config_entries=SimpleNamespace(async_schedule_reload=Mock()))
+        coordinator.config_entry = SimpleNamespace(entry_id="e1")
+        coordinator.pending_school_ids = {22}
+        probe = AsyncMock(side_effect=[asyncio.TimeoutError(), False, True])
+        coordinator.resume_school = probe
+        data = await self.refresh(coordinator, self.T1)      # first refresh: no probe yet
+        probe.assert_not_awaited()
+        self.assertEqual(data["sources"]["pending_schools"], [22])
+        await self.refresh(coordinator, self.T2)             # still unreachable
+        await self.refresh(coordinator, self.T2)             # reachable, but no students
+        coordinator.hass.config_entries.async_schedule_reload.assert_not_called()
+        data = await self.refresh(coordinator, self.T3)
+        coordinator.hass.config_entries.async_schedule_reload.assert_called_once_with("e1")
+        self.assertEqual(data["students"][5]["_data_status"], "loaded")
 
 
 if __name__ == "__main__":

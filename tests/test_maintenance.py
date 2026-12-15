@@ -520,6 +520,59 @@ class SetupRetryTests(unittest.IsolatedAsyncioTestCase):
                 hass.config_entries.async_forward_entry_setups.assert_not_awaited()
 
 
+class ResultValidationTests(unittest.IsolatedAsyncioTestCase):
+    """A valid empty answer is content; failed, missing and invalid answers are errors."""
+
+    def client(self, reply):
+        client = api_module.SchulmanagerAPI("private-email", "private-password", Session(replies=[reply]))
+        client.token, client.token_expires = "private-token", datetime.now() + timedelta(hours=1)
+        client._detect_bundle_version = AsyncMock(return_value=VERSION)
+        client.user_data = {"associatedStudent": {"id": 42}}
+        return client
+
+    def calls(self, client):
+        today = datetime.now().date()
+        return {
+            "homework": lambda: client.get_homework(42),
+            "grades": lambda: client.get_grades(42),
+            "exams": lambda: client.get_exams(42, today, today),
+            "classhours": client.get_class_hours,
+            "schedule": lambda: client.get_schedule(42, today, today),
+        }
+
+    async def test_valid_empty_answers_are_returned(self):
+        for name in ("homework", "grades", "exams", "classhours", "schedule"):
+            with self.subTest(name=name):
+                client = self.client(Response(data={"results": [{"status": 200, "data": []}]}))
+                result = await self.calls(client)[name]()
+                payload = result if isinstance(result, list) else result.get("data", result.get("lessons", []))
+                self.assertEqual(payload, [])
+        client = self.client(Response(data={"results": [{"status": 200}, {"status": 200, "data": []}]}))
+        self.assertEqual((await client.get_letters())["data"], [])
+
+    async def test_failed_missing_and_invalid_answers_are_distinct_errors(self):
+        cases = (
+            ({"results": [{"status": 500}]}, "module_error"),
+            ({"results": [{"status": 200, "data": "not-a-list"}]}, "invalid_response"),
+            ({"results": ["not-an-object"]}, "invalid_response"),
+            ({"results": []}, "missing_result"),
+            ({}, "missing_result"),
+            ({"results": [{"data": []}]}, "module_error"),
+        )
+        for name in ("homework", "grades", "exams", "classhours", "schedule"):
+            for payload, reason in cases:
+                with self.subTest(name=name, reason=reason, payload=str(payload)):
+                    client = self.client(Response(data=payload))
+                    with self.assertRaises(api_module.SchulmanagerAPIError) as caught:
+                        await self.calls(client)[name]()
+                    self.assertEqual(caught.exception.reason, reason)
+                    self.assertNotIn("private", str(caught.exception))
+        client = self.client(Response(data={"results": [{"status": 200}]}))
+        with self.assertRaises(api_module.SchulmanagerAPIError) as caught:
+            await client.get_letters()
+        self.assertEqual(caught.exception.reason, "missing_result")
+
+
 class ReauthTests(unittest.IsolatedAsyncioTestCase):
     """Confirmed login rejection pauses logins; module permission errors never do."""
     private = "synthetic-parent@example.invalid"
@@ -577,6 +630,38 @@ class ReauthTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(caught.exception.reason, "access_denied")
                 self.assertFalse(client.auth_rejected)
                 self.assertEqual(len(session.posts), 3)  # login after 403, calls: 403 + retry
+
+    async def test_nested_module_403_does_not_relogin_after_fresh_login_or_confirmed_forbidden(self):
+        forbidden = lambda: Response(data={"results": [{"status": 403}]})
+        login = lambda: Response(data={"jwt": "token-two", "user": {}})
+        call = [{"moduleName": "x", "endpointName": "y"}]
+        client, session = self.client([forbidden(), login(), forbidden(), forbidden(), forbidden()])
+        client._detect_bundle_version = AsyncMock(return_value=VERSION)
+        # Old token: one re-login and one retry; the 403 survives, which is recorded.
+        client.token, client.token_expires = "token-one", datetime.now() + timedelta(minutes=30)
+        with self.assertLogs(api_module._LOGGER, "WARNING"):
+            with self.assertRaises(api_module.SchulmanagerAPIError):
+                await client._make_api_call(call)
+        self.assertEqual(len(session.posts), 3)
+        # Fresh token and confirmed forbidden module: neither retry nor login, one request each.
+        for _ in range(2):
+            with self.assertRaises(api_module.SchulmanagerAPIError) as caught:
+                await client._make_api_call(call)
+            self.assertEqual(caught.exception.reason, "access_denied")
+        self.assertEqual(len(session.posts), 5)
+        self.assertFalse(client.auth_rejected)
+
+    async def test_http_401_always_gets_one_relogin_even_right_after_login(self):
+        client, session = self.client([
+            Response(status=401, data={}), Response(data={"jwt": "token-two", "user": {}}),
+            Response(data={"results": [{"status": 200, "data": []}]}),
+        ])
+        client.token, client.token_expires = "token-one", datetime.now() + timedelta(hours=1)
+        client._token_issued = datetime.now()
+        client._detect_bundle_version = AsyncMock(return_value=VERSION)
+        with self.assertLogs(api_module._LOGGER, "WARNING"):
+            await client._make_api_call([{"moduleName": "x", "endpointName": "y"}])
+        self.assertEqual(len(session.posts), 3)
 
     async def test_runtime_relogin_rejection_is_an_authentication_failure_without_hammering(self):
         client, session = self.client([Response(status=401), Response(status=401)])
