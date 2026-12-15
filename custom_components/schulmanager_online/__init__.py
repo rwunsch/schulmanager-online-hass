@@ -6,13 +6,14 @@ import logging
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers.device_registry import (
     async_get as async_get_device_registry,
 )
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
-from .api import SchulmanagerAPI, SchulmanagerAPIError, failure_reason
+from .api import SchulmanagerAPI, failure_reason, is_temporary_connection_error
 from .const import CONF_EMAIL, CONF_PASSWORD, DOMAIN
 from .coordinator import SchulmanagerDataUpdateCoordinator
 from .institution_utils import build_institution_display_info
@@ -42,7 +43,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         if schools:
             # Multi-school account: Create API instance per school
             _LOGGER.info("Setting up multi-school account with %d schools", len(schools))
-            
+            retry_reason: str | None = None
+
             for school in schools:
                 school_id = school.get("id")
                 school_name = school.get("name")
@@ -95,12 +97,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                     
                     _LOGGER.info("Found %d students at a school", len(school_students))
                     
-                except Exception as e:
-                    _LOGGER.error("Failed to set up a school (%s)", type(e).__name__)
-                    # Continue with other schools even if one fails
-                    continue
-            
+                except Exception as err:
+                    reason = failure_reason(err)
+                    if is_temporary_connection_error(err):
+                        retry_reason = reason
+                    _LOGGER.warning("Failed to set up a school (%s)", reason)
+
             if not all_students:
+                if retry_reason is not None:
+                    raise ConfigEntryNotReady(
+                        f"Temporary Schulmanager setup failure ({retry_reason})"
+                    )
                 _LOGGER.error("No students found across any schools for the account")
                 return False
                 
@@ -164,11 +171,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             all_students = students
             _LOGGER.info("Found %d students for the account", len(students))
         
-    except SchulmanagerAPIError as err:
-        _LOGGER.error("Failed to sign in or load students (%s)", err.reason)
-        return False
+    except ConfigEntryNotReady:
+        raise
     except Exception as err:
-        _LOGGER.error("Failed to set up Schulmanager (%s)", failure_reason(err))
+        reason = failure_reason(err)
+        if is_temporary_connection_error(err):
+            raise ConfigEntryNotReady(f"Temporary Schulmanager setup failure ({reason})") from None
+        _LOGGER.error("Failed to sign in or load students (%s)", reason)
         return False
     
     # Create coordinator with API instances

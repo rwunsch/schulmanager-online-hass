@@ -15,13 +15,27 @@ from .bundle import BundleDetectionError, detect_bundle_version
 
 _LOGGER = logging.getLogger(__name__)
 
+RETRYABLE_LOGIN_STATUSES = frozenset({408, 429, 500, 502, 503, 504})
+
 
 class SchulmanagerAPIError(Exception):
     """An API failure with a message constructed by the integration."""
 
-    def __init__(self, message: str, *, reason: str = "cannot_connect"):
+    def __init__(
+        self, message: str, *, reason: str = "cannot_connect", retryable: bool = False
+    ) -> None:
         super().__init__(message)
         self.reason = reason
+        self.retryable = retryable
+
+
+def is_temporary_connection_error(error: Exception) -> bool:
+    """Recognize retryable failures without inspecting exception text or causes."""
+    if isinstance(error, SchulmanagerAPIError):
+        return error.retryable
+    if isinstance(error, (aiohttp.ClientSSLError, aiohttp.ServerFingerprintMismatch)):
+        return False
+    return isinstance(error, (TimeoutError, ConnectionError, aiohttp.ClientConnectionError))
 
 
 def failure_reason(error: Exception) -> str:
@@ -74,7 +88,9 @@ class SchulmanagerAPI:
             reason = failure_reason(err)
             message = f"Schulmanager login failed ({reason})"
             _LOGGER.error("%s", message)
-            raise SchulmanagerAPIError(message, reason=reason) from None
+            raise SchulmanagerAPIError(
+                message, reason=reason, retryable=is_temporary_connection_error(err)
+            ) from None
 
     async def _login(self, *, institution_id: Optional[int] = None) -> None:
         """Use the current web app login payload without obsolete salt/hash fields."""
@@ -88,7 +104,11 @@ class SchulmanagerAPI:
         async with self.session.post(LOGIN_URL, json=payload) as response:
             if response.status != 200:
                 reason = "invalid_auth" if response.status in (401, 403) else "cannot_connect"
-                raise SchulmanagerAPIError(f"Login failed (HTTP {response.status})", reason=reason)
+                raise SchulmanagerAPIError(
+                    f"Login failed (HTTP {response.status})",
+                    reason=reason,
+                    retryable=response.status in RETRYABLE_LOGIN_STATUSES,
+                )
             
             data = await response.json()
             if not isinstance(data, dict):

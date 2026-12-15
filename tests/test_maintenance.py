@@ -17,6 +17,8 @@ from types import ModuleType, SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
+import aiohttp
+
 ROOT = Path(__file__).resolve().parents[1]
 COMPONENT = ROOT / "custom_components/schulmanager_online"
 FIXTURES = Path(__file__).parent / "fixtures/bundle"
@@ -30,7 +32,9 @@ def load_modules():
     modules[package].__path__ = [str(COMPONENT)]
     for name in ("homeassistant", "homeassistant.const", "homeassistant.helpers",
                  "homeassistant.helpers.device_registry", "homeassistant.config_entries",
-                 "homeassistant.core", "homeassistant.helpers.update_coordinator"):
+                 "homeassistant.core", "homeassistant.helpers.update_coordinator",
+                 "homeassistant.exceptions", "homeassistant.helpers.entity_registry",
+                 "homeassistant.helpers.aiohttp_client", f"{package}.coordinator"):
         modules[name] = ModuleType(name)
     modules["homeassistant.const"].Platform = SimpleNamespace(
         SENSOR="sensor", CALENDAR="calendar", BUTTON="button", TODO="todo"
@@ -38,6 +42,12 @@ def load_modules():
     dr = modules["homeassistant.helpers.device_registry"]
     dr.DeviceEntryType = SimpleNamespace(SERVICE="service")
     dr.DeviceRegistry = object
+    dr.async_get = Mock()
+    modules["homeassistant.exceptions"].ConfigEntryNotReady = type(
+        "ConfigEntryNotReady", (Exception,), {}
+    )
+    modules["homeassistant.helpers.aiohttp_client"].async_get_clientsession = Mock()
+    modules[f"{package}.coordinator"].SchulmanagerDataUpdateCoordinator = Mock()
     modules["homeassistant.config_entries"].ConfigEntry = object
     modules["homeassistant.core"].HomeAssistant = object
     modules["homeassistant.helpers.update_coordinator"].UpdateFailed = type(
@@ -45,7 +55,7 @@ def load_modules():
     )
     loaded = []
     with patch.dict(sys.modules, modules):
-        for name in ("const", "bundle", "api", "devices", "diagnostics"):
+        for name in ("const", "bundle", "api", "devices", "diagnostics", "__init__"):
             spec = importlib.util.spec_from_file_location(f"{package}.{name}", COMPONENT / f"{name}.py")
             module = importlib.util.module_from_spec(spec)
             sys.modules[spec.name] = module
@@ -54,7 +64,7 @@ def load_modules():
     return loaded[1:]
 
 
-bundle, api_module, devices, diagnostics = load_modules()
+bundle, api_module, devices, diagnostics, integration = load_modules()
 
 
 class DiagnosticsPrivacyTests(unittest.IsolatedAsyncioTestCase):
@@ -170,7 +180,127 @@ class Session:
 
     def post(self, url, **kwargs):
         self.posts.append((url, kwargs))
-        return next(self.replies)
+        reply = next(self.replies)
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+
+
+class SetupRetryTests(unittest.IsolatedAsyncioTestCase):
+    private = "synthetic-parent@example.invalid"
+
+    def prepare_setup(self, replies, *, schools=()):
+        session = Session(replies=replies)
+        entry = SimpleNamespace(
+            data={"email": self.private, "password": "synthetic-password", "schools": schools},
+            entry_id="test-entry",
+            options={},
+            async_on_unload=Mock(),
+            add_update_listener=Mock(),
+        )
+        hass = SimpleNamespace(
+            data={}, config_entries=SimpleNamespace(async_forward_entry_setups=AsyncMock())
+        )
+        coordinator = Mock(async_config_entry_first_refresh=AsyncMock())
+        patches = patch.multiple(
+            integration,
+            async_get_clientsession=Mock(return_value=session),
+            _register_custom_cards=AsyncMock(),
+            _async_register_services=AsyncMock(),
+            SchulmanagerDataUpdateCoordinator=Mock(return_value=coordinator),
+            async_get_device_registry=Mock(),
+            async_register_devices=Mock(),
+        )
+        return hass, entry, session, patches
+
+    async def test_setup_retries_network_errors_without_exposing_raw_exception(self):
+        for error, reason in (
+            (aiohttp.ClientConnectionError(self.private), "cannot_connect"),
+            (TimeoutError(self.private), "timeout"),
+        ):
+            with self.subTest(reason=reason):
+                hass, entry, session, patches = self.prepare_setup([error])
+                with patches, self.assertLogs(level="DEBUG") as logs:
+                    with self.assertRaisesRegex(integration.ConfigEntryNotReady, reason) as retry:
+                        await integration.async_setup_entry(hass, entry)
+                self.assertNotIn(self.private, "".join(
+                    logs.output + traceback.format_exception(retry.exception)
+                ))
+                self.assertEqual(len(session.posts), 1)
+                self.assertFalse(hass.data)
+                hass.config_entries.async_forward_entry_setups.assert_not_awaited()
+
+    async def test_setup_retries_temporary_login_http_errors(self):
+        for status in (408, 429, 500, 502, 503, 504):
+            with self.subTest(status=status):
+                hass, entry, session, patches = self.prepare_setup([Response(status=status)])
+                with patches, self.assertLogs(api_module._LOGGER, "ERROR") as logs:
+                    with self.assertRaises(integration.ConfigEntryNotReady):
+                        await integration.async_setup_entry(hass, entry)
+                self.assertIn(f"HTTP {status}", logs.output[0])
+                self.assertEqual(len(session.posts), 1)
+                self.assertFalse(hass.data)
+
+    async def test_setup_does_not_retry_rejected_credentials(self):
+        for status in (401, 403):
+            with self.subTest(status=status):
+                hass, entry, session, patches = self.prepare_setup([Response(status=status)])
+                with patches, self.assertLogs(level="ERROR") as logs:
+                    self.assertFalse(await integration.async_setup_entry(hass, entry))
+                self.assertIn("invalid_auth", "".join(logs.output))
+                self.assertNotIn(self.private, "".join(logs.output))
+                self.assertEqual(len(session.posts), 1)
+                self.assertFalse(hass.data)
+
+    async def test_setup_does_not_retry_other_permanent_failures(self):
+        for reply, reason in (
+            (Response(status=404), "cannot_connect"),
+            (Response(data={}), "invalid_response"),
+            (aiohttp.InvalidURL(self.private), "cannot_connect"),
+            (aiohttp.ServerFingerprintMismatch(b"a", b"b", self.private, 443), "cannot_connect"),
+            (FileNotFoundError(self.private), "cannot_connect"),
+        ):
+            with self.subTest(reply_type=type(reply).__name__):
+                hass, entry, _, patches = self.prepare_setup([reply])
+                with patches, self.assertLogs(level="ERROR") as logs:
+                    self.assertFalse(await integration.async_setup_entry(hass, entry))
+                self.assertIn(reason, "".join(logs.output))
+                self.assertNotIn(self.private, "".join(logs.output))
+                self.assertFalse(hass.data)
+
+    async def test_multi_school_setup_loads_reachable_school(self):
+        schools = [{"id": 11, "name_short": "School One"}, {"id": 22, "name_short": "School Two"}]
+        hass, entry, session, patches = self.prepare_setup([
+            TimeoutError(self.private),
+            Response(data={"jwt": "offline-token", "user": {"associatedStudent": {"id": 77}}}),
+        ], schools=schools)
+        with patches, self.assertLogs(level="WARNING") as logs:
+            self.assertTrue(await integration.async_setup_entry(hass, entry))
+        runtime = hass.data[integration.DOMAIN][entry.entry_id]
+        self.assertEqual(list(runtime["api_instances"]), [22])
+        self.assertEqual([student["_institution_id"] for student in runtime["students"]], [22])
+        self.assertEqual([post[1]["json"]["institutionId"] for post in session.posts], [11, 22])
+        self.assertNotIn(self.private, "".join(logs.output))
+        hass.config_entries.async_forward_entry_setups.assert_awaited_once()
+
+    async def test_multi_school_setup_retries_when_no_school_loads_and_one_failure_is_temporary(self):
+        schools = [{"id": 11, "name_short": "School One"}, {"id": 22, "name_short": "School Two"}]
+        for first_reply, retry_expected in ((TimeoutError(self.private), True),
+                                            (Response(status=403), False)):
+            with self.subTest(retry_expected=retry_expected):
+                hass, entry, session, patches = self.prepare_setup(
+                    [first_reply, Response(status=401)], schools=schools,
+                )
+                with patches, self.assertLogs(level="WARNING") as logs:
+                    if retry_expected:
+                        with self.assertRaisesRegex(integration.ConfigEntryNotReady, "timeout"):
+                            await integration.async_setup_entry(hass, entry)
+                    else:
+                        self.assertFalse(await integration.async_setup_entry(hass, entry))
+                self.assertEqual(len(session.posts), 2)
+                self.assertNotIn(self.private, "".join(logs.output))
+                self.assertFalse(hass.data)
+                hass.config_entries.async_forward_entry_setups.assert_not_awaited()
 
 
 def real_fixture():
