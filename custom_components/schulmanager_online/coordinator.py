@@ -19,7 +19,7 @@ from .api import (
     is_temporary_connection_error,
 )
 from .const import DEFAULT_LOOKAHEAD_WEEKS, DOMAIN, UPDATE_INTERVAL
-from .response_utils import items_or_empty
+from .response_utils import homework_subject, homework_text, items_or_empty
 from .free_hours_utils import add_free_hours_to_schedule, parse_time_to_minutes, format_minutes_to_time
 from .student_utils import get_api_for_student
 
@@ -1156,8 +1156,8 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
                     {
                         "student_id": student_id,
                         "student_name": student_names.get(student_id, ""),
-                        "subject": item.get("subject", ""),
-                        "homework": item.get("homework") or item.get("description", ""),
+                        "subject": homework_subject(item),
+                        "homework": homework_text(item),
                         "date": item.get("date", ""),
                     },
                 )
@@ -1195,8 +1195,8 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
     def _homework_key(self, student_id: int, item: Dict[str, Any]) -> Optional[str]:
         """Generate unique key for homework item."""
         date = str(item.get("date") or "").strip()
-        subject = str(item.get("subject") or "").strip()
-        homework = str(item.get("homework") or item.get("description") or "").strip()
+        subject = homework_subject(item).strip()
+        homework = homework_text(item).strip()
         if not date or not (subject or homework):
             return None
         return f"{student_id}_{date}_{subject}_{homework}"

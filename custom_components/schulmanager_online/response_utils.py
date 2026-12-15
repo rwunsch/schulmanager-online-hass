@@ -34,3 +34,39 @@ def items_or_empty(payload: Any, key: Optional[str] = None) -> List[Any]:
     """extract_items for consumers that treat anything unusable as no items."""
     items = extract_items(payload, key)
     return items if items is not None else []
+
+
+def _name_of(value: Any) -> str:
+    """Name of a subject given as plain text or as an object with name/abbreviation."""
+    if isinstance(value, dict):
+        for key in ("name", "abbreviation"):
+            if isinstance(value.get(key), str) and value[key].strip():
+                return value[key]
+        return ""
+    return value if isinstance(value, str) else ""
+
+
+def homework_subject(item: Any) -> str:
+    """Subject of a homework item: documented text, an object, or inside a nested homework."""
+    if not isinstance(item, dict):
+        return ""
+    nested = item.get("homework")
+    return _name_of(item.get("subject")) or (
+        _name_of(nested.get("subject")) if isinstance(nested, dict) else ""
+    )
+
+
+def homework_text(item: Any) -> str:
+    """Task text of a homework item: documented text or a nested object (title/task/text)."""
+    if not isinstance(item, dict):
+        return ""
+    task = item.get("homework")
+    if isinstance(task, dict):
+        for key in ("title", "task", "text", "description", "homework"):
+            if isinstance(task.get(key), str) and task[key].strip():
+                return task[key]
+        task = None
+    if isinstance(task, str) and task:
+        return task
+    description = item.get("description")
+    return description if isinstance(description, str) else ""

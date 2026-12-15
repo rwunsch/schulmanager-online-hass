@@ -567,6 +567,23 @@ class PartialUpdateTest(unittest.IsolatedAsyncioTestCase):
         api.get_students.assert_not_called()                             # withheld students are not re-added
         self.assertEqual(data["students"], {})
 
+    def test_homework_item_text_and_subject_accept_documented_and_nested_shapes(self):
+        from importlib import import_module
+        utils = import_module(f"{PACKAGE_NAME}.response_utils")
+        cases = (
+            ({"subject": "Fach", "homework": "Aufgabe"}, "Fach", "Aufgabe"),
+            ({"subject": {"name": "Fach", "abbreviation": "F"}, "homework": "Aufgabe"}, "Fach", "Aufgabe"),
+            ({"subject": {"abbreviation": "F"}, "homework": "Aufgabe"}, "F", "Aufgabe"),
+            ({"homework": {"subject": {"name": "Fach"}, "title": "Aufgabe"}}, "Fach", "Aufgabe"),
+            ({"homework": {"subject": "Fach", "task": "Aufgabe"}}, "Fach", "Aufgabe"),
+            ({"subject": "Fach", "description": "Aufgabe"}, "Fach", "Aufgabe"),
+            ({}, "", ""), ({"subject": 7, "homework": 7}, "", ""), (None, "", ""),
+        )
+        for item, subject, text in cases:
+            with self.subTest(item=item):
+                self.assertEqual(utils.homework_subject(item), subject)
+                self.assertEqual(utils.homework_text(item), text)
+
     async def test_pending_school_resume_schedules_one_reload_when_it_answers(self):
         api = self.fake_api()
         coordinator = self.coordinator_for({1: api}, [{"id": 5, "_institution_id": 1}])

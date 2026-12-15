@@ -19,7 +19,7 @@ from .const import (
 )
 from .coordinator import SchulmanagerDataUpdateCoordinator
 from .entity_utils import SchoolBoundEntityMixin
-from .response_utils import items_or_empty
+from .response_utils import homework_subject, homework_text, items_or_empty
 from .free_hours_utils import is_free_hour, parse_time_to_minutes, format_minutes_to_time
 
 _LOGGER = logging.getLogger(__name__)
@@ -527,18 +527,9 @@ class SchulmanagerOnlineCalendar(SchoolBoundEntityMixin, CoordinatorEntity, Cale
             ).replace(tzinfo=TIMEZONE)
             end_datetime = start_datetime + timedelta(hours=1)
             
-            # Extract homework details from nested structure
-            homework_details = homework.get("homework", {})
-            
-            # Get subject information
-            subject_info = homework_details.get("subject", {})
-            if isinstance(subject_info, dict):
-                subject = subject_info.get("name", subject_info.get("abbreviation", "Homework"))
-            else:
-                subject = str(subject_info) if subject_info else "Homework"
-            
-            # Get homework title/task
-            hw_title = homework_details.get("title", homework_details.get("task", ""))
+            # Subject and task text: plain text, subject objects and nested homework objects
+            subject = homework_subject(homework) or "Homework"
+            hw_title = homework_text(homework)
             
             # Create event title
             title = f"📝 {subject}"
