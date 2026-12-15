@@ -12,7 +12,7 @@ from homeassistant.helpers.device_registry import (
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
-from .api import SchulmanagerAPI
+from .api import SchulmanagerAPI, SchulmanagerAPIError, failure_reason
 from .const import CONF_EMAIL, CONF_PASSWORD, DOMAIN
 from .coordinator import SchulmanagerDataUpdateCoordinator
 from .institution_utils import build_institution_display_info
@@ -48,11 +48,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 school_name = school.get("name")
                 
                 if not school_id:
-                    _LOGGER.warning("Skipping school with no ID: %s", school)
+                    _LOGGER.warning("Skipping school without an institution ID")
                     continue
                 
                 try:
-                    _LOGGER.info("Setting up API for school: %s (ID: %d)", school_name, school_id)
+                    _LOGGER.info("Setting up API for a school")
                     
                     # Create API instance for this school
                     school_api = SchulmanagerAPI(email, password, session)
@@ -79,7 +79,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                             institution_city = info.city
                             institution_address = info.address
                         except Exception as e:
-                            _LOGGER.warning("Could not fetch detailed info for school %d: %s", school_id, e)
+                            _LOGGER.warning("Could not fetch institution details (%s)", type(e).__name__)
                     
                     # Add institution info to each student
                     for student in school_students:
@@ -93,15 +93,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                     # Store API instance
                     api_instances[school_id] = school_api
                     
-                    _LOGGER.info("Found %d students in %s", len(school_students), school_name)
+                    _LOGGER.info("Found %d students at a school", len(school_students))
                     
                 except Exception as e:
-                    _LOGGER.error("Failed to setup school %s (ID: %d): %s", school_name, school_id, e)
+                    _LOGGER.error("Failed to set up a school (%s)", type(e).__name__)
                     # Continue with other schools even if one fails
                     continue
             
             if not all_students:
-                _LOGGER.error("No students found across any schools for account %s", email)
+                _LOGGER.error("No students found across any schools for the account")
                 return False
                 
             _LOGGER.info("Total students found across all schools: %d", len(all_students))
@@ -116,7 +116,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             students = await api.get_students()
             
             if not students:
-                _LOGGER.error("No students found for account %s", email)
+                _LOGGER.error("No students found for the account")
                 return False
             
             # Add institution info if available
@@ -134,7 +134,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                         institution_name_short = entry.data.get("institution_name_short", institution_name)
                         institution_city = entry.data.get("institution_city", "")
                         institution_address = entry.data.get("institution_address", "")
-                        _LOGGER.debug("Using institution data from config: %s", institution_name)
+                        _LOGGER.debug("Using cached institution data")
                     else:
                         # Fetch from API using the new get-institution endpoint
                         institution_data = await api.get_institution()
@@ -144,9 +144,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                         institution_city = info.city
                         institution_address = info.address
 
-                        _LOGGER.info("✅ Retrieved institution from API: %s", institution_name)
+                        _LOGGER.info("Retrieved institution details from API")
                 except Exception as e:
-                    _LOGGER.warning("Could not fetch institution details: %s (using fallback)", e)
+                    _LOGGER.warning("Could not fetch institution details, using fallback (%s)", type(e).__name__)
                 
                 for student in students:
                     student["_institution_id"] = api.institution_id
@@ -155,7 +155,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                     student["_institution_city"] = institution_city
                     student["_institution_address"] = institution_address
                 
-                _LOGGER.info("Added institution info: ID=%d, Name=%s", api.institution_id, institution_name)
                 api_instances[api.institution_id] = api
             else:
                 # No institution ID - use generic key
@@ -163,10 +162,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 api_instances[0] = api
             
             all_students = students
-            _LOGGER.info("Found %d students for account %s", len(students), email)
+            _LOGGER.info("Found %d students for the account", len(students))
         
-    except Exception as e:
-        _LOGGER.error("Failed to authenticate or get students: %s", e)
+    except SchulmanagerAPIError as err:
+        _LOGGER.error("Failed to sign in or load students (%s)", err.reason)
+        return False
+    except Exception as err:
+        _LOGGER.error("Failed to set up Schulmanager (%s)", failure_reason(err))
         return False
     
     # Create coordinator with API instances
@@ -262,7 +264,7 @@ async def _async_migrate_unique_ids_to_student_id(
                 students.extend(await api.get_students())
             except Exception as e:
                 _LOGGER.warning(
-                    "Skipping unique_id migration for school %s: %s", school_id, e
+                    "Skipping unique ID migration for a school (%s)", type(e).__name__
                 )
 
         if not students:
@@ -290,20 +292,16 @@ async def _async_migrate_unique_ids_to_student_id(
                 new_unique_id = f"{entity.unique_id[: -len(old_suffix)]}_{student_id}"
                 if new_unique_id == entity.unique_id:
                     continue
-                _LOGGER.info(
-                    "Migrating %s unique_id '%s' -> '%s'",
-                    entity.entity_id, entity.unique_id, new_unique_id,
-                )
                 try:
                     entity_registry.async_update_entity(
                         entity.entity_id, new_unique_id=new_unique_id
                     )
                 except Exception as e:
                     _LOGGER.warning(
-                        "Could not migrate unique_id for %s: %s", entity.entity_id, e
+                        "Could not migrate an entity unique ID (%s)", type(e).__name__
                     )
-    except Exception:
-        _LOGGER.exception("Unique_id migration to student_id-based scheme failed")
+    except Exception as err:
+        _LOGGER.warning("Entity unique ID migration failed (%s)", type(err).__name__)
 
 
 async def _register_custom_cards(hass: HomeAssistant) -> None:
@@ -377,9 +375,7 @@ async def _register_custom_cards(hass: HomeAssistant) -> None:
         _LOGGER.info("🎨 Custom card registration completed successfully")
         
     except Exception as e:
-        _LOGGER.error("Failed to register custom cards: %s", e)
-        import traceback
-        _LOGGER.error("Traceback: %s", traceback.format_exc())
+        _LOGGER.error("Failed to register custom cards (%s)", type(e).__name__)
 
 
 async def _async_register_services(hass: HomeAssistant) -> None:
@@ -413,7 +409,7 @@ async def _async_register_services(hass: HomeAssistant) -> None:
                 await coord.async_request_refresh()
                 setattr(coord, "_last_manual_refresh", now)
             except Exception:
-                _LOGGER.debug("Manual refresh failed", exc_info=True)
+                _LOGGER.debug("Manual refresh failed")
 
     async def _svc_clear_debug(call):
         from pathlib import Path
@@ -428,7 +424,7 @@ async def _async_register_services(hass: HomeAssistant) -> None:
                     except Exception:
                         pass
         except Exception:
-            _LOGGER.debug("Clear debug failed", exc_info=True)
+            _LOGGER.debug("Clear debug failed")
 
     hass.services.async_register(DOMAIN, "clear_cache", _svc_clear_cache)
     hass.services.async_register(DOMAIN, "refresh", _svc_refresh)

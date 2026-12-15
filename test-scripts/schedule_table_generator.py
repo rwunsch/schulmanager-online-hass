@@ -10,13 +10,13 @@ This script creates a clean, readable schedule table showing:
 
 import asyncio
 import sys
-import os
 import re
 import json
-import getpass
 from datetime import datetime, date, timedelta
 from typing import Dict, List, Any, Optional
 from collections import defaultdict
+
+from live_credentials import get_live_credentials, require_live_opt_in
 
 try:
     import aiohttp
@@ -27,7 +27,6 @@ except ImportError as e:
     sys.exit(1)
 
 # Configuration
-CREDENTIALS_FILE = os.path.join(os.path.dirname(__file__), '.credentials')
 MAX_LESSON_NUMBER = 12
 WORKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday']
 
@@ -334,63 +333,11 @@ class CleanScheduleTableGenerator:
             traceback.print_exc()
 
 
-def load_credentials() -> tuple[str, str]:
-    """Load credentials from file or prompt user."""
-    
-    # Try .credentials file
-    if os.path.exists(CREDENTIALS_FILE):
-        try:
-            with open(CREDENTIALS_FILE, 'r') as f:
-                lines = f.read().strip().split('\n')
-                if len(lines) >= 2:
-                    return lines[0].strip(), lines[1].strip()
-        except Exception:
-            pass
-    
-    # Try environment variables
-    email = os.getenv('SCHULMANAGER_EMAIL')
-    password = os.getenv('SCHULMANAGER_PASSWORD')
-    if email and password:
-        return email, password
-    
-    # Prompt user
-    print("🔐 Enter your Schulmanager Online credentials:")
-    try:
-        email = input("📧 Email: ").strip()
-        password = getpass.getpass("🔒 Password: ").strip()
-        
-        if not email or not password:
-            return None, None
-        
-        # Optionally save credentials
-        save = input("💾 Save credentials? (y/N): ").strip().lower()
-        if save in ['y', 'yes']:
-            try:
-                with open(CREDENTIALS_FILE, 'w') as f:
-                    f.write(f"{email}\n{password}\n")
-                os.chmod(CREDENTIALS_FILE, 0o600)
-                print(f"✅ Credentials saved to {CREDENTIALS_FILE}")
-            except Exception as e:
-                print(f"⚠️  Failed to save: {e}")
-        
-        return email, password
-        
-    except KeyboardInterrupt:
-        return None, None
-
-
 async def main():
-    """Main function."""
-    # Check command line arguments
-    if len(sys.argv) == 3:
-        email, password = sys.argv[1], sys.argv[2]
-    else:
-        email, password = load_credentials()
-    
-    if not email or not password:
-        print("❌ No valid credentials provided")
-        sys.exit(1)
-    
+    """Generate a local timetable from a manually authorized live login."""
+    require_live_opt_in()
+    email, password = get_live_credentials()
+
     async with CleanScheduleTableGenerator(email, password) as generator:
         await generator.generate_schedule_table()
 

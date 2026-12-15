@@ -3,83 +3,97 @@ from __future__ import annotations
 
 from typing import Any
 
-from homeassistant.components.diagnostics import async_redact_data
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.update_coordinator import UpdateFailed
 
-REDACT_KEYS = {
-    "email",
-    "username",
-    "password",
-    "jwt",
-    "token",
-    "authorization",
-    "hash",
-    "salt",
-    "firstname",
-    "lastname",
-    "name",
-}
+from .api import SchulmanagerAPIError, failure_reason
+from .const import (
+    CONF_LOOKAHEAD_WEEKS,
+    OPT_SCHEDULE_HIDE_CANCELLED_NO_HIGHLIGHT,
+    OPT_SCHEDULE_HIGHLIGHT,
+)
+
+BOOLEAN_OPTIONS = (
+    "include_homework",
+    "include_exams",
+    "include_letters",
+    "include_grades",
+    OPT_SCHEDULE_HIGHLIGHT,
+    OPT_SCHEDULE_HIDE_CANCELLED_NO_HIGHLIGHT,
+)
+BUNDLE_SOURCES = (
+    "not_detected",
+    "detected",
+    "last_api_success",
+    "previous_detection",
+    "emergency_fallback",
+)
 
 
 async def async_get_config_entry_diagnostics(
     hass: HomeAssistant, entry: ConfigEntry
 ) -> dict[str, Any]:
-    """Return diagnostics for a config entry with secrets redacted."""
+    """Export only explicitly selected technical status and aggregate counts."""
     runtime = hass.data.get(entry.domain, {}).get(entry.entry_id, {})
-    coord = runtime.get("coordinator")
-    api_instances = runtime.get("api_instances", {})
+    coordinator = runtime.get("coordinator")
     students = runtime.get("students", [])
+    api_instances = runtime.get("api_instances", {})
+    schools = entry.data.get("schools")
+    last_exception = getattr(coordinator, "last_exception", None)
 
-    # Gather multi-school information
-    multi_school_info = {
-        "has_institution_id_in_config": "institution_id" in entry.data,
-        "institution_id_value": entry.data.get("institution_id"),
-        "api_instances_count": len(api_instances),
-        "api_institution_ids": list(api_instances.keys()),
+    options: dict[str, bool | int] = {
+        key: entry.options[key]
+        for key in BOOLEAN_OPTIONS
+        if type(entry.options.get(key)) is bool
     }
-    
-    # Check students structure
-    student_diagnostics = []
-    for student in students:
-        student_diagnostics.append({
-            "id": student.get("id"),
-            "has_institution_id_field": "institutionId" in student,
-            "institution_id_if_present": student.get("institutionId"),
-            "has__institution_id_field": "_institution_id" in student,
-            "_institution_id": student.get("_institution_id"),
-            "_institution_name": student.get("_institution_name"),
-            "class_id": student.get("classId"),
+    weeks = entry.options.get(CONF_LOOKAHEAD_WEEKS)
+    if type(weeks) is int and 1 <= weeks <= 4:
+        options[CONF_LOOKAHEAD_WEEKS] = weeks
+
+    services = []
+    for api in api_instances.values():
+        source = getattr(api, "bundle_version_source", None)
+        services.append({
+            "has_token": bool(getattr(api, "token", None)),
+            "has_token_expiry": getattr(api, "token_expires", None) is not None,
+            "has_bundle_version": bool(getattr(api, "bundle_version", None)),
+            "bundle_version_source": (
+                source if type(source) is str and source in BUNDLE_SOURCES else "unknown"
+            ),
+            "has_last_successful_bundle_version": bool(
+                getattr(api, "last_successful_bundle_version", None)
+            ),
         })
 
-    data = {
+    if isinstance(last_exception, UpdateFailed):
+        error_reason = "update_failed"
+    elif isinstance(last_exception, SchulmanagerAPIError):
+        error_reason = "api_error"
+    else:
+        error_reason = failure_reason(last_exception) if last_exception is not None else None
+
+    last_update_success = getattr(coordinator, "last_update_success", None)
+    return {
         "entry": {
-            "title": entry.title,
-            "data": dict(entry.data),
-            "options": dict(entry.options),
-            "version": entry.version,
+            "version": entry.version if type(entry.version) is int else None,
+            "options": options,
         },
-        "multi_school": multi_school_info,
+        "multi_school": {
+            "has_institution_id_in_config": entry.data.get("institution_id") is not None,
+            "configured_school_count": len(schools) if isinstance(schools, list) else 0,
+            "api_instances_count": len(api_instances),
+        },
         "students": {
             "count": len(students),
-            "details": student_diagnostics,
+            "with_institution_id_field": sum("institutionId" in student for student in students),
+            "with_assigned_institution": sum(
+                student.get("_institution_id") is not None for student in students
+            ),
         },
-        "service": {
-            str(institution_id): {
-                "has_token": bool(getattr(api, "token", None)),
-                "token_expires": str(getattr(api, "token_expires", None)),
-                "has_bundle_version": bool(getattr(api, "bundle_version", None)),
-                "bundle_version": getattr(api, "bundle_version", None),
-                "bundle_version_source": getattr(api, "bundle_version_source", "not_detected"),
-                "last_successful_bundle_version": getattr(api, "last_successful_bundle_version", None),
-            }
-            for institution_id, api in api_instances.items()
-        },
+        "service": services,
         "coordinator": {
-            "last_update_success": getattr(coord, "last_update_success", None),
-            "last_exception": str(getattr(coord, "last_exception", None)) if getattr(coord, "last_exception", None) else None,
+            "last_update_success": last_update_success if type(last_update_success) is bool else None,
+            "last_error_reason": error_reason,
         },
     }
-    return async_redact_data(data, REDACT_KEYS)
-
-

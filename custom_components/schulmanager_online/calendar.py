@@ -160,19 +160,17 @@ class SchulmanagerOnlineCalendar(CoordinatorEntity, CalendarEntity):
             # Find current event (happening now)
             for event in events:
                 if event.start <= now <= event.end:
-                    _LOGGER.debug(f"Current event found: {event.summary}")
                     return event
             
             # Find next upcoming event
             for event in events:
                 if event.start > now:
-                    _LOGGER.debug(f"Next event found: {event.summary}")
                     return event
             
             return None
             
         except Exception as e:
-            _LOGGER.error(f"Error getting next event: {e}")
+            _LOGGER.error("Error getting next event (%s)", type(e).__name__)
             return None
 
     @property
@@ -191,7 +189,7 @@ class SchulmanagerOnlineCalendar(CoordinatorEntity, CalendarEntity):
             return "off"
             
         except Exception as e:
-            _LOGGER.error(f"Error getting calendar state: {e}")
+            _LOGGER.error("Error getting calendar state (%s)", type(e).__name__)
             return "off"
 
     @property
@@ -226,7 +224,7 @@ class SchulmanagerOnlineCalendar(CoordinatorEntity, CalendarEntity):
                 })
         
         except Exception as e:
-            _LOGGER.error(f"Error getting calendar attributes: {e}")
+            _LOGGER.error("Error getting calendar attributes (%s)", type(e).__name__)
             attributes.update({
                 "message": "Error loading events",
                 "description": str(e),
@@ -249,7 +247,7 @@ class SchulmanagerOnlineCalendar(CoordinatorEntity, CalendarEntity):
             return self._get_events(start_date, end_date)
             
         except Exception as e:
-            _LOGGER.error(f"Error in async_get_events: {e}")
+            _LOGGER.error("Error in async_get_events (%s)", type(e).__name__)
             return []
 
     def _get_events(self, start_date: datetime, end_date: datetime) -> List[CalendarEvent]:
@@ -257,10 +255,9 @@ class SchulmanagerOnlineCalendar(CoordinatorEntity, CalendarEntity):
         try:
             student_data = self.coordinator.get_student_data(self.student_id)
             if not student_data:
-                _LOGGER.debug(f"No student data available for student {self.student_id}")
+                _LOGGER.debug("No student data available for calendar")
                 return []
 
-            _LOGGER.debug(f"Getting {self.calendar_type} events for student {self.student_id} from {start_date} to {end_date}")
             
             events = []
             
@@ -291,9 +288,8 @@ class SchulmanagerOnlineCalendar(CoordinatorEntity, CalendarEntity):
             return events
             
         except Exception as e:
-            _LOGGER.error(f"Error getting events: {e}")
-            import traceback
-            _LOGGER.error(traceback.format_exc())
+            _LOGGER.error("Error getting events (%s)", type(e).__name__)
+
             return []
 
     def _get_schedule_events(
@@ -317,16 +313,13 @@ class SchulmanagerOnlineCalendar(CoordinatorEntity, CalendarEntity):
         grouped: Dict[str, List[Dict[str, Any]]] = {}
         for i, lesson in enumerate(schedule):
             try:
-                _LOGGER.debug(f"Processing lesson {i+1}: date={lesson.get('date')}, class_hour={lesson.get('classHour', {}).get('number')}")
                 date_key = str(lesson.get("date") or "")[:10]
                 hour = (lesson.get("classHour") or {}).get("number")
                 hour_key = str(hour) if hour is not None else f"idx_{i}"
                 key = f"{date_key}|{hour_key}"
                 grouped.setdefault(key, []).append(lesson)
             except Exception as e:
-                _LOGGER.warning(f"Failed to create lesson event: {e}")
-                import traceback
-                _LOGGER.debug(traceback.format_exc())
+                _LOGGER.warning("Failed to create lesson event (%s)", type(e).__name__)
                 continue
         
         # Build events per group with de-dup logic
@@ -360,9 +353,7 @@ class SchulmanagerOnlineCalendar(CoordinatorEntity, CalendarEntity):
         """Get homework events."""
         events = []
         homework_data = student_data.get("homework", [])
-        
-        _LOGGER.debug(f"Homework data type: {type(homework_data)}, content: {homework_data}")
-        
+
         # Handle different data structures
         if isinstance(homework_data, dict):
             homeworks = homework_data.get("homeworks", [])
@@ -371,25 +362,14 @@ class SchulmanagerOnlineCalendar(CoordinatorEntity, CalendarEntity):
         
         _LOGGER.debug(f"Processing {len(homeworks)} homework items for date range {start_date} to {end_date}")
         
-        for i, homework in enumerate(homeworks):
+        for homework in homeworks:
             try:
-                _LOGGER.debug(f"Processing homework {i+1}: date={homework.get('date')}")
                 event = self._create_homework_event(homework)
-                if event:
-                    _LOGGER.debug(f"Created homework event: {event.summary} from {event.start} to {event.end}")
-                    if self._event_in_range(event, start_date, end_date):
-                        events.append(event)
-                        _LOGGER.debug(f"Homework event added to calendar (in range)")
-                    else:
-                        _LOGGER.debug(f"Homework event not in range")
-                else:
-                    _LOGGER.debug(f"Failed to create homework event for item {i+1}")
-            except Exception as e:
-                _LOGGER.warning(f"Failed to create homework event: {e}")
-                import traceback
-                _LOGGER.debug(traceback.format_exc())
-                continue
-        
+                if event and self._event_in_range(event, start_date, end_date):
+                    events.append(event)
+            except Exception as err:
+                _LOGGER.warning("Failed to create homework event (%s)", type(err).__name__)
+
         _LOGGER.debug(f"Created {len(events)} homework events")
         return events
 
@@ -415,7 +395,7 @@ class SchulmanagerOnlineCalendar(CoordinatorEntity, CalendarEntity):
                 if event and self._event_in_range(event, start_date, end_date):
                     events.append(event)
             except Exception as e:
-                _LOGGER.warning(f"Failed to create exam event: {e}")
+                _LOGGER.warning("Failed to create exam event (%s)", type(e).__name__)
                 continue
         
         return events
@@ -425,7 +405,7 @@ class SchulmanagerOnlineCalendar(CoordinatorEntity, CalendarEntity):
         try:
             return event.start <= end_date and event.end >= start_date
         except Exception as e:
-            _LOGGER.warning(f"Error checking event range: {e}")
+            _LOGGER.warning("Error checking event range (%s)", type(e).__name__)
             return False
 
     def _create_lesson_event(self, lesson: Dict[str, Any], *, highlight: bool = True) -> Optional[CalendarEvent]:
@@ -536,9 +516,8 @@ class SchulmanagerOnlineCalendar(CoordinatorEntity, CalendarEntity):
             )
             
         except Exception as e:
-            _LOGGER.warning(f"Failed to create lesson event: {e}")
-            import traceback
-            _LOGGER.debug(traceback.format_exc())
+            _LOGGER.warning("Failed to create lesson event (%s)", type(e).__name__)
+
             return None
 
     def _create_homework_event(self, homework: Dict[str, Any]) -> Optional[CalendarEvent]:
@@ -602,7 +581,7 @@ class SchulmanagerOnlineCalendar(CoordinatorEntity, CalendarEntity):
             )
             
         except Exception as e:
-            _LOGGER.warning(f"Failed to create homework event: {e}")
+            _LOGGER.warning("Failed to create homework event (%s)", type(e).__name__)
             return None
 
     def _create_exam_event(self, exam: Dict[str, Any]) -> Optional[CalendarEvent]:
@@ -675,7 +654,7 @@ class SchulmanagerOnlineCalendar(CoordinatorEntity, CalendarEntity):
             )
             
         except Exception as e:
-            _LOGGER.warning(f"Failed to create exam event: {e}")
+            _LOGGER.warning("Failed to create exam event (%s)", type(e).__name__)
             return None
 
     def _get_configurable_class_times(self, class_hour_number: str) -> tuple[str, str]:
@@ -709,6 +688,6 @@ class SchulmanagerOnlineCalendar(CoordinatorEntity, CalendarEntity):
             return default_times.get(class_hour_number, ("08:00", "08:45"))
             
         except Exception as e:
-            _LOGGER.debug(f"Error calculating configurable class times: {e}")
+            _LOGGER.debug("Error calculating configurable class times (%s)", type(e).__name__)
             # Fallback to default times
             return DEFAULT_CLASS_TIMES.get(class_hour_number, ("08:00", "08:45"))

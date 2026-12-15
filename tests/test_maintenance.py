@@ -9,8 +9,10 @@ import asyncio
 from datetime import datetime, timedelta
 import importlib.util
 import io
+import json
 from pathlib import Path
 import sys
+import traceback
 from types import ModuleType, SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
@@ -27,7 +29,8 @@ def load_modules():
     modules = {package: ModuleType(package)}
     modules[package].__path__ = [str(COMPONENT)]
     for name in ("homeassistant", "homeassistant.const", "homeassistant.helpers",
-                 "homeassistant.helpers.device_registry"):
+                 "homeassistant.helpers.device_registry", "homeassistant.config_entries",
+                 "homeassistant.core", "homeassistant.helpers.update_coordinator"):
         modules[name] = ModuleType(name)
     modules["homeassistant.const"].Platform = SimpleNamespace(
         SENSOR="sensor", CALENDAR="calendar", BUTTON="button", TODO="todo"
@@ -35,9 +38,14 @@ def load_modules():
     dr = modules["homeassistant.helpers.device_registry"]
     dr.DeviceEntryType = SimpleNamespace(SERVICE="service")
     dr.DeviceRegistry = object
+    modules["homeassistant.config_entries"].ConfigEntry = object
+    modules["homeassistant.core"].HomeAssistant = object
+    modules["homeassistant.helpers.update_coordinator"].UpdateFailed = type(
+        "UpdateFailed", (Exception,), {}
+    )
     loaded = []
     with patch.dict(sys.modules, modules):
-        for name in ("const", "bundle", "api", "devices"):
+        for name in ("const", "bundle", "api", "devices", "diagnostics"):
             spec = importlib.util.spec_from_file_location(f"{package}.{name}", COMPONENT / f"{name}.py")
             module = importlib.util.module_from_spec(spec)
             sys.modules[spec.name] = module
@@ -46,7 +54,84 @@ def load_modules():
     return loaded[1:]
 
 
-bundle, api_module, devices = load_modules()
+bundle, api_module, devices, diagnostics = load_modules()
+
+
+class DiagnosticsPrivacyTests(unittest.IsolatedAsyncioTestCase):
+    async def test_exports_only_allowed_fields_in_all_coordinator_states(self):
+        email = "synthetic.parent@example.invalid"
+        student_name = "Synthetic Student"
+        password = "synthetic-password"
+        token = "synthetic-token"
+        school = "Synthetic School"
+        street = "Synthetic Street"
+        student_id, school_id, class_id = 91711, 92722, 93733
+        entry = SimpleNamespace(
+            domain="schulmanager_online", entry_id="synthetic-entry", unique_id=email,
+            title=f"Schulmanager ({email})", version=3,
+            data={
+                "email": email,
+                "password": password,
+                "institution_id": school_id,
+                "schools": [{"id": school_id, "name": school, "address": street}],
+            },
+            options={
+                "include_homework": False,
+                "include_exams": {"name": student_name, "token": token},
+                "lookahead_weeks": 2,
+                "unknown_option": [{"email": email}],
+            },
+        )
+        student = {
+            "id": student_id, "name": student_name, "classId": class_id,
+            "institutionId": school_id, "_institution_id": school_id,
+            "_institution_name": school,
+        }
+        api = SimpleNamespace(
+            token=token, token_expires=datetime.now(), bundle_version=token,
+            bundle_version_source=f"{email}: {password}", last_successful_bundle_version=token,
+        )
+        runtime = {"api_instances": {school_id: api}, "students": [student]}
+        hass = SimpleNamespace(data={entry.domain: {entry.entry_id: runtime}})
+        for coordinator, success, reason in (
+            (None, None, None),
+            (SimpleNamespace(last_update_success=True, last_exception=None), True, None),
+            (SimpleNamespace(
+                last_update_success=False,
+                last_exception=diagnostics.UpdateFailed(f"{student_name}: {email} {token}"),
+            ), False, "update_failed"),
+        ):
+            with self.subTest(success=success):
+                runtime["coordinator"] = coordinator
+                exported = await diagnostics.async_get_config_entry_diagnostics(hass, entry)
+                self.assertEqual(exported, {
+                    "entry": {
+                        "version": 3,
+                        "options": {"include_homework": False, "lookahead_weeks": 2},
+                    },
+                    "multi_school": {
+                        "has_institution_id_in_config": True,
+                        "configured_school_count": 1,
+                        "api_instances_count": 1,
+                    },
+                    "students": {
+                        "count": 1,
+                        "with_institution_id_field": 1,
+                        "with_assigned_institution": 1,
+                    },
+                    "service": [{
+                        "has_token": True,
+                        "has_token_expiry": True,
+                        "has_bundle_version": True,
+                        "bundle_version_source": "unknown",
+                        "has_last_successful_bundle_version": True,
+                    }],
+                    "coordinator": {"last_update_success": success, "last_error_reason": reason},
+                })
+                serialized = json.dumps(exported)
+                for private in (email, student_name, password, token, school, street, entry.entry_id,
+                                str(student_id), str(school_id), str(class_id)):
+                    self.assertNotIn(private, serialized)
 
 
 class Response:
@@ -340,6 +425,28 @@ class APIMaintenanceTests(unittest.IsolatedAsyncioTestCase):
         with self.assertLogs(api_module._LOGGER, "DEBUG") as logs:
             await client._make_api_call([{"student": "private-student"}])
         self.assertNotIn("private", " ".join(logs.output))
+
+
+    async def test_api_logs_and_exceptions_hide_untrusted_statuses_and_error_text(self):
+        private = "synthetic-student@example.invalid"
+        client = self.client([Response(status=500, data={"results": [
+            {"status": 503}, {"status": private}, {"status": {"token": private}},
+        ]})])
+        with self.assertLogs(api_module._LOGGER, "DEBUG") as logs:
+            with self.assertRaisesRegex(api_module.SchulmanagerAPIError, "HTTP 500") as rejected:
+                await client._make_api_call([])
+        self.assertIn("503", " ".join(logs.output))
+        self.assertNotIn(private, " ".join(logs.output) + str(rejected.exception))
+
+        client = api_module.SchulmanagerAPI("synthetic-login", "synthetic-password", Session())
+        client.session.post = Mock(side_effect=TimeoutError(private))
+        with self.assertLogs(api_module._LOGGER, "ERROR") as logs:
+            with self.assertRaisesRegex(api_module.SchulmanagerAPIError, "timeout") as timed_out:
+                await client.authenticate()
+        self.assertEqual(timed_out.exception.reason, "timeout")
+        self.assertNotIn(private, " ".join(logs.output) + "".join(
+            traceback.format_exception(timed_out.exception)
+        ))
 
 
 class Registry:

@@ -911,14 +911,6 @@ def format_lesson_time(lesson, class_hours_map):
 
 ---
 
-## 📊 API Testing Data
-
-Complete test results and raw API responses are available in:
-- `test-scripts/schedules_api_test_results.json` - Full test results
-- `test-scripts/schedules_api_tester.py` - Test script for reproduction
-
----
-
 **Last Updated:** September 15, 2025  
 **Tested Against:** Live Schulmanager Online API  
 **Bundle Version:** 3505280ee7

@@ -235,7 +235,7 @@ The integration provides these `schulmanager_online` services:
        custom_components.schulmanager_online: debug
    ```
 
-Please remove credentials and personal student information before attaching logs or diagnostics to an issue.
+Share only reviewed technical excerpts when opening an issue. See [Collecting debug information](documentation/Debug_Information_Collection.md).
 
 ## Development and support
 

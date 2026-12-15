@@ -19,4 +19,4 @@ def get_api_for_student(
     if api_instances:
         return next(iter(api_instances.values()))
 
-    raise ValueError(f"No API instance found for student {student.get('id')}")
+    raise ValueError("No API instance found for the student")

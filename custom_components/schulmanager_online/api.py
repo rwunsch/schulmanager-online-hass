@@ -17,7 +17,26 @@ _LOGGER = logging.getLogger(__name__)
 
 
 class SchulmanagerAPIError(Exception):
-    """Exception raised for API errors."""
+    """An API failure with a message constructed by the integration."""
+
+    def __init__(self, message: str, *, reason: str = "cannot_connect"):
+        super().__init__(message)
+        self.reason = reason
+
+
+def failure_reason(error: Exception) -> str:
+    """Describe a failure using fixed categories, without inspecting its text."""
+    if isinstance(error, SchulmanagerAPIError):
+        return error.reason
+    if isinstance(error, TimeoutError):
+        return "timeout"
+    if isinstance(error, aiohttp.ContentTypeError):
+        return "invalid_response"
+    if isinstance(error, (aiohttp.ClientError, OSError)):
+        return "cannot_connect"
+    if isinstance(error, ValueError):
+        return "invalid_response"
+    return "unexpected_error"
 
 
 class SchulmanagerAPI:
@@ -48,10 +67,14 @@ class SchulmanagerAPI:
         """
         try:
             await self._login(institution_id=institution_id)
-            
-        except Exception as e:
-            _LOGGER.error("Authentication failed: %s", e)
-            raise SchulmanagerAPIError(f"Authentication failed: {e}") from e
+        except SchulmanagerAPIError as err:
+            _LOGGER.error("%s", err)
+            raise
+        except Exception as err:
+            reason = failure_reason(err)
+            message = f"Schulmanager login failed ({reason})"
+            _LOGGER.error("%s", message)
+            raise SchulmanagerAPIError(message, reason=reason) from None
 
     async def _login(self, *, institution_id: Optional[int] = None) -> None:
         """Use the current web app login payload without obsolete salt/hash fields."""
@@ -64,9 +87,12 @@ class SchulmanagerAPI:
         
         async with self.session.post(LOGIN_URL, json=payload) as response:
             if response.status != 200:
-                raise SchulmanagerAPIError(f"Login failed: {response.status}")
+                reason = "invalid_auth" if response.status in (401, 403) else "cannot_connect"
+                raise SchulmanagerAPIError(f"Login failed (HTTP {response.status})", reason=reason)
             
             data = await response.json()
+            if not isinstance(data, dict):
+                raise SchulmanagerAPIError("Login response is not an object", reason="invalid_response")
             # Handle multi-school accounts first
             if isinstance(data, dict) and "multipleAccounts" in data:
                 accounts = data.get("multipleAccounts") or []
@@ -80,7 +106,7 @@ class SchulmanagerAPI:
             self.token = data.get("jwt") or data.get("token")  # Try both jwt and token
             
             if not self.token:
-                raise SchulmanagerAPIError("No token received (and no multipleAccounts)")
+                raise SchulmanagerAPIError("Login response contained no token or schools", reason="invalid_response")
             
             # Store user data for later use
             self.user_data = data.get("user", {})
@@ -97,7 +123,7 @@ class SchulmanagerAPI:
                 except Exception:
                     self.institution_id = None
             
-            _LOGGER.debug("Login successful, token expires at %s", self.token_expires)
+            _LOGGER.debug("Login successful")
 
     def get_multiple_accounts(self) -> Optional[List[Dict[str, Any]]]:
         """Return multipleAccounts list if the account has multiple schools."""
@@ -148,7 +174,7 @@ class SchulmanagerAPI:
             else:
                 self.bundle_version_source = "detected"
                 self.bundle_version_expires = datetime.now() + timedelta(hours=1)
-                _LOGGER.debug("Detected bundleVersion %s from public app", version)
+                _LOGGER.debug("Detected bundleVersion from public app")
             self.bundle_version = version
             return version
 
@@ -196,14 +222,16 @@ class SchulmanagerAPI:
                 status = response.status
                 try:
                     data = await response.json()
-                except (ValueError, aiohttp.ContentTypeError) as err:
+                except (ValueError, aiohttp.ContentTypeError):
                     if status not in (401, 403):
-                        raise SchulmanagerAPIError(f"API response is not JSON (HTTP {status})") from err
+                        raise SchulmanagerAPIError(f"API response is not JSON (HTTP {status})") from None
                     data = {}
             statuses = self._response_statuses(data)
             auth_rejected = status in (401, 403) or any(code in (401, 403) for code in statuses)
             version_rejected = self._version_conflict(data)
-            _LOGGER.debug("API response HTTP %s, nested statuses %s", status, statuses)
+            # Arbitrary values in nested status fields may be server content.
+            safe_statuses = [code for code in statuses if type(code) is int and 100 <= code <= 599]
+            _LOGGER.debug("API response HTTP %s, nested HTTP statuses %s", status, safe_statuses)
             if (auth_rejected or version_rejected) and attempt == 0:
                 _LOGGER.warning(
                     "API rejected %s; refreshing and retrying once",
@@ -217,7 +245,7 @@ class SchulmanagerAPI:
                     await self.authenticate(institution_id=self.institution_id)
                 continue
             if status != 200 or auth_rejected or version_rejected:
-                raise SchulmanagerAPIError(f"API request rejected (HTTP {status}, nested statuses {statuses})")
+                raise SchulmanagerAPIError(f"API request rejected (HTTP {status}, nested HTTP statuses {safe_statuses})")
             if not isinstance(data, dict):
                 raise SchulmanagerAPIError("API response is not an object")
             if statuses and all(code == 200 for code in statuses):
@@ -247,15 +275,18 @@ class SchulmanagerAPI:
             
             # If no students found in user data, the account might not have student access
             if not students:
-                _LOGGER.warning("No students found in user data. User data keys: %s", list(self.user_data.keys()))
-                raise SchulmanagerAPIError("No students found for this account")
+                raise SchulmanagerAPIError("No students found for this account", reason="no_students")
             
             _LOGGER.debug("Found %d students", len(students))
             return students
             
-        except Exception as e:
-            _LOGGER.error("Failed to get students: %s", e)
-            raise SchulmanagerAPIError(f"Failed to get students: {e}") from e
+        except SchulmanagerAPIError:
+            raise
+        except Exception as err:
+            reason = failure_reason(err)
+            raise SchulmanagerAPIError(
+                f"Failed to get students ({reason})", reason=reason
+            ) from None
 
     async def get_institution(self) -> Dict[str, Any]:
         """Get institution/school details including name, address, etc.
@@ -294,28 +325,30 @@ class SchulmanagerAPI:
             
             first_result = results[0]
             if not isinstance(first_result, dict):
-                raise SchulmanagerAPIError(f"Unexpected result format: {type(first_result)}")
+                raise SchulmanagerAPIError("Institution API response has an invalid result format")
             
             # Check for successful status
             status = first_result.get("status", 0)
             if status != 200:
-                raise SchulmanagerAPIError(f"get-institution returned status {status}")
+                raise SchulmanagerAPIError("Institution API returned an unsuccessful status")
             
             institution_data = first_result.get("data", {})
             if not institution_data:
                 raise SchulmanagerAPIError("No institution data in response")
             
-            _LOGGER.debug("✅ Institution details retrieved: %s (ID: %s)", 
-                         institution_data.get("name"), 
-                         institution_data.get("id"))
+            _LOGGER.debug("Retrieved institution details")
             
             return institution_data
             
         except SchulmanagerAPIError:
             raise
-        except Exception as e:
-            _LOGGER.error("Failed to get institution details: %s", e)
-            raise SchulmanagerAPIError(f"Failed to get institution details: {e}") from e
+        except SchulmanagerAPIError:
+            raise
+        except Exception as err:
+            reason = failure_reason(err)
+            raise SchulmanagerAPIError(
+                f"Failed to get institution details ({reason})", reason=reason
+            ) from None
 
     async def get_schedule(
         self, 
@@ -334,7 +367,7 @@ class SchulmanagerAPI:
                 break
         
         if not student:
-            raise SchulmanagerAPIError(f"Student with ID {student_id} not found")
+            raise SchulmanagerAPIError("Requested student was not found")
         
         requests = [
             {
@@ -351,8 +384,6 @@ class SchulmanagerAPI:
         ]
         
         try:
-            _LOGGER.debug("🗓️ Requesting schedule for student %d from %s to %s", 
-                         student_id, start_date, end_date)
             
             response = await self._make_api_call(requests)
             results = response.get("results", [])
@@ -360,32 +391,28 @@ class SchulmanagerAPI:
             _LOGGER.debug("Schedule API response - Got %d results", len(results))
             
             if not results:
-                _LOGGER.error("❌ No schedule response received")
                 raise SchulmanagerAPIError("No schedule response")
             
             schedule_data = results[0]
-            status = schedule_data.get("status")
-            
-            _LOGGER.debug("Schedule API response status: %s", status)
-            
-            if status != 200:
-                _LOGGER.error("❌ Schedule API returned status %s", status)
-                raise SchulmanagerAPIError(f"Schedule API error: {status}")
+            if schedule_data.get("status") != 200:
+                raise SchulmanagerAPIError("Schedule API returned an unsuccessful status")
             
             # Extract lessons from the data field
             data = schedule_data.get("data", [])
             lessons = data if isinstance(data, list) else schedule_data.get("lessons", [])
             
-            _LOGGER.info("✅ Found %d lessons for student %d", len(lessons), student_id)
+            _LOGGER.info("Found %d lessons", len(lessons))
             
             # Return data in the format expected by the coordinator
             return {"lessons": lessons}
             
-        except Exception as e:
-            _LOGGER.error("❌ Failed to get schedule for student %d: %s", student_id, e)
-            _LOGGER.debug("Schedule request details - Student: %d, Start: %s, End: %s", 
-                         student_id, start_date, end_date)
-            raise SchulmanagerAPIError(f"Failed to get schedule: {e}") from e
+        except SchulmanagerAPIError:
+            raise
+        except Exception as err:
+            reason = failure_reason(err)
+            raise SchulmanagerAPIError(
+                f"Failed to get schedule ({reason})", reason=reason
+            ) from None
 
     async def get_homework(self, student_id: int) -> Dict[str, Any]:
         """Get homework for a student using the classbook module."""
@@ -407,13 +434,17 @@ class SchulmanagerAPI:
             homework_data = responses[0]
             homeworks = homework_data.get("homeworks", homework_data.get("data", []))
             
-            _LOGGER.debug("Found %d homework assignments for student %d", len(homeworks), student_id)
+            _LOGGER.debug("Found %d homework assignments", len(homeworks))
             
             return homework_data
             
-        except Exception as e:
-            _LOGGER.error("Failed to get homework for student %d: %s", student_id, e)
-            raise SchulmanagerAPIError(f"Failed to get homework: {e}") from e
+        except SchulmanagerAPIError:
+            raise
+        except Exception as err:
+            reason = failure_reason(err)
+            raise SchulmanagerAPIError(
+                f"Failed to get homework ({reason})", reason=reason
+            ) from None
 
     async def get_homework_legacy(self, student_id: int) -> Dict[str, Any]:
         """Get homework using legacy method (fallback)."""
@@ -433,9 +464,13 @@ class SchulmanagerAPI:
             
             return responses[0]
             
-        except Exception as e:
-            _LOGGER.error("Failed to get homework (legacy) for student %d: %s", student_id, e)
-            raise SchulmanagerAPIError(f"Failed to get homework (legacy): {e}") from e
+        except SchulmanagerAPIError:
+            raise
+        except Exception as err:
+            reason = failure_reason(err)
+            raise SchulmanagerAPIError(
+                f"Failed to get homework (legacy) ({reason})", reason=reason
+            ) from None
 
     async def get_grades(self, student_id: int) -> Dict[str, Any]:
         """Get grades for a student."""
@@ -462,13 +497,17 @@ class SchulmanagerAPI:
             grades_data = responses[0]
             grades = grades_data.get("grades", grades_data.get("data", []))
             
-            _LOGGER.debug("Found %d grades for student %d", len(grades), student_id)
+            _LOGGER.debug("Found %d grades", len(grades))
             
             return grades_data
             
-        except Exception as e:
-            _LOGGER.error("Failed to get grades for student %d: %s", student_id, e)
-            raise SchulmanagerAPIError(f"Failed to get grades: {e}") from e
+        except SchulmanagerAPIError:
+            raise
+        except Exception as err:
+            reason = failure_reason(err)
+            raise SchulmanagerAPIError(
+                f"Failed to get grades ({reason})", reason=reason
+            ) from None
 
     async def get_exams(self, student_id: int, start_date: datetime.date, end_date: datetime.date) -> Dict[str, Any]:
         """Get exams/tests for a student in a date range."""
@@ -494,13 +533,17 @@ class SchulmanagerAPI:
             exams_data = responses[0]
             exams = exams_data.get("exams", exams_data.get("data", []))
             
-            _LOGGER.debug("Found %d exams for student %d", len(exams), student_id)
+            _LOGGER.debug("Found %d exams", len(exams))
             
             return exams_data
             
-        except Exception as e:
-            _LOGGER.error("Failed to get exams for student %d: %s", student_id, e)
-            raise SchulmanagerAPIError(f"Failed to get exams: {e}") from e
+        except SchulmanagerAPIError:
+            raise
+        except Exception as err:
+            reason = failure_reason(err)
+            raise SchulmanagerAPIError(
+                f"Failed to get exams ({reason})", reason=reason
+            ) from None
 
     async def get_letters(self) -> Dict[str, Any]:
         """Get letters (Elternbriefe) for the user."""
@@ -525,15 +568,19 @@ class SchulmanagerAPI:
             letters_data = results[1]  # Second response is the letters
             
             if letters_data.get("status") != 200:
-                raise SchulmanagerAPIError(f"Letters API error: {letters_data.get('status')}")
+                raise SchulmanagerAPIError("Letters API returned an unsuccessful status")
             
             _LOGGER.debug("Found %d letters", len(letters_data.get("data", [])))
             
             return letters_data
             
-        except Exception as e:
-            _LOGGER.error("Failed to get letters: %s", e)
-            raise SchulmanagerAPIError(f"Failed to get letters: {e}") from e
+        except SchulmanagerAPIError:
+            raise
+        except Exception as err:
+            reason = failure_reason(err)
+            raise SchulmanagerAPIError(
+                f"Failed to get letters ({reason})", reason=reason
+            ) from None
 
     async def get_letter_details(self, letter_id: int, student_id: int) -> Dict[str, Any]:
         """Get detailed information for a specific letter including attachments."""
@@ -583,15 +630,19 @@ class SchulmanagerAPI:
             letter_data = results[0]
             
             if letter_data.get("status") != 200:
-                raise SchulmanagerAPIError(f"Letter details API error: {letter_data.get('status')}")
+                raise SchulmanagerAPIError("Letter details API returned an unsuccessful status")
             
-            _LOGGER.debug("Retrieved letter details for letter %d", letter_id)
+            _LOGGER.debug("Retrieved letter details")
             
             return letter_data
             
-        except Exception as e:
-            _LOGGER.error("Failed to get letter details for letter %d: %s", letter_id, e)
-            raise SchulmanagerAPIError(f"Failed to get letter details: {e}") from e
+        except SchulmanagerAPIError:
+            raise
+        except Exception as err:
+            reason = failure_reason(err)
+            raise SchulmanagerAPIError(
+                f"Failed to get letter details ({reason})", reason=reason
+            ) from None
 
     async def get_class_hours(self) -> List[Dict[str, Any]]:
         """Get class hours configuration."""
@@ -613,16 +664,20 @@ class SchulmanagerAPI:
             class_hours_data = results[0]
             
             if class_hours_data.get("status") != 200:
-                raise SchulmanagerAPIError(f"Class hours API error: {class_hours_data.get('status')}")
+                raise SchulmanagerAPIError("Class hours API returned an unsuccessful status")
             
             class_hours = class_hours_data.get("data", [])
             _LOGGER.debug("Retrieved %d class hours", len(class_hours))
             
             return class_hours
             
-        except Exception as e:
-            _LOGGER.error("Failed to get class hours: %s", e)
-            raise SchulmanagerAPIError(f"Failed to get class hours: {e}") from e
+        except SchulmanagerAPIError:
+            raise
+        except Exception as err:
+            reason = failure_reason(err)
+            raise SchulmanagerAPIError(
+                f"Failed to get class hours ({reason})", reason=reason
+            ) from None
 
     async def refresh_token(self) -> None:
         """Refresh the authentication token."""
