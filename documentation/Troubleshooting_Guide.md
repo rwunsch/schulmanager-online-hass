@@ -370,6 +370,23 @@ homeassistant:
    pip install aiohttp python-dateutil
    ```
 
+### Home Assistant asks to re-authenticate
+
+Schulmanager rejected the stored password (HTTP 401/403 at login). Home Assistant shows
+"Needs attention" on the integration. Choose **Reconfigure**, enter the current password for the
+shown account and confirm. The integration keeps its entities, devices, options and school
+selection and reloads once. While the password is rejected, no further automatic logins are
+attempted. Network errors and HTTP 503 do not start this dialog; Home Assistant retries instead.
+
+### Entities of one student are unavailable (same student ID at two schools)
+
+Entities are identified by the numeric student ID alone. If two schools of one account deliver the
+same ID, the integration cannot tell which school an entity belongs to. It then serves no data for
+this ID instead of showing data of the wrong school, and the entities stay in the registry as
+unavailable. The school that delivered an ID while it was unique is remembered as its owner; a school outage
+or restart never moves an entity to another school. Students with other IDs are not affected. Showing
+both students with the same ID needs a registry migration and is planned as a separate release.
+
 ## 🔍 Debug Strategies
 
 ### Enable Logging

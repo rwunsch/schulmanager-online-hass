@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased (1.4.0)
+## 1.4.0
 
 - Ask for new credentials through Home Assistant's reauthentication flow when Schulmanager rejects the login (HTTP 401/403), during setup and while running. One flow is started per account, logins pause until the password is corrected, and the entry reloads once afterwards. Entry ID, entities, devices, options and school selection stay unchanged. Network errors and HTTP 503 keep the existing setup retry. A permission error of a single module or school is treated as a partial failure and does not start reauthentication.
 - Update each school, student and API module independently. A failed source keeps its last valid data and its last success time and is marked stale, while valid updates of other sources stay visible. A valid empty answer replaces the previous content, whereas failed, missing and invalid answers no longer overwrite it. Sensors gain an additive `source_status` attribute; existing attributes are unchanged.
