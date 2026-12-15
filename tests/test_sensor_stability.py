@@ -506,6 +506,47 @@ class PartialUpdateTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([c.args[0] for c in coordinator.resume_school.await_args_list], [22, 33, 33])
         coordinator.hass.config_entries.async_schedule_reload.assert_not_called()
 
+    async def test_class_hours_update_when_schedule_module_errors_and_keep_last_grid_on_own_failure(self):
+        api = self.fake_api()
+        coordinator = self.coordinator_for({1: api}, [{"id": 5, "_institution_id": 1}])
+        await self.refresh(coordinator, self.T1)
+        api.get_schedule.side_effect = self.error()
+        api.get_class_hours.return_value = [{"number": 1, "from": "08:10"}]
+        data = await self.refresh(coordinator, self.T2)
+        self.assertEqual(data["class_hours"], [{"number": 1, "from": "08:10"}])
+        self.assertEqual(data["sources"]["class_hours"][1]["last_success"], self.T2.isoformat())
+        api.get_class_hours.side_effect = self.error()
+        data = await self.refresh(coordinator, self.T3)
+        self.assertEqual(data["class_hours"], [{"number": 1, "from": "08:10"}])      # last valid grid
+        self.assertEqual(data["sources"]["class_hours"][1]["last_success"], self.T2.isoformat())
+
+    async def test_schedule_request_error_does_not_block_modules_but_connection_error_does(self):
+        api = self.fake_api()
+        coordinator = self.coordinator_for({1: api}, [{"id": 5, "_institution_id": 1}])
+        await self.refresh(coordinator, self.T1)
+        api.get_schedule.side_effect = self.error("request_error")       # e.g. HTTP 400
+        api.get_homework.return_value = {"status": 200, "data": [{"id": "hw-new"}]}
+        data = await self.refresh(coordinator, self.T2)
+        self.assertEqual(data["students"][5]["homework"]["data"], [{"id": "hw-new"}])
+        self.assertEqual(data["students"][5]["_sources"]["homework"]["last_success"], self.T2.isoformat())
+        api.get_homework.reset_mock(); api.get_class_hours.reset_mock()
+        api.get_schedule.side_effect = self.error("cannot_connect")      # transport / server outage
+        await self.refresh(coordinator, self.T3)
+        api.get_homework.assert_not_awaited()
+        api.get_class_hours.assert_not_awaited()
+
+    def test_list_extraction_covers_all_supported_shapes_and_valid_empty_lists(self):
+        from importlib import import_module
+        utils = import_module(f"{PACKAGE_NAME}.response_utils")
+        item = {"id": 1}
+        for payload in ({"data": [item]}, {"data": {"homeworks": [item]}}, {"homeworks": [item]}, [item]):
+            self.assertEqual(utils.extract_items(payload, "homeworks"), [item], payload)
+        for payload in ({"data": []}, {"data": {"homeworks": []}}, {"homeworks": []}):
+            self.assertEqual(utils.extract_items(payload, "homeworks"), [], payload)
+        for payload in (None, "x", {}, {"data": "x"}, {"data": {"other": []}}, {"homeworks": "x"}):
+            self.assertIsNone(utils.extract_items(payload, "homeworks"), payload)
+            self.assertEqual(utils.items_or_empty(payload, "homeworks"), [])
+
     async def test_pending_school_resume_schedules_one_reload_when_it_answers(self):
         api = self.fake_api()
         coordinator = self.coordinator_for({1: api}, [{"id": 5, "_institution_id": 1}])

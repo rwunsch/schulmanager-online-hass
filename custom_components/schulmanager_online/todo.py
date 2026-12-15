@@ -94,7 +94,7 @@ class HomeworkTodoList(CoordinatorEntity[SchulmanagerDataUpdateCoordinator], Tod
     @callback
     def _handle_coordinator_update(self) -> None:
         """Handle updated data from the coordinator."""
-        student_data = self.coordinator.get_student_data(self.student_id)
+        student_data = self.coordinator.get_student_data(self.student_id, self.student_info.get("_institution_id"))
         if not student_data:
             self._attr_todo_items = []
             super()._handle_coordinator_update()

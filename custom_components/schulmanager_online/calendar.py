@@ -18,6 +18,7 @@ from .const import (
     OPT_SCHEDULE_HIDE_CANCELLED_NO_HIGHLIGHT,
 )
 from .coordinator import SchulmanagerDataUpdateCoordinator
+from .response_utils import items_or_empty
 from .free_hours_utils import is_free_hour, parse_time_to_minutes, format_minutes_to_time
 
 _LOGGER = logging.getLogger(__name__)
@@ -61,6 +62,7 @@ async def async_setup_entry(
                 coordinator=coordinator,
                 student_id=student_id,
                 student_name=student_name,
+                institution_id=student.get("_institution_id"),
                 calendar_type="schedule",
             )
         )
@@ -72,6 +74,7 @@ async def async_setup_entry(
                     coordinator=coordinator,
                     student_id=student_id,
                     student_name=student_name,
+                    institution_id=student.get("_institution_id"),
                     calendar_type="homework",
                 )
             )
@@ -83,6 +86,7 @@ async def async_setup_entry(
                     coordinator=coordinator,
                     student_id=student_id,
                     student_name=student_name,
+                    institution_id=student.get("_institution_id"),
                     calendar_type="exams",
                 )
             )
@@ -98,9 +102,11 @@ class SchulmanagerOnlineCalendar(CoordinatorEntity, CalendarEntity):
         student_id: int,
         student_name: str,
         calendar_type: str,
+        institution_id: Any = None,
     ) -> None:
         """Initialize the calendar."""
         super().__init__(coordinator)
+        self.institution_id = institution_id
         self.student_id = student_id
         self.student_name = student_name
         self.calendar_type = calendar_type
@@ -140,7 +146,7 @@ class SchulmanagerOnlineCalendar(CoordinatorEntity, CalendarEntity):
     @property
     def student_info(self) -> Dict[str, Any]:
         """Get student information."""
-        student_data = self.coordinator.get_student_data(self.student_id)
+        student_data = self.coordinator.get_student_data(self.student_id, self.institution_id)
         if student_data:
             return student_data.get("info", {})
         return {}
@@ -253,7 +259,7 @@ class SchulmanagerOnlineCalendar(CoordinatorEntity, CalendarEntity):
     def _get_events(self, start_date: datetime, end_date: datetime) -> List[CalendarEvent]:
         """Get events for the specified date range."""
         try:
-            student_data = self.coordinator.get_student_data(self.student_id)
+            student_data = self.coordinator.get_student_data(self.student_id, self.institution_id)
             if not student_data:
                 _LOGGER.debug("No student data available for calendar")
                 return []
@@ -266,17 +272,11 @@ class SchulmanagerOnlineCalendar(CoordinatorEntity, CalendarEntity):
                 _LOGGER.debug(f"Found {len(schedule_data)} schedule items")
                 events.extend(self._get_schedule_events(student_data, start_date, end_date))
             elif self.calendar_type == "homework":
-                homework_data = student_data.get("homework", [])
-                if isinstance(homework_data, dict):
-                    homework_data = homework_data.get("homeworks", [])
+                homework_data = items_or_empty(student_data.get("homework", []), "homeworks")
                 _LOGGER.debug(f"Found {len(homework_data)} homework items")
                 events.extend(self._get_homework_events(student_data, start_date, end_date))
             elif self.calendar_type == "exams":
-                exams_data = student_data.get("exams", {})
-                if isinstance(exams_data, dict):
-                    exam_list = exams_data.get("data", [])
-                else:
-                    exam_list = exams_data
+                exam_list = items_or_empty(student_data.get("exams", {}), "exams")
                 _LOGGER.debug(f"Found {len(exam_list)} exam items")
                 events.extend(self._get_exam_events(student_data, start_date, end_date))
             
@@ -352,13 +352,7 @@ class SchulmanagerOnlineCalendar(CoordinatorEntity, CalendarEntity):
     ) -> List[CalendarEvent]:
         """Get homework events."""
         events = []
-        homework_data = student_data.get("homework", [])
-
-        # Handle different data structures
-        if isinstance(homework_data, dict):
-            homeworks = homework_data.get("homeworks", [])
-        else:
-            homeworks = homework_data
+        homeworks = items_or_empty(student_data.get("homework", []), "homeworks")
         
         _LOGGER.debug(f"Processing {len(homeworks)} homework items for date range {start_date} to {end_date}")
         
@@ -381,13 +375,7 @@ class SchulmanagerOnlineCalendar(CoordinatorEntity, CalendarEntity):
     ) -> List[CalendarEvent]:
         """Get exam events."""
         events = []
-        exams_data = student_data.get("exams", {})
-        
-        # Handle different data structures
-        if isinstance(exams_data, dict):
-            exams = exams_data.get("data", [])
-        else:
-            exams = exams_data
+        exams = items_or_empty(student_data.get("exams", {}), "exams")
         
         for exam in exams:
             try:

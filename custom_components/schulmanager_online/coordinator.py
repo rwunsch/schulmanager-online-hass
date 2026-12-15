@@ -19,6 +19,7 @@ from .api import (
     is_temporary_connection_error,
 )
 from .const import DEFAULT_LOOKAHEAD_WEEKS, DOMAIN, UPDATE_INTERVAL
+from .response_utils import items_or_empty
 from .free_hours_utils import add_free_hours_to_schedule, parse_time_to_minutes, format_minutes_to_time
 from .student_utils import get_api_for_student
 
@@ -58,6 +59,7 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
         self.api_instances = api_instances  # Dict of {institution_id: SchulmanagerAPI}
         self.options = options
         self.students: List[Dict[str, Any]] = []
+        self._students_fixed = False
         self.previous_data: Dict[str, Any] = {}  # For change detection
         # Keyed by (school, student): the same numeric student ID at two schools
         # must never share last-good data.
@@ -105,7 +107,7 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
         await self._async_resume_pending_schools()
         try:
             # Get students if not already cached
-            if not self.students:
+            if not self.students and not self._students_fixed:
                 # Collect students from all API instances
                 all_students = []
                 for institution_id, api in self.api_instances.items():
@@ -164,26 +166,45 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
                     # Get the correct API instance for this student
                     student_api = get_api_for_student(student, self.api_instances)
 
-                    schedule_data = await student_api.get_schedule(
-                        student_id, start_date, end_date
-                    )
+                    schedule_error: Optional[Exception] = None
+                    schedule_data = None
+                    try:
+                        schedule_data = await student_api.get_schedule(
+                            student_id, start_date, end_date
+                        )
+                    except Exception as e:
+                        schedule_error = e
 
-                    # Class hours for free hour detection, cached per institution
-                    # for this refresh; a failure reuses the last valid grid.
+                    # Class hours (free hour detection) belong to the school, not to this
+                    # student's schedule: fetch them once per school and refresh, even when
+                    # the schedule failed, unless the connection itself is down. A failed
+                    # fetch reuses the last valid grid of the same school.
                     institution_id = student.get("_institution_id")
+                    skip_class_hours = schedule_error is not None and _is_connection_outage(schedule_error)
                     if institution_id not in class_hours_by_institution:
-                        try:
-                            hours = await student_api.get_class_hours()
-                            self._last_class_hours[institution_id] = copy.deepcopy(hours)
-                            self._record_account_source("class_hours", institution_id, None)
-                        except Exception as e:
-                            _LOGGER.warning("Failed to fetch class hours (%s)", failure_reason(e))
-                            hours = copy.deepcopy(self._last_class_hours.get(institution_id, []))
+                        hours = copy.deepcopy(self._last_class_hours.get(institution_id, []))
+                        if skip_class_hours:
                             self._record_account_source(
-                                "class_hours", institution_id, failure_reason(e)
+                                "class_hours", institution_id, failure_reason(schedule_error)
                             )
-                        class_hours_by_institution[institution_id] = hours
-                    data["class_hours"] = class_hours_by_institution[institution_id]
+                        else:
+                            try:
+                                hours = await student_api.get_class_hours()
+                                self._last_class_hours[institution_id] = copy.deepcopy(hours)
+                                self._record_account_source("class_hours", institution_id, None)
+                            except Exception as e:
+                                _LOGGER.warning("Failed to fetch class hours (%s)", failure_reason(e))
+                                self._record_account_source(
+                                    "class_hours", institution_id, failure_reason(e)
+                                )
+                            class_hours_by_institution[institution_id] = hours
+                    if institution_id in class_hours_by_institution:
+                        data["class_hours"] = class_hours_by_institution[institution_id]
+                    elif institution_id in self._last_class_hours:
+                        data["class_hours"] = copy.deepcopy(self._last_class_hours[institution_id])
+
+                    if schedule_error is not None:
+                        raise schedule_error
 
                     # Process regular schedule data
                     processed_schedule = self._process_schedule_data(schedule_data)
@@ -692,12 +713,24 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
             _LOGGER.debug("Failed to parse lesson datetime (%s)", type(e).__name__)
             return None
 
-    def get_student_data(self, student_id: int) -> Optional[Dict[str, Any]]:
-        """Get data for a specific student."""
+    def set_students(self, students: List[Dict[str, Any]]) -> None:
+        """Fix the students that setup resolved; withheld students are not re-added."""
+        self.students = list(students)
+        self._students_fixed = True
+
+    def get_student_data(
+        self, student_id: int, institution_id: Any = None
+    ) -> Optional[Dict[str, Any]]:
+        """Get data for a specific student, only if it belongs to the given school."""
         if not self.data or "students" not in self.data:
             return None
-        
-        return self.data["students"].get(student_id)
+
+        student_data = self.data["students"].get(student_id)
+        if student_data is not None and institution_id is not None:
+            owner = (student_data.get("info") or {}).get("_institution_id")
+            if owner is not None and owner != institution_id:
+                return None
+        return student_data
 
     def get_all_students(self) -> List[Dict[str, Any]]:
         """Get all students."""
@@ -1075,8 +1108,7 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
         """Seed seen sets with initial data to avoid firing events on first load."""
         for student_id, student_data in data.get("students", {}).items():
             # Seed homework
-            homework_data = student_data.get("homework", {}) or {}
-            homeworks = homework_data.get("homeworks", []) or []
+            homeworks = items_or_empty(student_data.get("homework"), "homeworks")
             for item in homeworks:
                 key = self._homework_key(student_id, item)
                 if key:
@@ -1105,8 +1137,7 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
         
         # Homework events
         for student_id, student_data in data.get("students", {}).items():
-            homework_data = student_data.get("homework", {}) or {}
-            homeworks = homework_data.get("homeworks", []) or []
+            homeworks = items_or_empty(student_data.get("homework"), "homeworks")
             for item in homeworks:
                 key = self._homework_key(student_id, item)
                 if not key or key in self._seen_homework:

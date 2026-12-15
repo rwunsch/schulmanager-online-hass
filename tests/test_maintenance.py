@@ -408,7 +408,9 @@ class SetupRetryTests(unittest.IsolatedAsyncioTestCase):
             add_update_listener=Mock(),
         )
         hass = SimpleNamespace(
-            data={}, config_entries=SimpleNamespace(async_forward_entry_setups=AsyncMock())
+            data={}, config_entries=SimpleNamespace(
+                async_forward_entry_setups=AsyncMock(), async_update_entry=Mock()
+            )
         )
         coordinator = Mock(async_config_entry_first_refresh=AsyncMock())
         patches = patch.multiple(
@@ -671,6 +673,18 @@ class ReauthTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(session.posts), 5)
         self.assertFalse(client.auth_rejected)
 
+    async def test_http_request_errors_are_not_connection_failures(self):
+        for status, reason in ((400, "request_error"), (404, "request_error"), (408, "cannot_connect"),
+                               (429, "cannot_connect"), (500, "cannot_connect"), (503, "cannot_connect")):
+            with self.subTest(status=status):
+                client, _ = self.client([Response(status=status, data={})])
+                client.token, client.token_expires = "token", datetime.now() + timedelta(hours=1)
+                client._detect_bundle_version = AsyncMock(return_value=VERSION)
+                with self.assertRaises(api_module.SchulmanagerAPIError) as caught:
+                    await client._make_api_call([{"moduleName": "x", "endpointName": "y"}])
+                self.assertEqual(caught.exception.reason, reason)
+                self.assertFalse(client.auth_rejected)
+
     async def test_confirmed_403_of_one_source_does_not_suppress_login_check_for_another(self):
         def reply(*statuses):
             return Response(data={"results": [{"status": code} for code in statuses]})
@@ -755,6 +769,58 @@ class ReauthTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(await integration.async_setup_entry(hass, entry))
         self.assertEqual(len(session.posts), 2)
         self.assertFalse(hass.data)
+
+    def owner_entry(self, recorded=None):
+        entry = SimpleNamespace(entry_id="e1", data={"student_schools": recorded} if recorded else {})
+        hass = SimpleNamespace(config_entries=SimpleNamespace(async_update_entry=Mock()))
+        return hass, entry
+
+    def student(self, student_id, school):
+        return {"id": student_id, "_institution_id": school}
+
+    def test_student_owner_is_recorded_once_and_unique_students_stay(self):
+        hass, entry = self.owner_entry()
+        students = [self.student(1, 11), self.student(2, 22)]
+        self.assertEqual(integration._resolve_student_owners(hass, entry, students), students)
+        saved = hass.config_entries.async_update_entry.call_args.kwargs["data"]["student_schools"]
+        self.assertEqual(saved, {"1": 11, "2": 22})
+
+    def test_duplicate_id_on_new_entry_keeps_first_school_only(self):
+        hass, entry = self.owner_entry()
+        first, second = self.student(7, 11), self.student(7, 22)
+        with patch.object(integration, "er") as registry:
+            registry.async_entries_for_config_entry.return_value = []
+            with self.assertLogs(integration._LOGGER, "WARNING") as logs:
+                kept = integration._resolve_student_owners(hass, entry, [first, second])
+        self.assertEqual(kept, [first])
+        self.assertNotIn("7", "".join(logs.output))
+
+    def test_duplicate_id_with_unknown_history_is_withheld_for_both_schools(self):
+        hass, entry = self.owner_entry()
+        with patch.object(integration, "er") as registry:
+            registry.async_entries_for_config_entry.return_value = [
+                SimpleNamespace(unique_id="schulmanager_lessons_this_week_7")
+            ]
+            with self.assertLogs(integration._LOGGER, "WARNING"):
+                kept = integration._resolve_student_owners(
+                    hass, entry, [self.student(7, 11), self.student(7, 22), self.student(8, 11)]
+                )
+        self.assertEqual(kept, [self.student(8, 11)])
+        saved = hass.config_entries.async_update_entry.call_args.kwargs["data"]["student_schools"]
+        self.assertNotIn("7", saved)
+
+    def test_entity_never_switches_to_another_school_after_outage_or_restart(self):
+        # School 11 owned ID 7. After an outage only school 22 delivers ID 7: withheld.
+        hass, entry = self.owner_entry({"7": 11})
+        with self.assertLogs(integration._LOGGER, "WARNING"):
+            self.assertEqual(integration._resolve_student_owners(hass, entry, [self.student(7, 22)]), [])
+        hass.config_entries.async_update_entry.assert_not_called()   # owner never overwritten
+        # Both schools back: the owner keeps the ID, the other school's student stays withheld.
+        with self.assertLogs(integration._LOGGER, "WARNING"):
+            kept = integration._resolve_student_owners(
+                hass, entry, [self.student(7, 22), self.student(7, 11)]
+            )
+        self.assertEqual(kept, [self.student(7, 11)])
 
     async def test_options_listener_reloads_only_for_option_changes(self):
         entry = SimpleNamespace(entry_id="e1", options={"include_homework": True})

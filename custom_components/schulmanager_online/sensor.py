@@ -258,7 +258,7 @@ async def async_setup_entry(
 
         # Grade sensors (if enabled)
         if config_entry.options.get("include_grades", False):
-            subjects_map = _collect_grade_subjects(coordinator.get_student_data(student_id))
+            subjects_map = _collect_grade_subjects(coordinator.get_student_data(student_id, student.get("_institution_id")))
             for subject_key, subject_names in subjects_map.items():
                 entities.append(
                     GradeSubjectAverageSensor(
@@ -332,7 +332,7 @@ class SchulmanagerOnlineSensor(CoordinatorEntity, SensorEntity):
     @property
     def native_value(self) -> Optional[str]:
         """Return the state of the sensor."""
-        student_data = self.coordinator.get_student_data(self.student_id)
+        student_data = self.coordinator.get_student_data(self.student_id, self.institution_id)
         if not student_data:
             student_data = _empty_student_data(self.student_info)
 
@@ -381,7 +381,7 @@ class SchulmanagerOnlineSensor(CoordinatorEntity, SensorEntity):
     @property
     def extra_state_attributes(self) -> Dict[str, Any]:
         """Return the state attributes."""
-        student_data = self.coordinator.get_student_data(self.student_id)
+        student_data = self.coordinator.get_student_data(self.student_id, self.institution_id)
         if not student_data:
             student_data = _empty_student_data(self.student_info)
 
@@ -550,7 +550,7 @@ class GradeSubjectAverageSensor(CoordinatorEntity[SchulmanagerDataUpdateCoordina
 
     @property
     def native_value(self) -> Optional[float]:
-        student_data = self.coordinator.get_student_data(self.student_id)
+        student_data = self.coordinator.get_student_data(self.student_id, self.student_info.get("_institution_id"))
         if not student_data:
             return None
         grades_payload = student_data.get("grades", {}) or {}
@@ -576,7 +576,7 @@ class GradeSubjectAverageSensor(CoordinatorEntity[SchulmanagerDataUpdateCoordina
 
     @property
     def extra_state_attributes(self) -> Dict[str, Any] | None:
-        student_data = self.coordinator.get_student_data(self.student_id)
+        student_data = self.coordinator.get_student_data(self.student_id, self.student_info.get("_institution_id"))
         if not student_data:
             return None
         grades_payload = student_data.get("grades", {}) or {}
@@ -633,7 +633,7 @@ class GradesOverallAverageSensor(CoordinatorEntity[SchulmanagerDataUpdateCoordin
 
     @property
     def native_value(self) -> Optional[float]:
-        student_data = self.coordinator.get_student_data(self.student_id)
+        student_data = self.coordinator.get_student_data(self.student_id, self.student_info.get("_institution_id"))
         if not student_data:
             return None
         grades_payload = student_data.get("grades", {}) or {}
@@ -652,7 +652,7 @@ class GradesOverallAverageSensor(CoordinatorEntity[SchulmanagerDataUpdateCoordin
 
     @property
     def extra_state_attributes(self) -> Dict[str, Any] | None:
-        student_data = self.coordinator.get_student_data(self.student_id)
+        student_data = self.coordinator.get_student_data(self.student_id, self.student_info.get("_institution_id"))
         if not student_data:
             return None
         grades_payload = student_data.get("grades", {}) or {}

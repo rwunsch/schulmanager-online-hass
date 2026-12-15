@@ -4,17 +4,13 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from typing import Any, Dict, List
 
+from .response_utils import items_or_empty
+
 
 def _extract_homeworks(homework_data: Dict[str, Any]) -> List[Dict[str, Any]]:
     """Extract homework list from API response."""
-    # Handle different data structures
-    data = homework_data.get("data", [])
-    if isinstance(data, list):
-        return data
-    elif isinstance(data, dict):
-        return data.get("homeworks", [])
-    else:
-        return homework_data.get("homeworks", [])
+    # data: [...], data: {homeworks: [...]} or homeworks: [...] on the top level
+    return items_or_empty(homework_data, "homeworks")
 
 
 def get_homework_due_today_count(student_data: Dict[str, Any]) -> str:

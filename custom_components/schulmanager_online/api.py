@@ -12,6 +12,7 @@ import aiohttp
 
 from .const import API_BASE_URL, CALLS_URL, LOGIN_URL
 from .bundle import BundleDetectionError, detect_bundle_version
+from .response_utils import extract_items
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -93,6 +94,13 @@ class SchulmanagerAPI:
         # whose 403 already survived a fresh login. Nested 401 is never futile.
         self._token_issued: Optional[datetime] = None
         self._forbidden_confirmed: Dict[Any, datetime] = {}
+
+    @staticmethod
+    def _http_reason(status: int) -> str:
+        """HTTP 4xx (except timeout/rate limit) is a request problem, not an outage."""
+        if 400 <= status < 500 and status not in (408, 429):
+            return "request_error"
+        return "cannot_connect"
 
     @staticmethod
     def _request_key(request: Any) -> Any:
@@ -313,7 +321,10 @@ class SchulmanagerAPI:
                     data = await response.json()
                 except (ValueError, aiohttp.ContentTypeError):
                     if status not in (401, 403):
-                        raise SchulmanagerAPIError(f"API response is not JSON (HTTP {status})") from None
+                        raise SchulmanagerAPIError(
+                            f"API response is not JSON (HTTP {status})",
+                            reason=self._http_reason(status),
+                        ) from None
                     data = {}
             statuses = self._response_statuses(data)
             auth_rejected = status in (401, 403) or any(code in (401, 403) for code in statuses)
@@ -350,7 +361,7 @@ class SchulmanagerAPI:
                             self._forbidden_confirmed[key] = datetime.now()
                 raise SchulmanagerAPIError(
                     f"API request rejected (HTTP {status}, nested HTTP statuses {safe_statuses})",
-                    reason="access_denied" if auth_rejected else "cannot_connect",
+                    reason="access_denied" if auth_rejected else self._http_reason(status),
                 )
             if not isinstance(data, dict):
                 raise SchulmanagerAPIError("API response is not an object")
@@ -380,11 +391,7 @@ class SchulmanagerAPI:
         if status != 200:
             raise SchulmanagerAPIError(f"{label}: module status {safe}", reason="module_error")
         # Known shapes: data as list, data as {key: list}, or the list under a top-level key.
-        data = item.get("data")
-        candidates = [data] + [item.get(key) for key in keys]
-        if isinstance(data, dict):
-            candidates += [data.get(key) for key in keys]
-        if not any(isinstance(candidate, list) for candidate in candidates):
+        if not any(extract_items(item, key) is not None for key in (keys or (None,))):
             raise SchulmanagerAPIError(f"{label}: invalid payload", reason="invalid_response")
         return item
 
@@ -502,7 +509,7 @@ class SchulmanagerAPI:
                 break
         
         if not student:
-            raise SchulmanagerAPIError("Requested student was not found")
+            raise SchulmanagerAPIError("Requested student was not found", reason="request_error")
         
         requests = [
             {
@@ -525,12 +532,7 @@ class SchulmanagerAPI:
 
             # Extract lessons from the data field
             data = schedule_data.get("data")
-            if isinstance(data, list):
-                lessons = data
-            else:
-                lessons = schedule_data.get("lessons")
-                if not isinstance(lessons, list) and isinstance(data, dict):
-                    lessons = data.get("lessons", [])
+            lessons = extract_items(schedule_data, "lessons") or []
             
             _LOGGER.info("Found %d lessons", len(lessons))
             

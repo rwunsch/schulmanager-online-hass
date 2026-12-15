@@ -233,10 +233,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         _LOGGER.error("Failed to sign in or load students (%s)", reason)
         return False
     
+    # Entities are keyed by student ID alone. Only one school may own an ID, so data of
+    # another school with the same ID can never be shown under an existing entity.
+    all_students = _resolve_student_owners(hass, entry, all_students)
+
     # Create coordinator with API instances
     coordinator = SchulmanagerDataUpdateCoordinator(
         hass, api_instances, entry.options, config_entry=entry
     )
+    coordinator.set_students(all_students)
     if schools and pending_school_ids:
         # Schools that failed temporarily are probed on later refreshes; once one
         # answers, the entry is reloaded so its students get their entities.
@@ -272,6 +277,58 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await _async_register_services(hass)
     
     return True
+
+
+def _resolve_student_owners(hass: HomeAssistant, entry: ConfigEntry, students: list) -> list:
+    """Return the students whose ID is safely owned by their school.
+
+    The owner school of every student ID is stored once in the entry
+    (``student_schools``) and never overwritten. A student whose ID belongs to
+    another school, or whose ID is shared by several schools with unknown history,
+    is withheld: it gets no entities and no data, existing entities turn
+    unavailable. Entity IDs and devices of owned students are unchanged.
+    """
+    recorded = dict(entry.data.get("student_schools") or {})
+    owners = dict(recorded)
+    groups: dict[str, list] = defaultdict(list)
+    for student in students:
+        if student.get("_institution_id") is not None and student.get("id") is not None:
+            groups[str(student["id"])].append(student)
+
+    existing_ids: set[str] = set()
+    if any(len(group) > 1 for sid, group in groups.items() if sid not in recorded):
+        registry = er.async_get(hass)
+        existing_ids = {
+            reg_entry.unique_id.rsplit("_", 1)[-1]
+            for reg_entry in er.async_entries_for_config_entry(registry, entry.entry_id)
+        }
+
+    withheld: list = []
+    for sid, group in groups.items():
+        if sid not in owners:
+            if len(group) == 1 or sid not in existing_ids:
+                owners[sid] = group[0]["_institution_id"]   # first school wins on a new ID
+            # else: duplicate ID with existing entities of unknown owner -> withheld
+        owner = owners.get(sid)
+        kept = False
+        for student in group:
+            if owner is not None and not kept and student["_institution_id"] == owner:
+                kept = True
+            else:
+                withheld.append(student)
+
+    if owners != recorded:
+        hass.config_entries.async_update_entry(
+            entry, data={**entry.data, "student_schools": owners}
+        )
+    if withheld:
+        _LOGGER.warning(
+            "%d student(s) withheld: the student ID is shared by several schools or "
+            "belongs to another school than before",
+            len(withheld),
+        )
+    withheld_ids = {id(student) for student in withheld}
+    return [student for student in students if id(student) not in withheld_ids]
 
 
 async def _async_probe_school(session, email: str, password: str, school_id) -> bool:
