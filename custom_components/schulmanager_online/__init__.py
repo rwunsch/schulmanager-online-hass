@@ -1,19 +1,26 @@
 """The Schulmanager Online integration."""
 from __future__ import annotations
 
+from collections import defaultdict
 import logging
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.exceptions import ConfigEntryError, ConfigEntryNotReady
 from homeassistant.helpers.device_registry import (
     async_get as async_get_device_registry,
 )
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.util.json import load_json
 
-from .api import SchulmanagerAPI, failure_reason, is_temporary_connection_error
+from .api import (
+    SchulmanagerAPI,
+    SchulmanagerAPIError,
+    failure_reason,
+    is_temporary_connection_error,
+)
 from .const import CONF_EMAIL, CONF_PASSWORD, DOMAIN
 from .coordinator import SchulmanagerDataUpdateCoordinator
 from .institution_utils import build_institution_display_info
@@ -22,6 +29,31 @@ from .devices import async_register_devices
 _LOGGER = logging.getLogger(__name__)
 
 PLATFORMS: list[Platform] = [Platform.SENSOR, Platform.CALENDAR]
+
+
+# Keys used by the legacy sensor and calendar classes before version 3.
+_MIGRATION_ENTITY_KEYS = {
+    "sensor": (
+        "lesson_current",
+        "lesson_next",
+        "lessons_today",
+        "lessons_changes_today",
+        "lessons_tomorrow",
+        "lessons_next_school_day",
+        "lessons_this_week",
+        "lessons_next_week",
+        "changes_detected",
+        "homework_due_today",
+        "homework_due_tomorrow",
+        "homework_overdue",
+        "homework_upcoming",
+        "exams_today",
+        "exams_this_week",
+        "exams_next_week",
+        "exams_upcoming",
+    ),
+    "calendar": ("schedule", "homework", "exams"),
+}
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
@@ -228,89 +260,179 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 
 async def async_migrate_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> bool:
-    """Migrate old entry."""
-    _LOGGER.debug("Migrating from version %s", config_entry.version)
+    """Upgrade the entry after its entity registry changes are durable."""
+    if config_entry.version > 3:
+        return False
 
-    if config_entry.version < 2:
-        # Migration from version 1 to 2 (no data changes required)
-        hass.config_entries.async_update_entry(config_entry, version=2)
-
+    # Version 2 required no data changes. Keep the original version on failure.
     if config_entry.version < 3:
-        # Version 3: sensor/calendar unique_ids switched from being keyed by
-        # the student's (possibly colliding, possibly changing) display name
-        # to the stable student_id. Rewrite existing registry entries in
-        # place so entity history/customizations survive the upgrade.
         await _async_migrate_unique_ids_to_student_id(hass, config_entry)
         hass.config_entries.async_update_entry(config_entry, version=3)
+        _LOGGER.info("Schulmanager config entry migrated to version 3")
 
-    _LOGGER.info("Migration to version %s successful", config_entry.version)
     return True
+
+
+def _migration_registry_entries(
+    registry: er.EntityRegistry, entry_id: str
+) -> list[tuple[er.RegistryEntry, str, str]]:
+    """Recognize the historical ID formats by their exact, domain-specific prefixes."""
+    matches = []
+    for entity in er.async_entries_for_config_entry(registry, entry_id):
+        if entity.platform != DOMAIN:
+            continue
+        for key in _MIGRATION_ENTITY_KEYS.get(entity.domain, ()):
+            prefix = f"schulmanager_{key}_"
+            if entity.unique_id.startswith(prefix):
+                matches.append((entity, prefix, entity.unique_id[len(prefix):]))
+                break
+    return matches
+
+
+def _is_student_id(value: str) -> bool:
+    """Recognize the numeric student IDs used by the integration."""
+    return value.isascii() and value.isdecimal()
+
+
+async def _async_get_migration_students(
+    hass: HomeAssistant, config_entry: ConfigEntry
+) -> list[tuple[str, str, str, str]]:
+    """Collect all rosters before resolving names shared across schools."""
+    email = config_entry.data.get(CONF_EMAIL)
+    password = config_entry.data.get(CONF_PASSWORD)
+    if not email or not password:
+        raise ConfigEntryError("Schulmanager registry migration requires credentials")
+
+    schools = config_entry.data.get("schools") or []
+    if any(not school.get("id") for school in schools):
+        raise ConfigEntryError("Schulmanager registry migration requires all school IDs")
+
+    school_ids = [school["id"] for school in schools] or [
+        config_entry.data.get("institution_id")
+    ]
+    session = async_get_clientsession(hass)
+    students = []
+    for school_id in dict.fromkeys(school_ids):
+        api = SchulmanagerAPI(email, password, session)
+        try:
+            await api.authenticate(institution_id=school_id)
+            if api.get_multiple_accounts():
+                raise ConfigEntryError("Schulmanager registry migration requires school selection")
+            try:
+                roster = await api.get_students()
+            except SchulmanagerAPIError as err:
+                if err.reason != "no_students":
+                    raise
+                # A successful login with no associated students has an empty roster.
+                continue
+        except ConfigEntryError:
+            raise
+        except Exception as err:
+            reason = failure_reason(err)
+            if is_temporary_connection_error(err):
+                raise ConfigEntryNotReady(
+                    f"Schulmanager registry migration could not load a school ({reason})"
+                ) from None
+            raise ConfigEntryError(
+                f"Schulmanager registry migration could not load a school ({reason})"
+            ) from None
+
+        for student in roster:
+            student_id = str(student.get("id"))
+            first, last = student.get("firstname", ""), student.get("lastname", "")
+            if not (_is_student_id(student_id) and isinstance(first, str) and isinstance(last, str)):
+                raise ConfigEntryError("Schulmanager registry migration received invalid student data")
+            students.append((str(school_id), student_id, first, last))
+
+    return students
+
+
+def _migration_name(name: str) -> str:
+    """Reproduce the name normalization used in versions 1 and 2."""
+    name = name.lower().replace(" ", "_").replace("-", "_")
+    return "".join(char for char in name if char.isalnum() or char == "_")
 
 
 async def _async_migrate_unique_ids_to_student_id(
     hass: HomeAssistant, config_entry: ConfigEntry
 ) -> None:
-    """Rewrite name-based sensor/calendar unique_ids to student-id-based ones."""
+    """Plan all in-place updates before applying any of them."""
+    registry = er.async_get(hass)
+    entries = _migration_registry_entries(registry, config_entry.entry_id)
+    if not entries:
+        return
+
+    candidates: dict[tuple[str, str], set[str]] = defaultdict(set)
+    identities: dict[str, set[tuple[str, str, str]]] = defaultdict(set)
+    if any(not _is_student_id(suffix) for _, _, suffix in entries):
+        students = await _async_get_migration_students(hass, config_entry)
+        for school_id, student_id, first, last in students:
+            name = f"{first} {last}"
+            candidates[("sensor", _migration_name(name))].add(student_id)
+            candidates[("calendar", _migration_name(name.strip()))].add(student_id)
+            identities[student_id].add((school_id, first, last))
+        # The registry may have changed while awaiting the rosters.
+        entries = _migration_registry_entries(registry, config_entry.entry_id)
+
+    device_registry = async_get_device_registry(hass)
+    updates: dict[str, str] = {}
+    targets: set[tuple[str, str]] = set()
+    expected: dict[str, str] = {}
+    for entity, prefix, suffix in entries:
+        if _is_student_id(suffix):
+            expected[entity.id] = entity.unique_id
+            continue
+
+        student_ids = candidates.get((entity.domain, suffix), set())
+        if len(student_ids) != 1:
+            raise ConfigEntryError(
+                "Schulmanager registry migration found an unresolved or ambiguous student name"
+            )
+        student_id = next(iter(student_ids))
+        if len(identities[student_id]) != 1:
+            raise ConfigEntryError("Schulmanager registry migration found a shared student ID")
+
+        device = device_registry.async_get(entity.device_id) if entity.device_id else None
+        if device and any(
+            domain == DOMAIN
+            and _is_student_id(identifier.removeprefix("student_"))
+            and identifier.removeprefix("student_") != student_id
+            for domain, identifier in device.identifiers
+        ):
+            raise ConfigEntryError("Schulmanager registry migration found a conflicting student device")
+
+        new_unique_id = prefix + student_id
+        target = (entity.domain, new_unique_id)
+        if target in targets or registry.async_get_entity_id(entity.domain, DOMAIN, new_unique_id):
+            raise ConfigEntryError("Schulmanager registry migration found an occupied target unique ID")
+        targets.add(target)
+        updates[entity.entity_id] = new_unique_id
+        expected[entity.id] = new_unique_id
+
     try:
-        session = async_get_clientsession(hass)
-        email = config_entry.data.get(CONF_EMAIL)
-        password = config_entry.data.get(CONF_PASSWORD)
-        schools = config_entry.data.get("schools", [])
-
-        if not email or not password:
-            _LOGGER.warning("Skipping unique_id migration: missing credentials")
-            return
-
-        students: list = []
-        school_ids = [s.get("id") for s in schools if s.get("id")] or [
-            config_entry.data.get("institution_id")
-        ]
-
-        for school_id in school_ids:
-            try:
-                api = SchulmanagerAPI(email, password, session)
-                await api.authenticate(institution_id=school_id)
-                students.extend(await api.get_students())
-            except Exception as e:
-                _LOGGER.warning(
-                    "Skipping unique ID migration for a school (%s)", type(e).__name__
-                )
-
-        if not students:
-            _LOGGER.warning("Unique_id migration skipped: no students resolved")
-            return
-
-        entity_registry = er.async_get(hass)
-        entries = er.async_entries_for_config_entry(entity_registry, config_entry.entry_id)
-
-        for student in students:
-            student_id = student.get("id")
-            if not student_id:
-                continue
-
-            name = f"{student.get('firstname', '')} {student.get('lastname', '')}"
-            safe_name = name.lower().replace(" ", "_").replace("-", "_")
-            safe_name = "".join(c for c in safe_name if c.isalnum() or c == "_")
-            if not safe_name:
-                continue
-
-            old_suffix = f"_{safe_name}"
-            for entity in entries:
-                if not entity.unique_id.endswith(old_suffix):
-                    continue
-                new_unique_id = f"{entity.unique_id[: -len(old_suffix)]}_{student_id}"
-                if new_unique_id == entity.unique_id:
-                    continue
-                try:
-                    entity_registry.async_update_entity(
-                        entity.entity_id, new_unique_id=new_unique_id
-                    )
-                except Exception as e:
-                    _LOGGER.warning(
-                        "Could not migrate an entity unique ID (%s)", type(e).__name__
-                    )
+        for entity_id, new_unique_id in updates.items():
+            registry.async_update_entity(entity_id, new_unique_id=new_unique_id)
+        if expected:
+            await _async_save_migration_registry(hass, registry, expected)
     except Exception as err:
-        _LOGGER.warning("Entity unique ID migration failed (%s)", type(err).__name__)
+        raise ConfigEntryNotReady(
+            f"Schulmanager registry migration could not write entity updates ({type(err).__name__})"
+        ) from None
+
+
+async def _async_save_migration_registry(
+    hass: HomeAssistant, registry: er.EntityRegistry, expected: dict[str, str]
+) -> None:
+    """Save registry changes before the separately stored config entry."""
+    # Core's public registry update schedules a delayed save. Use its atomic
+    # store and serializer so a restart cannot persist version 3 first.
+    store = registry._store
+    await store.async_save(registry._data_to_save())
+    # Store.async_save logs write failures without propagating them.
+    saved = await hass.async_add_executor_job(load_json, store.path)
+    persisted = {entity["id"]: entity["unique_id"] for entity in saved["data"]["entities"]}
+    if any(persisted.get(entity_id) != unique_id for entity_id, unique_id in expected.items()):
+        raise RuntimeError("Schulmanager entity registry changes were not persisted")
 
 
 async def _register_custom_cards(hass: HomeAssistant) -> None:
