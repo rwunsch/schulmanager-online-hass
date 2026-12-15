@@ -82,6 +82,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             _LOGGER.info("Setting up multi-school account with %d schools", len(schools))
             retry_reason: str | None = None
             auth_rejections = 0
+            accepted_logins = 0
 
             for school in schools:
                 school_id = school.get("id")
@@ -97,6 +98,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                     # Create API instance for this school
                     school_api = SchulmanagerAPI(email, password, session)
                     await school_api.authenticate(institution_id=school_id)
+                    # Login result and roster are separate outcomes: an accepted
+                    # login proves the credentials even if the roster is empty.
+                    accepted_logins += 1
                     
                     # Get students from this school
                     school_students = await school_api.get_students()
@@ -148,9 +152,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                     raise ConfigEntryNotReady(
                         f"Temporary Schulmanager setup failure ({retry_reason})"
                     )
-                if auth_rejections:
-                    # No school could be loaded and the login was rejected (and
-                    # no school was merely unreachable): the credentials are wrong.
+                if auth_rejections and not accepted_logins:
+                    # Every school rejected the login and none was merely
+                    # unreachable: the credentials are wrong. If any school
+                    # accepted them, the account is fine and reauth would not help.
                     raise ConfigEntryAuthFailed("Schulmanager rejected the stored credentials")
                 _LOGGER.error("No students found across any schools for the account")
                 return False

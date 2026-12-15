@@ -615,6 +615,19 @@ class ReauthTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(integration.ConfigEntryNotReady):
                 await integration.async_setup_entry(hass, entry)
 
+    async def test_multi_school_accepted_login_with_empty_roster_is_not_a_credential_rejection(self):
+        schools = [{"id": 11, "name_short": "One"}, {"id": 22, "name_short": "Two"}]
+        helper = SetupRetryTests()
+        hass, entry, session, patches = helper.prepare_setup([
+            Response(status=401),
+            Response(data={"jwt": "offline-token", "user": {"institutionId": 22, "associatedParents": []}}),
+        ], schools=schools)
+        with patches, self.assertLogs(level="WARNING"):
+            # No reauth: the account's credentials were accepted by school two.
+            self.assertFalse(await integration.async_setup_entry(hass, entry))
+        self.assertEqual(len(session.posts), 2)
+        self.assertFalse(hass.data)
+
     async def test_options_listener_reloads_only_for_option_changes(self):
         entry = SimpleNamespace(entry_id="e1", options={"include_homework": True})
         hass = SimpleNamespace(
