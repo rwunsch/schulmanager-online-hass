@@ -18,6 +18,7 @@ from .const import (
     OPT_SCHEDULE_HIDE_CANCELLED_NO_HIGHLIGHT,
 )
 from .coordinator import SchulmanagerDataUpdateCoordinator
+from .entity_utils import SchoolBoundEntityMixin
 from .response_utils import items_or_empty
 from .free_hours_utils import is_free_hour, parse_time_to_minutes, format_minutes_to_time
 
@@ -93,7 +94,7 @@ async def async_setup_entry(
     
     async_add_entities(entities)
 
-class SchulmanagerOnlineCalendar(CoordinatorEntity, CalendarEntity):
+class SchulmanagerOnlineCalendar(SchoolBoundEntityMixin, CoordinatorEntity, CalendarEntity):
     """Representation of a Schulmanager Online calendar."""
 
     def __init__(

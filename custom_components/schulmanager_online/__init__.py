@@ -233,9 +233,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         _LOGGER.error("Failed to sign in or load students (%s)", reason)
         return False
     
-    # Entities are keyed by student ID alone. Only one school may own an ID, so data of
-    # another school with the same ID can never be shown under an existing entity.
-    all_students = _resolve_student_owners(hass, entry, all_students)
+    # Entities are keyed by student ID alone: only an unambiguously owned ID is served.
+    incomplete = any(
+        school.get("id") not in api_instances for school in schools if school.get("id")
+    )
+    all_students = _resolve_student_owners(hass, entry, all_students, incomplete)
 
     # Create coordinator with API instances
     coordinator = SchulmanagerDataUpdateCoordinator(
@@ -279,14 +281,23 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     return True
 
 
-def _resolve_student_owners(hass: HomeAssistant, entry: ConfigEntry, students: list) -> list:
-    """Return the students whose ID is safely owned by their school.
+def _resolve_student_owners(
+    hass: HomeAssistant, entry: ConfigEntry, students: list, incomplete: bool = False
+) -> list:
+    """Return only the students whose ID is unambiguously owned by their school.
 
-    The owner school of every student ID is stored once in the entry
-    (``student_schools``) and never overwritten. A student whose ID belongs to
-    another school, or whose ID is shared by several schools with unknown history,
-    is withheld: it gets no entities and no data, existing entities turn
-    unavailable. Entity IDs and devices of owned students are unchanged.
+    Entities are keyed by the student ID alone, so exactly one school may feed an
+    ID. The owner is stored once in the entry (``student_schools``) and never
+    overwritten. The mapping is ambiguous, and the students concerned are withheld
+    (no data, their entities are unavailable, their registry entries stay), when
+
+    * several schools deliver the same ID and no owner was recorded before,
+    * an owner is recorded but only another school delivers the ID (school outage,
+      reload or restart must never move an existing entity to another school), or
+    * entities for the ID already exist without a recorded owner while a
+      configured school is unreachable: the entities may belong to that school.
+
+    Unique IDs, devices and entity IDs of owned students are not touched.
     """
     recorded = dict(entry.data.get("student_schools") or {})
     owners = dict(recorded)
@@ -296,7 +307,7 @@ def _resolve_student_owners(hass: HomeAssistant, entry: ConfigEntry, students: l
             groups[str(student["id"])].append(student)
 
     existing_ids: set[str] = set()
-    if any(len(group) > 1 for sid, group in groups.items() if sid not in recorded):
+    if incomplete and any(sid not in recorded for sid in groups):
         registry = er.async_get(hass)
         existing_ids = {
             reg_entry.unique_id.rsplit("_", 1)[-1]
@@ -305,17 +316,21 @@ def _resolve_student_owners(hass: HomeAssistant, entry: ConfigEntry, students: l
 
     withheld: list = []
     for sid, group in groups.items():
-        if sid not in owners:
-            if len(group) == 1 or sid not in existing_ids:
-                owners[sid] = group[0]["_institution_id"]   # first school wins on a new ID
-            # else: duplicate ID with existing entities of unknown owner -> withheld
-        owner = owners.get(sid)
-        kept = False
-        for student in group:
-            if owner is not None and not kept and student["_institution_id"] == owner:
-                kept = True
-            else:
-                withheld.append(student)
+        if sid in recorded:
+            owner = recorded[sid]
+            kept = False
+            for student in group:
+                if not kept and student["_institution_id"] == owner:
+                    kept = True
+                else:
+                    withheld.append(student)
+            continue
+        schools_with_id = {student["_institution_id"] for student in group}
+        if len(schools_with_id) > 1 or (incomplete and sid in existing_ids):
+            withheld.extend(group)
+            continue
+        owners[sid] = group[0]["_institution_id"]
+        withheld.extend(group[1:])   # same school listing the ID twice: keep the first only
 
     if owners != recorded:
         hass.config_entries.async_update_entry(
@@ -323,8 +338,8 @@ def _resolve_student_owners(hass: HomeAssistant, entry: ConfigEntry, students: l
         )
     if withheld:
         _LOGGER.warning(
-            "%d student(s) withheld: the student ID is shared by several schools or "
-            "belongs to another school than before",
+            "%d student(s) withheld and shown as unavailable: the student ID is shared by "
+            "several schools, or its school cannot be determined reliably",
             len(withheld),
         )
     withheld_ids = {id(student) for student in withheld}

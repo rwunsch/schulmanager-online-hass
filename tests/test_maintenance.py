@@ -421,6 +421,7 @@ class SetupRetryTests(unittest.IsolatedAsyncioTestCase):
             SchulmanagerDataUpdateCoordinator=Mock(return_value=coordinator),
             async_get_device_registry=Mock(),
             async_register_devices=Mock(),
+            er=Mock(async_entries_for_config_entry=Mock(return_value=[])),
         )
         return hass, entry, session, patches
 
@@ -785,42 +786,51 @@ class ReauthTests(unittest.IsolatedAsyncioTestCase):
         saved = hass.config_entries.async_update_entry.call_args.kwargs["data"]["student_schools"]
         self.assertEqual(saved, {"1": 11, "2": 22})
 
-    def test_duplicate_id_on_new_entry_keeps_first_school_only(self):
-        hass, entry = self.owner_entry()
-        first, second = self.student(7, 11), self.student(7, 22)
-        with patch.object(integration, "er") as registry:
-            registry.async_entries_for_config_entry.return_value = []
-            with self.assertLogs(integration._LOGGER, "WARNING") as logs:
-                kept = integration._resolve_student_owners(hass, entry, [first, second])
-        self.assertEqual(kept, [first])
-        self.assertNotIn("7", "".join(logs.output))
-
-    def test_duplicate_id_with_unknown_history_is_withheld_for_both_schools(self):
-        hass, entry = self.owner_entry()
+    def resolve(self, students, recorded=None, existing=(), incomplete=False):
+        hass, entry = self.owner_entry(recorded)
         with patch.object(integration, "er") as registry:
             registry.async_entries_for_config_entry.return_value = [
-                SimpleNamespace(unique_id="schulmanager_lessons_this_week_7")
+                SimpleNamespace(unique_id=f"schulmanager_lessons_this_week_{sid}") for sid in existing
             ]
-            with self.assertLogs(integration._LOGGER, "WARNING"):
-                kept = integration._resolve_student_owners(
-                    hass, entry, [self.student(7, 11), self.student(7, 22), self.student(8, 11)]
+            kept = integration._resolve_student_owners(hass, entry, students, incomplete)
+        return kept, hass, entry
+
+    def test_duplicate_id_without_recorded_owner_is_ambiguous_on_new_and_old_entries(self):
+        for existing in ((), (7,)):
+            with self.subTest(existing=existing), self.assertLogs(integration._LOGGER, "WARNING") as logs:
+                kept, hass, _ = self.resolve(
+                    [self.student(7, 11), self.student(7, 22), self.student(8, 11)], existing=existing
                 )
-        self.assertEqual(kept, [self.student(8, 11)])
-        saved = hass.config_entries.async_update_entry.call_args.kwargs["data"]["student_schools"]
-        self.assertNotIn("7", saved)
+            self.assertEqual(kept, [self.student(8, 11)])
+            saved = hass.config_entries.async_update_entry.call_args.kwargs["data"]["student_schools"]
+            self.assertEqual(saved, {"8": 11})            # the ambiguous ID is never recorded
+            self.assertNotIn("7", "".join(logs.output))
+
+    def test_recorded_owner_keeps_its_id_and_the_other_school_is_withheld(self):
+        with self.assertLogs(integration._LOGGER, "WARNING"):
+            kept, hass, _ = self.resolve([self.student(7, 22), self.student(7, 11)], recorded={"7": 11})
+        self.assertEqual(kept, [self.student(7, 11)])
+        hass.config_entries.async_update_entry.assert_not_called()
 
     def test_entity_never_switches_to_another_school_after_outage_or_restart(self):
         # School 11 owned ID 7. After an outage only school 22 delivers ID 7: withheld.
-        hass, entry = self.owner_entry({"7": 11})
         with self.assertLogs(integration._LOGGER, "WARNING"):
-            self.assertEqual(integration._resolve_student_owners(hass, entry, [self.student(7, 22)]), [])
+            kept, hass, _ = self.resolve([self.student(7, 22)], recorded={"7": 11}, incomplete=True)
+        self.assertEqual(kept, [])
         hass.config_entries.async_update_entry.assert_not_called()   # owner never overwritten
-        # Both schools back: the owner keeps the ID, the other school's student stays withheld.
+
+    def test_existing_entities_without_owner_wait_for_all_schools_before_an_owner_is_recorded(self):
+        # Entities of ID 7 exist from before the owner was recorded; school 11 is unreachable.
         with self.assertLogs(integration._LOGGER, "WARNING"):
-            kept = integration._resolve_student_owners(
-                hass, entry, [self.student(7, 22), self.student(7, 11)]
-            )
-        self.assertEqual(kept, [self.student(7, 11)])
+            kept, hass, _ = self.resolve([self.student(7, 22)], existing=(7,), incomplete=True)
+        self.assertEqual(kept, [])
+        hass.config_entries.async_update_entry.assert_not_called()
+        # Everything reachable and unique: the owner is recorded, nothing is withheld.
+        kept, hass, _ = self.resolve([self.student(7, 22)], existing=(7,), incomplete=False)
+        self.assertEqual(kept, [self.student(7, 22)])
+        # No entities yet for that ID: an unreachable school does not block it.
+        kept, _, _ = self.resolve([self.student(7, 22)], existing=(), incomplete=True)
+        self.assertEqual(kept, [self.student(7, 22)])
 
     async def test_options_listener_reloads_only_for_option_changes(self):
         entry = SimpleNamespace(entry_id="e1", options={"include_homework": True})

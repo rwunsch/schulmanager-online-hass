@@ -547,6 +547,26 @@ class PartialUpdateTest(unittest.IsolatedAsyncioTestCase):
             self.assertIsNone(utils.extract_items(payload, "homeworks"), payload)
             self.assertEqual(utils.items_or_empty(payload, "homeworks"), [])
 
+    async def test_school_bound_lookup_never_returns_or_confirms_data_of_another_school(self):
+        api = self.fake_api()
+        coordinator = self.coordinator_for({22: api}, [{"id": 7, "_institution_id": 22}])
+        coordinator.data = await self.refresh(coordinator, self.T1)
+        self.assertIsNotNone(coordinator.get_student_data(7, 22))
+        self.assertIsNone(coordinator.get_student_data(7, 11))
+        self.assertTrue(coordinator.student_school_matches(7, 22))
+        self.assertFalse(coordinator.student_school_matches(7, 11))     # entity of school 11 -> unavailable
+        self.assertTrue(coordinator.student_school_matches(7, None))    # school unknown: legacy behaviour
+        self.assertTrue(coordinator.student_school_matches(8, 11))      # nothing published for it yet
+
+    async def test_coordinator_serves_only_the_students_setup_resolved(self):
+        api = self.fake_api()
+        coordinator = self.coordinator_for({22: api}, [])
+        coordinator.set_students([])
+        api.get_students.reset_mock()
+        data = await self.refresh(coordinator, self.T1)
+        api.get_students.assert_not_called()                             # withheld students are not re-added
+        self.assertEqual(data["students"], {})
+
     async def test_pending_school_resume_schedules_one_reload_when_it_answers(self):
         api = self.fake_api()
         coordinator = self.coordinator_for({1: api}, [{"id": 5, "_institution_id": 1}])

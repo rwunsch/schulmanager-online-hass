@@ -53,6 +53,7 @@ from .const import (
     SENSOR_NEXT_SCHOOL_DAY,
 )
 from .coordinator import SchulmanagerDataUpdateCoordinator
+from .entity_utils import SchoolBoundEntityMixin
 from . import schedule_sensors
 from . import homework_sensors
 from . import exam_sensors
@@ -281,7 +282,7 @@ async def async_setup_entry(
     async_add_entities(entities)
 
 
-class SchulmanagerOnlineSensor(CoordinatorEntity, SensorEntity):
+class SchulmanagerOnlineSensor(SchoolBoundEntityMixin, CoordinatorEntity, SensorEntity):
     """Representation of a Schulmanager Online sensor."""
 
     def __init__(
@@ -512,7 +513,7 @@ def _parse_german_grade(value: Any) -> float | None:
         return None
 
 
-class GradeSubjectAverageSensor(CoordinatorEntity[SchulmanagerDataUpdateCoordinator], SensorEntity):
+class GradeSubjectAverageSensor(SchoolBoundEntityMixin, CoordinatorEntity[SchulmanagerDataUpdateCoordinator], SensorEntity):
     """Average grade for a specific subject."""
 
     _attr_has_entity_name = True
@@ -602,7 +603,7 @@ class GradeSubjectAverageSensor(CoordinatorEntity[SchulmanagerDataUpdateCoordina
         }
 
 
-class GradesOverallAverageSensor(CoordinatorEntity[SchulmanagerDataUpdateCoordinator], SensorEntity):
+class GradesOverallAverageSensor(SchoolBoundEntityMixin, CoordinatorEntity[SchulmanagerDataUpdateCoordinator], SensorEntity):
     """Overall average grade for a student across subjects."""
 
     _attr_has_entity_name = True

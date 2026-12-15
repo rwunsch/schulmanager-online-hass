@@ -718,6 +718,14 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
         self.students = list(students)
         self._students_fixed = True
 
+    def student_school_matches(self, student_id: Any, institution_id: Any) -> bool:
+        """False when the published data of this ID belongs to another school."""
+        student_data = (self.data or {}).get("students", {}).get(student_id)
+        if student_data is None or institution_id is None:
+            return True
+        owner = (student_data.get("info") or {}).get("_institution_id")
+        return owner is None or owner == institution_id
+
     def get_student_data(
         self, student_id: int, institution_id: Any = None
     ) -> Optional[Dict[str, Any]]:
