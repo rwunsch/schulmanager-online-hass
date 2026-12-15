@@ -1,0 +1,10 @@
+Schulmanager Online Home Assistant Integration
+Copyright 2024 Schulmanager Online Home Assistant Integration
+
+This product includes software developed by Robert Wunsch and contributors
+(https://github.com/rwunsch/schulmanager-online-hass).
+
+This fork (https://github.com/tkarle/schulmanager-online-hass) modifies that
+work. The changes are recorded in the Git history and in CHANGELOG.md.
+
+Licensed under the Apache License, Version 2.0. See LICENSE.

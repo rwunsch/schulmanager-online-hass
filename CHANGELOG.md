@@ -2,6 +2,7 @@
 
 ## 1.4.0
 
+- Replace the modified `LICENSE` text with the unchanged official Apache License 2.0 text, as the file's own title and appendix already declare, and add a `NOTICE` file with the original copyright line. GitHub and HACS can now identify the license.
 - Ask for new credentials through Home Assistant's reauthentication flow when Schulmanager rejects the login (HTTP 401/403), during setup and while running. One flow is started per account, logins pause until the password is corrected, and the entry reloads once afterwards. Entry ID, entities, devices, options and school selection stay unchanged. Network errors and HTTP 503 keep the existing setup retry. A permission error of a single module or school is treated as a partial failure and does not start reauthentication.
 - Update each school, student and API module independently. A failed source keeps its last valid data and its last success time and is marked stale, while valid updates of other sources stay visible. A valid empty answer replaces the previous content, whereas failed, missing and invalid answers no longer overwrite it. Sensors gain an additive `source_status` attribute; existing attributes are unchanged.
 - Keep last valid data separate per school and student, so the same numeric student ID at two schools never shares cached data. Accept the known nested response shapes of homework, grades and exams. A school that rejects the login during later checks is no longer probed again.
