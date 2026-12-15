@@ -183,7 +183,7 @@ class CoordinatorFallbackTest(unittest.IsolatedAsyncioTestCase):
         )
         student = {"id": 1, "firstname": "Ada", "lastname": "Lovelace"}
         coordinator.students = [student]
-        coordinator._last_successful_student_data[1] = {
+        coordinator._last_successful_student_data[(None, 1)] = {
             "info": student,
             "schedule": [{"date": "2999-01-01", "class_hour_number": 1}],
             "current_lesson": None,
@@ -466,6 +466,45 @@ class PartialUpdateTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(student["homework"], {"homeworks": []})
         self.assertEqual(student["_sources"]["homework"]["status"], "not_loaded")
         self.assertIsNone(student["_sources"]["homework"]["last_success"])
+
+    async def test_same_student_id_at_two_schools_never_shares_last_good_data(self):
+        a, b = self.fake_api(), self.fake_api()
+        a.get_homework.return_value = {"status": 200, "data": [{"id": "school-a"}]}
+        b.get_homework.return_value = {"status": 200, "data": [{"id": "school-b"}]}
+        students = [{"id": 7, "_institution_id": 11}, {"id": 7, "_institution_id": 22}]
+        coordinator = self.coordinator_for({11: a, 22: b}, students)
+        await self.refresh(coordinator, self.T1)
+        self.assertEqual(coordinator._last_successful_student_data[(11, 7)]["homework"]["data"], [{"id": "school-a"}])
+        self.assertEqual(coordinator._last_successful_student_data[(22, 7)]["homework"]["data"], [{"id": "school-b"}])
+        a.get_homework.return_value = {"status": 200, "data": [{"id": "school-a-new"}]}
+        b.get_homework.side_effect = self.error()
+        with self.assertLogs(self.coordinator_module._LOGGER, "WARNING"):
+            data = await self.refresh(coordinator, self.T2)
+        shown = data["students"][7]
+        self.assertEqual(shown["info"]["_institution_id"], 22)
+        self.assertEqual(shown["homework"]["data"], [{"id": "school-b"}])      # own school's last good data
+        self.assertEqual(coordinator._last_successful_student_data[(11, 7)]["homework"]["data"],
+                         [{"id": "school-a-new"}])
+
+    async def test_pending_school_with_confirmed_login_rejection_is_not_probed_again(self):
+        api = self.fake_api()
+        coordinator = self.coordinator_for({1: api}, [{"id": 5, "_institution_id": 1}])
+        coordinator.hass = SimpleNamespace(config_entries=SimpleNamespace(async_schedule_reload=Mock()))
+        coordinator.config_entry = SimpleNamespace(entry_id="e1")
+        coordinator.pending_school_ids = {22, 33}
+        async def probe(school_id):
+            if school_id == 22:
+                raise self.api_module.SchulmanagerAuthError("rejected")
+            raise asyncio.TimeoutError()
+        coordinator.resume_school = AsyncMock(side_effect=probe)
+        await self.refresh(coordinator, self.T1)                 # setup refresh: no probe
+        with self.assertLogs(self.coordinator_module._LOGGER, "WARNING"):
+            data = await self.refresh(coordinator, self.T2)
+        self.assertEqual(data["sources"]["pending_schools"], [33])   # temporary failure stays pending
+        self.assertEqual(data["sources"]["rejected_schools"], [22])
+        await self.refresh(coordinator, self.T3)
+        self.assertEqual([c.args[0] for c in coordinator.resume_school.await_args_list], [22, 33, 33])
+        coordinator.hass.config_entries.async_schedule_reload.assert_not_called()
 
     async def test_pending_school_resume_schedules_one_reload_when_it_answers(self):
         api = self.fake_api()

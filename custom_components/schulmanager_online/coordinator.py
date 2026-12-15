@@ -12,7 +12,12 @@ from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
-from .api import SchulmanagerAPIError, failure_reason, is_temporary_connection_error
+from .api import (
+    SchulmanagerAPIError,
+    SchulmanagerAuthError,
+    failure_reason,
+    is_temporary_connection_error,
+)
 from .const import DEFAULT_LOOKAHEAD_WEEKS, DOMAIN, UPDATE_INTERVAL
 from .free_hours_utils import add_free_hours_to_schedule, parse_time_to_minutes, format_minutes_to_time
 from .student_utils import get_api_for_student
@@ -54,10 +59,14 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
         self.options = options
         self.students: List[Dict[str, Any]] = []
         self.previous_data: Dict[str, Any] = {}  # For change detection
-        self._last_successful_student_data: Dict[int, Dict[str, Any]] = {}
+        # Keyed by (school, student): the same numeric student ID at two schools
+        # must never share last-good data.
+        self._last_successful_student_data: Dict[Any, Dict[str, Any]] = {}
+        self._duplicate_student_id_logged = False
         self._initial_refresh_done = False
         # Schools that failed temporarily at setup, and the probe that can resume one.
         self.pending_school_ids: set = set()
+        self.rejected_school_ids: set = set()
         self.resume_school: Optional[Callable[[Any], Awaitable[bool]]] = None
         self._last_class_hours: Dict[Any, Any] = {}
         self._last_letters: Dict[Any, List[Dict[str, Any]]] = {}
@@ -144,7 +153,8 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
                 if not student_id:
                     continue
 
-                previous = self._last_successful_student_data.get(student_id)
+                cache_key = self._student_key(student)
+                previous = self._last_successful_student_data.get(cache_key)
                 sources = copy.deepcopy((previous or {}).get("_sources", {}))
                 student_api = None
                 student_data: Optional[Dict[str, Any]] = None
@@ -216,12 +226,12 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
                 elif student_api is not None:
                     if include_homework:
                         await self._update_module(
-                            student_data, sources, student_id, "homework", {"homeworks": []},
+                            student_data, sources, cache_key, "homework", {"homeworks": []},
                             lambda: student_api.get_homework(student_id),
                         )
                     if include_grades:
                         await self._update_module(
-                            student_data, sources, student_id, "grades", {"grades": []},
+                            student_data, sources, cache_key, "grades", {"grades": []},
                             lambda: student_api.get_grades(student_id),
                         )
                     if include_exams:
@@ -229,13 +239,19 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
                         exam_start_date = today - timedelta(weeks=1)
                         exam_end_date = start_date + timedelta(weeks=8)
                         await self._update_module(
-                            student_data, sources, student_id, "exams", {"exams": [], "data": []},
+                            student_data, sources, cache_key, "exams", {"exams": [], "data": []},
                             lambda: student_api.get_exams(student_id, exam_start_date, exam_end_date),
                         )
 
                 student_data["_sources"] = sources
+                if student_id in data["students"] and not self._duplicate_student_id_logged:
+                    # The published mapping is keyed by student ID; entities and devices
+                    # rely on it. Caches stay separate per school, but one ID shown twice
+                    # can only be published once (the later school wins).
+                    self._duplicate_student_id_logged = True
+                    _LOGGER.warning("The same student ID occurs at more than one school")
                 data["students"][student_id] = student_data
-                self._last_successful_student_data[student_id] = copy.deepcopy(student_data)
+                self._last_successful_student_data[cache_key] = copy.deepcopy(student_data)
 
             # Get letters (Elternbriefe) - these are account-wide, not per student.
             # Each school succeeds or fails on its own and keeps its last valid letters.
@@ -263,6 +279,7 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
             data["sources"] = {
                 **copy.deepcopy(self._account_sources),
                 "pending_schools": sorted(self.pending_school_ids),
+                "rejected_schools": sorted(self.rejected_school_ids),
             }
 
             # A rejected login for every school is no partial failure: do not publish
@@ -315,7 +332,7 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
         self,
         student_data: Dict[str, Any],
         sources: Dict[str, Dict[str, Any]],
-        student_id: Any,
+        cache_key: Any,
         module: str,
         default: Any,
         fetch: Callable[[], Awaitable[Any]],
@@ -327,7 +344,7 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
         except Exception as e:
             reason = failure_reason(e)
             _LOGGER.warning("Failed to get %s (%s)", module, reason)
-            student_data[module] = self._get_previous_field(student_id, module, default)
+            student_data[module] = self._get_previous_field(cache_key, module, default)
             self._record_source(sources, module, reason)
             self._mark_student_data_partial(student_data, f"{module}: API request failed ({reason})")
 
@@ -346,6 +363,12 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
                     _LOGGER.info("A school that was unavailable at setup is reachable again; reloading")
                     self.hass.config_entries.async_schedule_reload(self.config_entry.entry_id)
                     return
+            except SchulmanagerAuthError:
+                # Confirmed rejection: stop probing this school. Reauth is not needed
+                # while other schools work; a reload re-evaluates the school.
+                _LOGGER.warning("A school that was unavailable at setup rejected the login")
+                self.pending_school_ids.discard(school_id)
+                self.rejected_school_ids.add(school_id)
             except Exception as e:
                 _LOGGER.debug("School still unavailable (%s)", failure_reason(e))
 
@@ -391,8 +414,7 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
         self, student: Dict[str, Any], last_error: str
     ) -> Dict[str, Any]:
         """Return last successful student data, or stable empty defaults."""
-        student_id = student.get("id")
-        previous = self._last_successful_student_data.get(student_id)
+        previous = self._last_successful_student_data.get(self._student_key(student))
         if previous:
             fallback = copy.deepcopy(previous)
             fallback["_data_status"] = "stale"
@@ -401,9 +423,14 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
 
         return self._get_empty_student_data(student, "not_loaded", last_error)
 
-    def _get_previous_field(self, student_id: int, field: str, default: Any) -> Any:
+    @staticmethod
+    def _student_key(student: Dict[str, Any]) -> Any:
+        """Data identity of a student: school plus student ID."""
+        return (student.get("_institution_id"), student.get("id"))
+
+    def _get_previous_field(self, cache_key: Any, field: str, default: Any) -> Any:
         """Return a previous field value or a defensive default."""
-        previous = self._last_successful_student_data.get(student_id, {})
+        previous = self._last_successful_student_data.get(cache_key, {})
         if field in previous:
             return copy.deepcopy(previous[field])
         return copy.deepcopy(default)

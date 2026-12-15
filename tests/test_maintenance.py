@@ -550,6 +550,26 @@ class ResultValidationTests(unittest.IsolatedAsyncioTestCase):
         client = self.client(Response(data={"results": [{"status": 200}, {"status": 200, "data": []}]}))
         self.assertEqual((await client.get_letters())["data"], [])
 
+    async def test_known_nested_and_top_level_shapes_are_accepted_unchanged(self):
+        today = datetime.now().date()
+        shapes = (
+            ("homework", "homeworks", lambda c: c.get_homework(42)),
+            ("grades", "grades", lambda c: c.get_grades(42)),
+            ("exams", "exams", lambda c: c.get_exams(42, today, today)),
+        )
+        for name, key, call in shapes:
+            for envelope in ({"data": {key: [{"id": 1}]}}, {key: [{"id": 1}]}, {"data": [{"id": 1}]},
+                             {"data": {key: []}}):
+                with self.subTest(name=name, envelope=str(envelope)):
+                    item = {"status": 200, **envelope}
+                    client = self.client(Response(data={"results": [item]}))
+                    self.assertEqual(await call(client), item)
+            with self.subTest(name=name, envelope="dict without list"):
+                client = self.client(Response(data={"results": [{"status": 200, "data": {"other": []}}]}))
+                with self.assertRaises(api_module.SchulmanagerAPIError) as caught:
+                    await call(client)
+                self.assertEqual(caught.exception.reason, "invalid_response")
+
     async def test_failed_missing_and_invalid_answers_are_distinct_errors(self):
         cases = (
             ({"results": [{"status": 500}]}, "module_error"),
@@ -650,6 +670,29 @@ class ReauthTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(caught.exception.reason, "access_denied")
         self.assertEqual(len(session.posts), 5)
         self.assertFalse(client.auth_rejected)
+
+    async def test_confirmed_403_of_one_source_does_not_suppress_login_check_for_another(self):
+        def reply(*statuses):
+            return Response(data={"results": [{"status": code} for code in statuses]})
+        login = lambda: Response(data={"jwt": "token", "user": {}})
+        hw = [{"moduleName": "homework", "endpointName": "get-homework"}]
+        sched = [{"moduleName": "schedules", "endpointName": "get-actual-lessons"}]
+        client, session = self.client([
+            reply(403), login(), reply(403),            # homework: confirmed forbidden after fresh login
+            reply(401), Response(status=401),           # schedule: nested 401 -> re-login is rejected
+        ])
+        client._detect_bundle_version = AsyncMock(return_value=VERSION)
+        client.token, client.token_expires = "token-one", datetime.now() + timedelta(minutes=30)
+        with self.assertLogs(api_module._LOGGER, "WARNING"):
+            with self.assertRaises(api_module.SchulmanagerAPIError):
+                await client._make_api_call(hw)
+        self.assertEqual(len(session.posts), 3)
+        self.assertFalse(client.auth_rejected)
+        with self.assertLogs(api_module._LOGGER, "WARNING"):
+            with self.assertRaises(api_module.SchulmanagerAuthError):
+                await client._make_api_call(sched)
+        self.assertTrue(client.auth_rejected)             # leads to the reauth flow
+        self.assertEqual(len(session.posts), 5)
 
     async def test_http_401_always_gets_one_relogin_even_right_after_login(self):
         client, session = self.client([
