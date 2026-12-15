@@ -26,6 +26,13 @@
         "data": {
           "institution_id": "School"
         }
+      },
+      "reauth_confirm": {
+        "title": "Reauthenticate Schulmanager Online",
+        "description": "Schulmanager Online rejected the saved password for {email}. Enter the current password to continue.",
+        "data": {
+          "password": "Password"
+        }
       }
     },
     "error": {
@@ -40,7 +47,8 @@
     },
     "abort": {
       "already_configured": "Account is already configured",
-      "no_schools": "No schools available for this account"
+      "no_schools": "No schools available for this account",
+      "reauth_successful": "Password updated successfully"
     }
   },
   "options": {
@@ -57,8 +65,7 @@
         }
       }
     }
-  }
-  ,
+  },
   "services": {
     "clear_cache": {
       "name": "Clear authentication cache",

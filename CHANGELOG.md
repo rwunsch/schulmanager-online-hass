@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased (1.4.0)
+
+- Ask for new credentials through Home Assistant's reauthentication flow when Schulmanager rejects the login (HTTP 401/403), during setup and while running. One flow is started per account, logins pause until the password is corrected, and the entry reloads once afterwards. Entry ID, entities, devices, options and school selection stay unchanged. Network errors and HTTP 503 keep the existing setup retry. A permission error of a single module or school is treated as a partial failure and does not start reauthentication.
+
 ## 1.3.4
 
 - Keep personal data and school content out of the integration's diagnostic export. Limit integration logs and the manual login helper to technical status information.

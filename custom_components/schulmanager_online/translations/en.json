@@ -21,6 +21,13 @@
           "schedule_highlight": "Highlight schedule changes (use emojis)",
           "schedule_hide_cancelled_no_highlight": "Hide cancellations when highlight is off"
         }
+      },
+      "reauth_confirm": {
+        "title": "Reauthenticate Schulmanager Online",
+        "description": "Schulmanager Online rejected the saved password for {email}. Enter the current password to continue.",
+        "data": {
+          "password": "Password"
+        }
       }
     },
     "error": {
@@ -30,7 +37,8 @@
       "unknown": "Unexpected error occurred"
     },
     "abort": {
-      "already_configured": "Account is already configured"
+      "already_configured": "Account is already configured",
+      "reauth_successful": "Password updated successfully"
     }
   },
   "options": {
@@ -49,8 +57,7 @@
         }
       }
     }
-  }
-  ,
+  },
   "services": {
     "clear_cache": {
       "name": "Clear authentication cache",

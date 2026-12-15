@@ -29,6 +29,17 @@ class SchulmanagerAPIError(Exception):
         self.retryable = retryable
 
 
+class SchulmanagerAuthError(SchulmanagerAPIError):
+    """The login itself was rejected (HTTP 401/403 on /api/login).
+
+    Only this confirmed credential rejection may start a Home Assistant reauth
+    flow. A 401/403 from a single API module is a permission problem, not this.
+    """
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message, reason="invalid_auth", retryable=False)
+
+
 def is_temporary_connection_error(error: Exception) -> bool:
     """Recognize retryable failures without inspecting exception text or causes."""
     if isinstance(error, SchulmanagerAPIError):
@@ -72,15 +83,32 @@ class SchulmanagerAPI:
         # Multi-school support
         self.institution_id: Optional[int] = None
         self.multiple_accounts: Optional[List[Dict[str, Any]]] = None
+        # Set once the login was rejected: no further login is attempted with the
+        # same credentials. A new instance (after reauth/reload) starts clean.
+        self._auth_rejected = False
+
+    @property
+    def auth_rejected(self) -> bool:
+        """True after the server confirmed that these credentials are rejected."""
+        return self._auth_rejected
 
     async def authenticate(self, *, institution_id: Optional[int] = None) -> None:
         """Authenticate via HTTPS login, selecting a school when required.
 
         The current web client sends the password directly to /api/login.
         The former /api/get-salt endpoint has been removed (HTTP 404).
+        After a confirmed rejection no further login request is sent.
         """
+        if self._auth_rejected:
+            raise SchulmanagerAuthError("Login skipped, credentials were rejected")
         try:
             await self._login(institution_id=institution_id)
+        except SchulmanagerAuthError:
+            self._auth_rejected = True
+            self.token = None
+            self.token_expires = None
+            _LOGGER.error("Schulmanager login was rejected (invalid_auth)")
+            raise
         except SchulmanagerAPIError as err:
             _LOGGER.error("%s", err)
             raise
@@ -102,8 +130,10 @@ class SchulmanagerAPI:
         }
         
         async with self.session.post(LOGIN_URL, json=payload) as response:
+            if response.status in (401, 403):
+                raise SchulmanagerAuthError(f"Login failed (HTTP {response.status})")
             if response.status != 200:
-                reason = "invalid_auth" if response.status in (401, 403) else "cannot_connect"
+                reason = "cannot_connect"
                 raise SchulmanagerAPIError(
                     f"Login failed (HTTP {response.status})",
                     reason=reason,
@@ -265,7 +295,12 @@ class SchulmanagerAPI:
                     await self.authenticate(institution_id=self.institution_id)
                 continue
             if status != 200 or auth_rejected or version_rejected:
-                raise SchulmanagerAPIError(f"API request rejected (HTTP {status}, nested HTTP statuses {safe_statuses})")
+                # Login worked a moment ago, so a remaining 401/403 is a module or
+                # school permission problem, never a reason to ask for new credentials.
+                raise SchulmanagerAPIError(
+                    f"API request rejected (HTTP {status}, nested HTTP statuses {safe_statuses})",
+                    reason="access_denied" if auth_rejected else "cannot_connect",
+                )
             if not isinstance(data, dict):
                 raise SchulmanagerAPIError("API response is not an object")
             if statuses and all(code == 200 for code in statuses):

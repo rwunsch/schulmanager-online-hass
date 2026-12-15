@@ -6,7 +6,9 @@ import logging
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional
 
+from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
@@ -37,7 +39,8 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
         self, 
         hass: HomeAssistant, 
         api_instances: Dict[int, Any],  # Changed from single api to api_instances dict
-        options: Dict[str, Any]
+        options: Dict[str, Any],
+        config_entry: Optional[ConfigEntry] = None,
     ) -> None:
         """Initialize the coordinator."""
         self.api_instances = api_instances  # Dict of {institution_id: SchulmanagerAPI}
@@ -54,10 +57,29 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
             _LOGGER,
             name=DOMAIN,
             update_interval=timedelta(seconds=UPDATE_INTERVAL),
+            config_entry=config_entry,
         )
+
+    def _auth_rejected_everywhere(self) -> bool:
+        """True when the server rejected the login of every school.
+
+        Only a confirmed login rejection counts. A permission error of one API
+        module or one school is a partial failure and never lands here.
+        """
+        return bool(self.api_instances) and all(
+            getattr(api, "auth_rejected", False) is True
+            for api in self.api_instances.values()
+        )
+
+    def _raise_if_auth_rejected(self) -> None:
+        if self._auth_rejected_everywhere():
+            # HA starts one reauth flow for this entry and stops polling until
+            # the reload after reauth; no login is sent in the meantime.
+            raise ConfigEntryAuthFailed("Schulmanager rejected the stored credentials")
     
     async def _async_update_data(self) -> Dict[str, Any]:
         """Update data via library."""
+        self._raise_if_auth_rejected()
         try:
             # Get students if not already cached
             if not self.students:
@@ -212,6 +234,10 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
                 data["letters"] = {"data": all_letters}
                 _LOGGER.debug("Retrieved %d letters across all schools", len(all_letters))
 
+            # A rejected login for every school is no partial failure: do not publish
+            # stale fallback data as a successful update, ask for new credentials.
+            self._raise_if_auth_rejected()
+
             # Detect new homework/grades after the first successful refresh only
             try:
                 if self._initial_refresh_done:
@@ -230,6 +256,8 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
 
             return data
 
+        except ConfigEntryAuthFailed:
+            raise
         except Exception as e:
             raise UpdateFailed(f"Schulmanager update failed ({failure_reason(e)})") from None
 

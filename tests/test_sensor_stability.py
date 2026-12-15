@@ -62,10 +62,21 @@ def _install_homeassistant_stubs() -> None:
     sys.modules["homeassistant.helpers"] = helpers
     homeassistant.helpers = helpers
 
+    exceptions = types.ModuleType("homeassistant.exceptions")
+    exceptions.ConfigEntryAuthFailed = type("ConfigEntryAuthFailed", (Exception,), {})
+    sys.modules["homeassistant.exceptions"] = exceptions
+    homeassistant.exceptions = exceptions
+
+    config_entries = types.ModuleType("homeassistant.config_entries")
+    config_entries.ConfigEntry = object
+    sys.modules["homeassistant.config_entries"] = config_entries
+    homeassistant.config_entries = config_entries
+
     update_coordinator = types.ModuleType("homeassistant.helpers.update_coordinator")
 
     class DataUpdateCoordinator:
-        def __init__(self, hass, logger, name, update_interval):
+        def __init__(self, hass, logger, name, update_interval, config_entry=None):
+            self.config_entry = config_entry
             self.hass = hass
             self.logger = logger
             self.name = name
@@ -225,6 +236,69 @@ class CoordinatorFallbackTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(student_data["next_school_day"], [])
         self.assertEqual(student_data["changes_detected"]["changes"], [])
         self.assertEqual(student_data["exams"]["data"], [])
+
+    def coordinator_for(self, api_instances, students):
+        coordinator = self.coordinator_module.SchulmanagerDataUpdateCoordinator(
+            hass=Mock(),
+            api_instances=api_instances,
+            options={"include_homework": False, "include_exams": False, "include_letters": False},
+        )
+        coordinator.students = students
+        return coordinator
+
+    @staticmethod
+    def fake_api(*, rejected=False):
+        return Mock(
+            auth_rejected=rejected,
+            get_schedule=AsyncMock(return_value={}),
+            get_class_hours=AsyncMock(return_value=[]),
+        )
+
+    async def test_rejected_login_for_every_school_raises_auth_failed_without_requests(self):
+        from homeassistant.exceptions import ConfigEntryAuthFailed
+        apis = {1: self.fake_api(rejected=True), 2: self.fake_api(rejected=True)}
+        coordinator = self.coordinator_for(apis, [
+            {"id": 1, "_institution_id": 1}, {"id": 2, "_institution_id": 2},
+        ])
+        with self.assertRaises(ConfigEntryAuthFailed):
+            await coordinator._async_update_data()
+        for api in apis.values():
+            api.get_schedule.assert_not_awaited()
+
+    async def test_login_rejected_during_refresh_raises_auth_failed_not_update_failed(self):
+        from homeassistant.exceptions import ConfigEntryAuthFailed
+        api = self.fake_api()
+
+        async def rejected(*args):
+            api.auth_rejected = True
+            raise self.api_module.SchulmanagerAuthError("login rejected")
+
+        api.get_schedule.side_effect = rejected
+        coordinator = self.coordinator_for({1: api}, [
+            {"id": 1, "_institution_id": 1}, {"id": 2, "_institution_id": 1},
+        ])
+        with self.assertRaises(ConfigEntryAuthFailed):
+            await coordinator._async_update_data()
+
+    async def test_one_rejected_school_keeps_the_reachable_school_available(self):
+        rejected, healthy = self.fake_api(rejected=True), self.fake_api()
+        rejected.get_schedule.side_effect = self.api_module.SchulmanagerAuthError("login rejected")
+        coordinator = self.coordinator_for({1: rejected, 2: healthy}, [
+            {"id": 1, "_institution_id": 1}, {"id": 2, "_institution_id": 2},
+        ])
+        data = await coordinator._async_update_data()
+        self.assertEqual(data["students"][2]["_data_status"], "loaded")
+        self.assertEqual(data["students"][1]["_data_status"], "not_loaded")
+
+    async def test_module_permission_error_is_a_partial_failure_not_reauth(self):
+        api = self.fake_api()
+        api.get_schedule.side_effect = self.api_module.SchulmanagerAPIError(
+            "forbidden", reason="access_denied"
+        )
+        coordinator = self.coordinator_for({1: api}, [{"id": 1, "_institution_id": 1}])
+        data = await coordinator._async_update_data()
+        self.assertEqual(data["students"][1]["_data_status"], "not_loaded")
+        self.assertIn("access_denied", data["students"][1]["_last_error"])
 
 
 if __name__ == "__main__":

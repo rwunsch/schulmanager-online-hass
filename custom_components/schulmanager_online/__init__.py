@@ -7,7 +7,11 @@ import logging
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryError, ConfigEntryNotReady
+from homeassistant.exceptions import (
+    ConfigEntryAuthFailed,
+    ConfigEntryError,
+    ConfigEntryNotReady,
+)
 from homeassistant.helpers.device_registry import (
     async_get as async_get_device_registry,
 )
@@ -18,6 +22,7 @@ from homeassistant.util.json import load_json
 from .api import (
     SchulmanagerAPI,
     SchulmanagerAPIError,
+    SchulmanagerAuthError,
     failure_reason,
     is_temporary_connection_error,
 )
@@ -76,6 +81,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             # Multi-school account: Create API instance per school
             _LOGGER.info("Setting up multi-school account with %d schools", len(schools))
             retry_reason: str | None = None
+            auth_rejections = 0
 
             for school in schools:
                 school_id = school.get("id")
@@ -133,6 +139,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                     reason = failure_reason(err)
                     if is_temporary_connection_error(err):
                         retry_reason = reason
+                    elif isinstance(err, SchulmanagerAuthError):
+                        auth_rejections += 1
                     _LOGGER.warning("Failed to set up a school (%s)", reason)
 
             if not all_students:
@@ -140,6 +148,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                     raise ConfigEntryNotReady(
                         f"Temporary Schulmanager setup failure ({retry_reason})"
                     )
+                if auth_rejections:
+                    # No school could be loaded and the login was rejected (and
+                    # no school was merely unreachable): the credentials are wrong.
+                    raise ConfigEntryAuthFailed("Schulmanager rejected the stored credentials")
                 _LOGGER.error("No students found across any schools for the account")
                 return False
                 
@@ -203,8 +215,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             all_students = students
             _LOGGER.info("Found %d students for the account", len(students))
         
-    except ConfigEntryNotReady:
+    except (ConfigEntryNotReady, ConfigEntryAuthFailed):
         raise
+    except SchulmanagerAuthError:
+        raise ConfigEntryAuthFailed("Schulmanager rejected the stored credentials") from None
     except Exception as err:
         reason = failure_reason(err)
         if is_temporary_connection_error(err):
@@ -213,7 +227,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         return False
     
     # Create coordinator with API instances
-    coordinator = SchulmanagerDataUpdateCoordinator(hass, api_instances, entry.options)
+    coordinator = SchulmanagerDataUpdateCoordinator(
+        hass, api_instances, entry.options, config_entry=entry
+    )
     
     # Store coordinator, API instances, and students in hass data
     hass.data.setdefault(DOMAIN, {})
@@ -222,6 +238,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         "api_instances": api_instances,
         "students": all_students,
         "schools": schools,
+        # Compared by the update listener: only option changes trigger a reload.
+        "options": dict(entry.options),
     }
     
     # Fetch initial data
@@ -243,7 +261,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 
 async def async_update_options(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """Update options."""
+    """Reload after an options change.
+
+    Credential updates by the reauth flow reload the entry themselves, so a
+    data-only update must not trigger a second reload here.
+    """
+    runtime = hass.data.get(DOMAIN, {}).get(entry.entry_id)
+    if runtime is not None and runtime.get("options") == dict(entry.options):
+        return
     await hass.config_entries.async_reload(entry.entry_id)
 
 
