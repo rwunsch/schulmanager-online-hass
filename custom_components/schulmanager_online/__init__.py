@@ -259,8 +259,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         "api_instances": api_instances,
         "students": all_students,
         "schools": schools,
-        # Compared by the update listener: only option changes trigger a reload.
+        # Compared by the update listener: only changed options or credentials reload.
         "options": dict(entry.options),
+        "credentials": (email, password),
     }
     
     # Fetch initial data
@@ -354,13 +355,18 @@ async def _async_probe_school(session, email: str, password: str, school_id) -> 
 
 
 async def async_update_options(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """Reload after an options change.
+    """Reload once after changed options or credentials.
 
-    Credential updates by the reauth flow reload the entry themselves, so a
-    data-only update must not trigger a second reload here.
+    The reauth flow only updates the stored password; this listener reloads the
+    entry, as Home Assistant expects for entries with an update listener. Other
+    data updates (for example the recorded school owners) do not reload.
     """
     runtime = hass.data.get(DOMAIN, {}).get(entry.entry_id)
-    if runtime is not None and runtime.get("options") == dict(entry.options):
+    if (
+        runtime is not None
+        and runtime.get("options") == dict(entry.options)
+        and runtime.get("credentials") == (entry.data.get(CONF_EMAIL), entry.data.get(CONF_PASSWORD))
+    ):
         return
     await hass.config_entries.async_reload(entry.entry_id)
 

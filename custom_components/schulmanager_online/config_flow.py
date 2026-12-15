@@ -288,9 +288,17 @@ class SchulmanagerOnlineConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             else:
                 # Only the password changes: entry ID, unique ID, schools and
                 # options stay as they are, so entities and devices are kept.
-                return self.async_update_reload_and_abort(
-                    entry, data_updates={CONF_PASSWORD: user_input[CONF_PASSWORD]}
-                )
+                updates = {CONF_PASSWORD: user_input[CONF_PASSWORD]}
+                if not getattr(entry, "update_listeners", None):
+                    # Setup failed, so no update listener is registered: reload here.
+                    return self.async_update_reload_and_abort(entry, data_updates=updates)
+                # A loaded entry has an update listener that reloads it once when the
+                # credentials changed. Only an unchanged password needs an own reload.
+                changed = entry.data.get(CONF_PASSWORD) != updates[CONF_PASSWORD]
+                result = self.async_update_and_abort(entry, data_updates=updates)
+                if not changed:
+                    self.hass.config_entries.async_schedule_reload(entry.entry_id)
+                return result
 
         return self.async_show_form(
             step_id="reauth_confirm",

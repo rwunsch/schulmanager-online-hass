@@ -832,15 +832,27 @@ class ReauthTests(unittest.IsolatedAsyncioTestCase):
         kept, _, _ = self.resolve([self.student(7, 22)], existing=(), incomplete=True)
         self.assertEqual(kept, [self.student(7, 22)])
 
-    async def test_options_listener_reloads_only_for_option_changes(self):
-        entry = SimpleNamespace(entry_id="e1", options={"include_homework": True})
+    async def test_update_listener_reloads_once_for_changed_options_or_credentials_only(self):
+        data = {"email": "synthetic@example.invalid", "password": "synthetic-old", "student_schools": {}}
+        entry = SimpleNamespace(entry_id="e1", options={"include_homework": True}, data=dict(data))
         hass = SimpleNamespace(
-            data={integration.DOMAIN: {"e1": {"options": {"include_homework": True}}}},
+            data={integration.DOMAIN: {"e1": {
+                "options": {"include_homework": True},
+                "credentials": ("synthetic@example.invalid", "synthetic-old"),
+            }}},
             config_entries=SimpleNamespace(async_reload=AsyncMock()),
         )
-        # Reauth updates only entry.data: no reload from the listener (reauth reloads once).
+        # Recorded school owners are data, not credentials: no reload.
+        entry.data = {**data, "student_schools": {"7": 11}}
         await integration.async_update_options(hass, entry)
         hass.config_entries.async_reload.assert_not_awaited()
+        # A changed password (reauth) reloads exactly once.
+        entry.data = {**data, "password": "synthetic-new"}
+        await integration.async_update_options(hass, entry)
+        hass.config_entries.async_reload.assert_awaited_once_with("e1")
+        hass.config_entries.async_reload.reset_mock()
+        # Changed options reload as before.
+        entry.data = dict(data)
         entry.options = {"include_homework": False}
         await integration.async_update_options(hass, entry)
         hass.config_entries.async_reload.assert_awaited_once_with("e1")
