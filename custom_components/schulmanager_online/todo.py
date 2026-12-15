@@ -46,7 +46,6 @@ async def async_setup_entry(
         if not student_id:
             continue
         
-        _LOGGER.debug("Creating homework todo entity for student ID: %s", student_id)
         entities.append(
             HomeworkTodoList(
                 coordinator=coordinator,
@@ -80,11 +79,6 @@ class HomeworkTodoList(CoordinatorEntity[SchulmanagerDataUpdateCoordinator], Tod
         self._attr_name = "Homework"
         self._attr_todo_items: Optional[List[TodoItem]] = None
         
-        _LOGGER.info(
-            "Created HomeworkTodoList for student ID %s (unique_id: %s)",
-            student_id,
-            self._attr_unique_id,
-        )
     
     @property
     def device_info(self) -> DeviceInfo:
@@ -110,8 +104,7 @@ class HomeworkTodoList(CoordinatorEntity[SchulmanagerDataUpdateCoordinator], Tod
         homeworks = homework_data.get("homeworks", []) or []
         
         _LOGGER.debug(
-            "Updating homework items for student %s: found %d items",
-            self.student_id,
+            "Updating homework list with %d items",
             len(homeworks),
         )
         
@@ -128,11 +121,9 @@ class HomeworkTodoList(CoordinatorEntity[SchulmanagerDataUpdateCoordinator], Tod
             self._attr_todo_items = []
         else:
             todo_items: List[TodoItem] = []
-            current_uids = set()
             
             for item in homeworks:
                 uid = _make_homework_uid(self.student_id, item)
-                current_uids.add(uid)
                 
                 # Build title from subject and homework
                 subject = (item.get("subject") or "").strip()
@@ -171,37 +162,11 @@ class HomeworkTodoList(CoordinatorEntity[SchulmanagerDataUpdateCoordinator], Tod
                     )
                 )
                 
-                if existing_item:
-                    _LOGGER.debug(
-                        "Preserved status for TodoItem: %s (uid: %s, status: %s)",
-                        title[:50],
-                        uid[:8],
-                        status,
-                    )
-                else:
-                    _LOGGER.debug(
-                        "Created new TodoItem: %s (uid: %s)",
-                        title[:50],
-                        uid[:8],
-                    )
-            
-            # Log removed items for debugging
-            if existing_items:
-                removed_uids = set(existing_items.keys()) - current_uids
-                if removed_uids:
-                    _LOGGER.debug(
-                        "Removed %d outdated todo items for student %s: %s",
-                        len(removed_uids),
-                        self.student_id,
-                        [uid[:8] for uid in removed_uids],
-                    )
-            
             self._attr_todo_items = todo_items
         
         _LOGGER.debug(
-            "Updated %d todo items for student %s",
+            "Updated %d todo items",
             len(self._attr_todo_items or []),
-            self.student_id,
         )
         super()._handle_coordinator_update()
     
@@ -229,21 +194,13 @@ class HomeworkTodoList(CoordinatorEntity[SchulmanagerDataUpdateCoordinator], Tod
                 )
                 self._attr_todo_items[i] = updated_item
                 
-                _LOGGER.debug(
-                    "Updated TodoItem status: %s (uid: %s, status: %s)",
-                    (existing_item.summary or "")[:50],
-                    (item.uid or "unknown")[:8],
-                    updated_item.status,
-                )
+                _LOGGER.debug("Updated todo item status")
                 
                 # Notify Home Assistant of the state change
                 self.async_write_ha_state()
                 return
         
-        _LOGGER.warning(
-            "TodoItem with uid %s not found for update",
-            (item.uid or "unknown")[:8],
-        )
+        _LOGGER.warning("Todo item not found for update")
     
     async def async_delete_todo_items(self, uids: List[str]) -> None:
         """Delete todo items."""

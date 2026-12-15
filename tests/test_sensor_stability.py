@@ -160,18 +160,6 @@ class CoordinatorFallbackTest(unittest.IsolatedAsyncioTestCase):
     @classmethod
     def setUpClass(cls):
         _install_homeassistant_stubs()
-        api_stub = types.ModuleType(f"{PACKAGE_NAME}.api")
-
-        class SchulmanagerAPI:
-            pass
-
-        class SchulmanagerAPIError(Exception):
-            pass
-
-        api_stub.SchulmanagerAPI = SchulmanagerAPI
-        api_stub.SchulmanagerAPIError = SchulmanagerAPIError
-        sys.modules[f"{PACKAGE_NAME}.api"] = api_stub
-
         cls.coordinator_module = importlib.import_module(f"{PACKAGE_NAME}.coordinator")
         cls.api_module = importlib.import_module(f"{PACKAGE_NAME}.api")
 
@@ -203,13 +191,17 @@ class CoordinatorFallbackTest(unittest.IsolatedAsyncioTestCase):
         }
 
         api = coordinator.api_instances[1]
-        api.get_schedule.side_effect = asyncio.TimeoutError("timeout")
+        private = "synthetic-student@example.invalid"
+        api.get_schedule.side_effect = asyncio.TimeoutError(private)
 
-        data = await coordinator._async_update_data()
+        with self.assertLogs(self.coordinator_module._LOGGER, "DEBUG") as logs:
+            data = await coordinator._async_update_data()
+        self.assertNotIn(private, " ".join(logs.output))
         student_data = data["students"][1]
 
         self.assertEqual(student_data["_data_status"], "stale")
         self.assertIn("timeout", student_data["_last_error"])
+        self.assertNotIn(private, student_data["_last_error"])
         self.assertEqual(student_data["schedule"], [{"date": "2999-01-01", "class_hour_number": 1}])
         self.assertEqual(student_data["changes_detected"]["changes"], [])
 

@@ -10,7 +10,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
-from .api import SchulmanagerAPI, SchulmanagerAPIError
+from .api import SchulmanagerAPIError, failure_reason
 from .const import DEFAULT_LOOKAHEAD_WEEKS, DOMAIN, UPDATE_INTERVAL
 from .free_hours_utils import add_free_hours_to_schedule, parse_time_to_minutes, format_minutes_to_time
 from .student_utils import get_api_for_student
@@ -72,7 +72,7 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
                                 student["_institution_id"] = institution_id
                         all_students.extend(students)
                     except Exception as e:
-                        _LOGGER.error("Failed to get students from institution %d: %s", institution_id, e)
+                        _LOGGER.error("Failed to get students from a school (%s)", failure_reason(e))
                         continue
                 self.students = all_students
 
@@ -102,7 +102,6 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
             # Get data for each student
             for student in self.students:
                 student_id = student.get("id")
-                student_name = f"{student.get('firstname', '')} {student.get('lastname', '')}"
                 
                 if not student_id:
                     continue
@@ -125,7 +124,7 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
                         try:
                             class_hours_data = await student_api.get_class_hours()
                         except Exception as e:
-                            _LOGGER.warning(f"Failed to fetch class hours: {e}")
+                            _LOGGER.warning("Failed to fetch class hours (%s)", failure_reason(e))
                             class_hours_data = []
                         class_hours_by_institution[institution_id] = class_hours_data
                     data["class_hours"] = class_hours_data
@@ -146,11 +145,11 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
                             homework_data = await student_api.get_homework(student_id)
                             student_data["homework"] = homework_data
                         except SchulmanagerAPIError as e:
-                            _LOGGER.warning("Failed to get homework for %s: %s", student_name, e)
+                            _LOGGER.warning("Failed to get homework (%s)", failure_reason(e))
                             student_data["homework"] = self._get_previous_field(
                                 student_id, "homework", {"homeworks": []}
                             )
-                            self._mark_student_data_partial(student_data, f"homework: {e}")
+                            self._mark_student_data_partial(student_data, f"homework: API request failed ({failure_reason(e)})")
 
                     # Get grades if enabled
                     if include_grades:
@@ -158,11 +157,11 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
                             grades_data = await student_api.get_grades(student_id)
                             student_data["grades"] = grades_data
                         except SchulmanagerAPIError as e:
-                            _LOGGER.warning("Failed to get grades for %s: %s", student_name, e)
+                            _LOGGER.warning("Failed to get grades (%s)", failure_reason(e))
                             student_data["grades"] = self._get_previous_field(
                                 student_id, "grades", {"grades": []}
                             )
-                            self._mark_student_data_partial(student_data, f"grades: {e}")
+                            self._mark_student_data_partial(student_data, f"grades: API request failed ({failure_reason(e)})")
 
                     # Get exams if enabled
                     if include_exams:
@@ -173,24 +172,24 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
                             exams_data = await student_api.get_exams(student_id, exam_start_date, exam_end_date)
                             student_data["exams"] = exams_data
                         except SchulmanagerAPIError as e:
-                            _LOGGER.warning("Failed to get exams for %s: %s", student_name, e)
+                            _LOGGER.warning("Failed to get exams (%s)", failure_reason(e))
                             student_data["exams"] = self._get_previous_field(
                                 student_id, "exams", {"exams": [], "data": []}
                             )
-                            self._mark_student_data_partial(student_data, f"exams: {e}")
+                            self._mark_student_data_partial(student_data, f"exams: API request failed ({failure_reason(e)})")
 
                     data["students"][student_id] = student_data
                     self._last_successful_student_data[student_id] = copy.deepcopy(student_data)
 
                 except SchulmanagerAPIError as e:
-                    _LOGGER.error("Failed to get data for student %s: %s", student_name, e)
+                    _LOGGER.error("Failed to update a student schedule (%s)", failure_reason(e))
                     data["students"][student_id] = self._get_fallback_student_data(
-                        student, f"schedule: {e}"
+                        student, f"schedule: API request failed ({failure_reason(e)})"
                     )
                 except Exception as e:
-                    _LOGGER.error("Unexpected error getting data for student %s: %s", student_name, e)
+                    _LOGGER.error("Unexpected error updating student data (%s)", failure_reason(e))
                     data["students"][student_id] = self._get_fallback_student_data(
-                        student, f"unexpected: {e}"
+                        student, f"Student update failed ({failure_reason(e)})"
                     )
 
             # Get letters (Elternbriefe) - these are account-wide, not per student
@@ -207,7 +206,7 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
                             letter["_institution_id"] = institution_id
                         all_letters.extend(letters_list)
                     except SchulmanagerAPIError as e:
-                        _LOGGER.warning("Failed to get letters from institution %d: %s", institution_id, e)
+                        _LOGGER.warning("Failed to get letters from a school (%s)", failure_reason(e))
                         continue
                 
                 data["letters"] = {"data": all_letters}
@@ -222,7 +221,7 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
                     self._seed_seen_sets(data)
                     self._initial_refresh_done = True
             except Exception as err:
-                _LOGGER.debug("Event detection error: %s", err)
+                _LOGGER.debug("Event detection failed (%s)", failure_reason(err))
 
             self.previous_data = {
                 student_id: {"schedule": student_data.get("schedule", [])}
@@ -232,8 +231,7 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
             return data
 
         except Exception as e:
-            _LOGGER.error("Error communicating with API: %s", e)
-            raise UpdateFailed(f"Error communicating with API: {e}") from e
+            raise UpdateFailed(f"Schulmanager update failed ({failure_reason(e)})") from None
 
     def _build_student_data(
         self,
@@ -445,9 +443,7 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
             return processed
             
         except Exception as e:
-            _LOGGER.warning("Failed to process lesson: %s", e)
-            import traceback
-            _LOGGER.debug(traceback.format_exc())
+            _LOGGER.warning("Failed to process lesson (%s)", type(e).__name__)
             return None
 
     def _format_teacher_info(self, teachers: Any) -> List[Dict[str, Any]]:
@@ -549,7 +545,7 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
             return datetime.strptime(datetime_str, "%Y-%m-%d %H:%M:%S")
             
         except (ValueError, KeyError) as e:
-            _LOGGER.debug("Failed to parse lesson datetime: %s", e)
+            _LOGGER.debug("Failed to parse lesson datetime (%s)", type(e).__name__)
             return None
 
     def get_student_data(self, student_id: int) -> Optional[Dict[str, Any]]:
@@ -580,7 +576,6 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
             start_time, end_time = self._calculate_times_for_hour(hour_number)
             lesson["start_time"] = start_time
             lesson["end_time"] = end_time
-            _LOGGER.debug(f"Calculated times {start_time}-{end_time} for hour {hour_number}")
         
         # For lessons without class_hour_number (AGs, etc.), keep original times from API
             
@@ -929,7 +924,7 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
             return datetime.strptime(datetime_str, "%Y-%m-%d %H:%M:%S")
             
         except (ValueError, KeyError) as e:
-            _LOGGER.debug("Failed to parse lesson end datetime: %s", e)
+            _LOGGER.debug("Failed to parse lesson end datetime (%s)", type(e).__name__)
             return None
 
     def _seed_seen_sets(self, data: Dict[str, Any]) -> None:
@@ -983,11 +978,7 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
                         "date": item.get("date", ""),
                     },
                 )
-                _LOGGER.debug(
-                    "Fired schulmanager_homework_new event for student %s: %s",
-                    student_id,
-                    item.get("subject", ""),
-                )
+                _LOGGER.debug("Fired schulmanager_homework_new event")
         
         # Grade events
         for student_id, student_data in data.get("students", {}).items():
@@ -1016,12 +1007,7 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
                         "grade": g.get("value", ""),
                     },
                 )
-                _LOGGER.debug(
-                    "Fired schulmanager_grade_new event for student %s: %s - %s",
-                    student_id,
-                    subject_name,
-                    g.get("value", ""),
-                )
+                _LOGGER.debug("Fired schulmanager_grade_new event")
 
     def _homework_key(self, student_id: int, item: Dict[str, Any]) -> Optional[str]:
         """Generate unique key for homework item."""

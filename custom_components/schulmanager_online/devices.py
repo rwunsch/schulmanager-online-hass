@@ -38,9 +38,7 @@ def async_register_devices(registry: DeviceRegistry, entry_id: str, students: li
         identifiers = set(existing.identifiers) if existing else set()
         if current_device and legacy_device and current_device.id != legacy_device.id:
             _LOGGER.warning(
-                "Separate current and legacy student devices in entry %s; "
-                "preserving both devices and their assignments without merging",
-                entry_id,
+                "Preserving separate current and legacy student devices and their assignments",
             )
             identifiers.add(current)
         else:

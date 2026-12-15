@@ -11,7 +11,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResult
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
-from .api import SchulmanagerAPI, SchulmanagerAPIError
+from .api import SchulmanagerAPI, SchulmanagerAPIError, failure_reason
 from .institution_utils import build_institution_display_info
 from .const import (
     CONF_LOOKAHEAD_WEEKS, 
@@ -70,11 +70,11 @@ async def validate_input(hass: HomeAssistant, data: Dict[str, Any]) -> Dict[str,
                 school_name = school.get("label", f"School {school_id}")
                 
                 if not school_id:
-                    _LOGGER.warning("Skipping school with no ID: %s", school)
+                    _LOGGER.warning("Skipping school without an institution ID")
                     continue
                 
                 try:
-                    _LOGGER.info("Collecting students from school: %s (ID: %d)", school_name, school_id)
+                    _LOGGER.info("Collecting students from a school")
                     
                     # Create new API instance for this school
                     school_api = SchulmanagerAPI(data[CONF_EMAIL], data[CONF_PASSWORD], session)
@@ -83,7 +83,7 @@ async def validate_input(hass: HomeAssistant, data: Dict[str, Any]) -> Dict[str,
                     # Get students from this school
                     school_students = await school_api.get_students()
                     
-                    _LOGGER.info("Found %d students in %s", len(school_students), school_name)
+                    _LOGGER.info("Found %d students at a school", len(school_students))
                     
                     # Fetch detailed institution info for this school
                     institution_name_short = school_name
@@ -98,7 +98,7 @@ async def validate_input(hass: HomeAssistant, data: Dict[str, Any]) -> Dict[str,
                         institution_city = info.city
                         institution_address = info.address
                     except Exception as e:
-                        _LOGGER.warning("Could not fetch detailed info for school %d: %s", school_id, e)
+                        _LOGGER.warning("Could not fetch institution details (%s)", type(e).__name__)
 
                     # Add institution info to each student
                     for student in school_students:
@@ -120,18 +120,19 @@ async def validate_input(hass: HomeAssistant, data: Dict[str, Any]) -> Dict[str,
                     })
                     
                 except Exception as e:
-                    _LOGGER.error("Failed to get students from school %s (ID: %d): %s", 
-                                school_name, school_id, e)
+                    _LOGGER.error("Failed to get students from a school (%s)", type(e).__name__)
                     # Continue with other schools even if one fails
                     continue
             
             if not all_students:
-                raise SchulmanagerAPIError("No students found across any schools for this account")
+                raise SchulmanagerAPIError(
+                    "No students found across any schools for this account", reason="no_students"
+                )
             
             _LOGGER.info("Total students collected from all schools: %d", len(all_students))
             
             return {
-                "title": f"Schulmanager ({data[CONF_EMAIL]})",
+                "title": "Schulmanager",
                 "students": all_students,
                 "schools": schools,
                 "multi_school": True,
@@ -141,7 +142,7 @@ async def validate_input(hass: HomeAssistant, data: Dict[str, Any]) -> Dict[str,
         students = await api.get_students()
         
         if not students:
-            raise SchulmanagerAPIError("No students found for this account")
+            raise SchulmanagerAPIError("No students found for this account", reason="no_students")
         
         # For single-school accounts, fetch institution details from API
         institution_name = f"School {api.institution_id}"  # Fallback
@@ -159,9 +160,9 @@ async def validate_input(hass: HomeAssistant, data: Dict[str, Any]) -> Dict[str,
                 institution_city = info.city
                 institution_address = info.address
 
-                _LOGGER.info("✅ Retrieved institution: %s", institution_name)
+                _LOGGER.info("Retrieved institution details")
             except Exception as e:
-                _LOGGER.warning("Could not fetch institution details: %s (using fallback)", e)
+                _LOGGER.warning("Could not fetch institution details, using fallback (%s)", type(e).__name__)
 
             # Add institution info to each student
             for student in students:
@@ -172,7 +173,7 @@ async def validate_input(hass: HomeAssistant, data: Dict[str, Any]) -> Dict[str,
                 student["_institution_address"] = institution_address
 
         return {
-            "title": f"Schulmanager ({data[CONF_EMAIL]})",
+            "title": "Schulmanager",
             "students": students,
             # Cached so async_setup_entry doesn't need to re-authenticate and
             # re-fetch institution details on every Home Assistant start.
@@ -186,12 +187,13 @@ async def validate_input(hass: HomeAssistant, data: Dict[str, Any]) -> Dict[str,
             "multi_school": False,
         }
         
-    except SchulmanagerAPIError as e:
-        _LOGGER.error("Authentication failed: %s", e)
+    except SchulmanagerAPIError:
         raise
-    except Exception as e:
-        _LOGGER.error("Unexpected error: %s", e)
-        raise SchulmanagerAPIError(f"Unexpected error: {e}") from e
+    except Exception as err:
+        reason = failure_reason(err)
+        raise SchulmanagerAPIError(
+            f"Schulmanager setup failed ({reason})", reason=reason
+        ) from None
 
 
 class SchulmanagerOnlineConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
@@ -218,24 +220,10 @@ class SchulmanagerOnlineConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
         try:
             info = await validate_input(self.hass, user_input)
-        except SchulmanagerAPIError as e:
-            if "401" in str(e) or "authentication" in str(e).lower():
-                errors["base"] = "invalid_auth"
-            elif "students" in str(e).lower():
-                errors["base"] = "no_students"
-            else:
-                errors["base"] = "cannot_connect"
-        except Exception as e:  # pylint: disable=broad-except
-            _LOGGER.exception("Unexpected exception during config flow: %s", str(e))
-            # Provide more helpful error messages for common cases
-            if "timeout" in str(e).lower():
-                errors["base"] = "timeout"
-            elif "json" in str(e).lower() or "decode" in str(e).lower():
-                errors["base"] = "invalid_response"
-            else:
-                errors["base"] = "unknown"
-                # Log the exception type to help debugging
-                _LOGGER.error("Exception type: %s", type(e).__name__)
+        except Exception as err:
+            reason = failure_reason(err)
+            _LOGGER.error("Schulmanager configuration failed (%s)", reason)
+            errors["base"] = "unknown" if reason == "unexpected_error" else reason
         else:
             # Store data for next step
             self._data = user_input
@@ -289,7 +277,7 @@ class SchulmanagerOnlineConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
         # Create the config entry
         return self.async_create_entry(
-            title=f"Schulmanager ({self._data[CONF_EMAIL]})",
+            title="Schulmanager",
             data=self._data,
             options=user_input,
         )

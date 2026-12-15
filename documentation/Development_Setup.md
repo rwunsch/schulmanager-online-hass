@@ -102,170 +102,30 @@ lovelace:
       type: module
 ```
 
-## 🧪 Test Scripts Setup
+## 🧪 Offline regression tests
 
-### Python Virtual Environment
+From the repository root:
 
 ```bash
-# Create virtual environment
-cd test-scripts
-python3 -m venv venv
-
-# Activate (Linux/Mac)
-source venv/bin/activate
-
-# Activate (Windows)
-venv\Scripts\activate
-
-# Install dependencies
-pip install -r requirements.txt
+python -m pip install aiohttp
+python -m unittest discover -s tests -v
 ```
 
-### Requirements
-
-```txt
-# test-scripts/requirements.txt
-aiohttp>=3.8.0
-python-dateutil>=2.8.0
-asyncio-mqtt>=0.11.0
-pytest>=7.0.0
-pytest-asyncio>=0.21.0
-jsbeautifier>=1.14.0
-```
-
-### Makefile for Simple Commands
-
-```makefile
-# test-scripts/Makefile
-.PHONY: help setup test docker-up docker-down clean
-
-help:
-	@echo "Available commands:"
-	@echo "  setup      - Setup virtual environment and install dependencies"
-	@echo "  test       - Run API tests"
-	@echo "  docker-up  - Start Home Assistant test container"
-	@echo "  docker-down- Stop Home Assistant test container"
-	@echo "  clean      - Clean up temporary files"
-
-setup:
-	python3 -m venv venv
-	./venv/bin/pip install -r requirements.txt
-	@echo "✅ Setup complete. Activate with: source venv/bin/activate"
-
-test: venv
-	./venv/bin/python test_corrected_hash.py
-
-test-standalone: venv
-	./venv/bin/python standalone_api_test.py
-
-test-complete: venv
-	./venv/bin/python test_api_complete.py
-
-docker-up:
-	export DOCKER_HOST="unix:///var/run/docker.sock" && \
-	docker compose -f docker-compose-fixed.yml up -d
-	@echo "✅ Home Assistant started at http://localhost:8123"
-
-docker-down:
-	export DOCKER_HOST="unix:///var/run/docker.sock" && \
-	docker compose -f docker-compose-fixed.yml down
-
-docker-logs:
-	export DOCKER_HOST="unix:///var/run/docker.sock" && \
-	docker logs -f schulmanager-ha-test
-
-docker-restart:
-	export DOCKER_HOST="unix:///var/run/docker.sock" && \
-	docker restart schulmanager-ha-test
-
-clean:
-	rm -rf venv
-	rm -rf __pycache__
-	rm -rf .pytest_cache
-	find . -name "*.pyc" -delete
-
-venv:
-	@if [ ! -d "venv" ]; then make setup; fi
-```
+With pytest installed, `python -m pytest` collects the same offline tests from
+`tests/`. Scripts in `test-scripts/` are manual tools. Use
+[the manual helpers guide](../test-scripts/README.md) before running them.
 
 ## 🔧 Development Tools
 
 ### API Test Scripts
 
-#### 1. Basic API Test
+#### Login check
 
-```python
-# test-scripts/test_corrected_hash.py
-import asyncio
-import aiohttp
-import sys
-import os
+Use the [manual login helper](Multi_School_Debug_Script_Guide.md) to check
+sign-in and school selection. Use the offline suite for testing API response
+handling with synthetic fixtures.
 
-# Add parent directory to path for imports
-sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-
-from custom_components.schulmanager_online.api import SchulmanagerAPI, SchulmanagerAPIError
-
-async def test_api():
-    """Test the Schulmanager API with corrected hash implementation."""
-    
-    # Test credentials
-    email = "<schulmanager-login>"
-    password = "<schulmanager-password>"
-    
-    async with aiohttp.ClientSession() as session:
-        api = SchulmanagerAPI(email, password, session)
-        
-        try:
-            print("🔐 Testing authentication...")
-            await api.authenticate()
-            print(f"✅ Authentication successful! Token: {api.token[:20]}...")
-            
-            print("\n👥 Testing student data...")
-            students = await api.get_students()
-            print(f"✅ Found {len(students)} students:")
-            
-            for student in students:
-                print(f"   - {student['firstname']} {student['lastname']} (ID: {student['id']})")
-            
-            print("\n📅 Testing schedule data...")
-            if students:
-                student_id = students[0]['id']
-                from datetime import date, timedelta
-                
-                start_date = date.today()
-                end_date = start_date + timedelta(days=7)
-                
-                schedule = await api.get_schedule(student_id, start_date, end_date)
-                print(f"✅ Retrieved schedule with {len(schedule)} entries")
-                
-                if schedule:
-                    print("   Sample lesson:")
-                    lesson = schedule[0]
-                    print(f"   - Date: {lesson.get('date')}")
-                    print(f"   - Subject: {lesson.get('lesson', {}).get('subject')}")
-                    print(f"   - Teacher: {lesson.get('lesson', {}).get('teacher')}")
-                    print(f"   - Room: {lesson.get('lesson', {}).get('room')}")
-            
-            print("\n🎉 All tests passed!")
-            
-        except SchulmanagerAPIError as e:
-            print(f"❌ API Error: {e}")
-            return False
-        except Exception as e:
-            print(f"❌ Unexpected error: {e}")
-            import traceback
-            traceback.print_exc()
-            return False
-    
-    return True
-
-if __name__ == "__main__":
-    success = asyncio.run(test_api())
-    sys.exit(0 if success else 1)
-```
-
-#### 2. Integration Test
+#### Local Home Assistant connectivity check
 
 ```python
 # test-scripts/test_ha_integration.py
@@ -423,29 +283,9 @@ import ipdb; ipdb.set_trace()
 
 ### API Request Debugging
 
-```python
-# Log HTTP traffic
-import aiohttp
-import aiohttp_debugtoolbar
-
-# Session with debug toolbar
-session = aiohttp.ClientSession(
-    trace_configs=[aiohttp.TraceConfig()]
-)
-
-# Log request/response
-async def log_request(session, trace_config_ctx, params):
-    print(f"Request: {params.method} {params.url}")
-    print(f"Headers: {params.headers}")
-
-async def log_response(session, trace_config_ctx, params):
-    print(f"Response: {params.response.status}")
-    print(f"Headers: {params.response.headers}")
-
-trace_config = aiohttp.TraceConfig()
-trace_config.on_request_start.append(log_request)
-trace_config.on_request_end.append(log_response)
-```
+Use the integration's technical status messages. Keep HTTP headers, credentials,
+request bodies and response bodies out of logs. Use synthetic fixtures for
+payload-level debugging.
 
 ## 🧪 Testing Framework
 
@@ -626,46 +466,8 @@ async def monitor_memory():
 
 ### GitHub Actions
 
-```yaml
-# .github/workflows/test.yml
-name: Test Integration
-
-on:
-  push:
-    branches: [ main, develop ]
-  pull_request:
-    branches: [ main ]
-
-jobs:
-  test:
-    runs-on: ubuntu-latest
-    
-    steps:
-    - uses: actions/checkout@v3
-    
-    - name: Set up Python
-      uses: actions/setup-python@v4
-      with:
-        python-version: '3.11'
-    
-    - name: Install dependencies
-      run: |
-        cd test-scripts
-        pip install -r requirements.txt
-    
-    - name: Run unit tests
-      run: |
-        cd test-scripts
-        python -m pytest test_api_unit.py -v
-    
-    - name: Run integration tests
-      env:
-        SCHULMANAGER_EMAIL: ${{ secrets.SCHULMANAGER_EMAIL }}
-        SCHULMANAGER_PASSWORD: ${{ secrets.SCHULMANAGER_PASSWORD }}
-      run: |
-        cd test-scripts
-        python test_corrected_hash.py
-```
+The [offline regression workflow](../.github/workflows/tests.yml) runs
+`python -m unittest discover -s tests -v` without live account credentials.
 
 ### Pre-commit Hooks
 

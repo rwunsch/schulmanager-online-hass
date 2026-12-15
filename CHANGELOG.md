@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.3.4
+
+- Keep personal data and school content out of the integration's diagnostic export. Limit integration logs and the manual login helper to technical status information.
+- Let Home Assistant retry setup after temporary connection failures when no configured school can load. Thanks to [macgeneral for the original proposal in #6](https://github.com/tkarle/schulmanager-online-hass/pull/6).
+- Render external schedule text literally in the bundled card. Show an empty state or an entity status instead of sample lessons, and keep lessons from available sources visible.
+- Resume interrupted entity registry upgrades from config-entry versions 1 and 2. Preserve entity IDs, device links and user settings, and record version 3 after confirming the registry write. Name conflicts and occupied unique IDs require review. See the [migration notes](documentation/Registry_Migration_v1.3.4.md) for entries previously marked as version 3.
+- On first installation, Home Assistant can return HTTP 404 for the [bundled card](documentation/Custom_Card_Documentation.md#first-installation) if its configuration directory had no `www` folder at startup. Restart Home Assistant after the integration creates the folder, then reload the dashboard.
+
 ## 1.3.3
 
 - Add a [dashboard gallery](documentation/dashboard-gallery/) with five copyable Home Assistant YAML examples and six previews generated exclusively from fictional data.
