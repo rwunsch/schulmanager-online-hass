@@ -7,7 +7,11 @@ import logging
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryError, ConfigEntryNotReady
+from homeassistant.exceptions import (
+    ConfigEntryAuthFailed,
+    ConfigEntryError,
+    ConfigEntryNotReady,
+)
 from homeassistant.helpers.device_registry import (
     async_get as async_get_device_registry,
 )
@@ -18,6 +22,7 @@ from homeassistant.util.json import load_json
 from .api import (
     SchulmanagerAPI,
     SchulmanagerAPIError,
+    SchulmanagerAuthError,
     failure_reason,
     is_temporary_connection_error,
 )
@@ -70,12 +75,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # Create API instances and collect students
     api_instances = {}
     all_students = []
+    pending_school_ids: set = set()
     
     try:
         if schools:
             # Multi-school account: Create API instance per school
             _LOGGER.info("Setting up multi-school account with %d schools", len(schools))
             retry_reason: str | None = None
+            auth_rejections = 0
+            accepted_logins = 0
 
             for school in schools:
                 school_id = school.get("id")
@@ -91,6 +99,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                     # Create API instance for this school
                     school_api = SchulmanagerAPI(email, password, session)
                     await school_api.authenticate(institution_id=school_id)
+                    # Login result and roster are separate outcomes: an accepted
+                    # login proves the credentials even if the roster is empty.
+                    accepted_logins += 1
                     
                     # Get students from this school
                     school_students = await school_api.get_students()
@@ -133,6 +144,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                     reason = failure_reason(err)
                     if is_temporary_connection_error(err):
                         retry_reason = reason
+                        pending_school_ids.add(school_id)
+                    elif isinstance(err, SchulmanagerAuthError):
+                        auth_rejections += 1
                     _LOGGER.warning("Failed to set up a school (%s)", reason)
 
             if not all_students:
@@ -140,6 +154,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                     raise ConfigEntryNotReady(
                         f"Temporary Schulmanager setup failure ({retry_reason})"
                     )
+                if auth_rejections and not accepted_logins:
+                    # Every school rejected the login and none was merely
+                    # unreachable: the credentials are wrong. If any school
+                    # accepted them, the account is fine and reauth would not help.
+                    raise ConfigEntryAuthFailed("Schulmanager rejected the stored credentials")
                 _LOGGER.error("No students found across any schools for the account")
                 return False
                 
@@ -203,8 +222,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             all_students = students
             _LOGGER.info("Found %d students for the account", len(students))
         
-    except ConfigEntryNotReady:
+    except (ConfigEntryNotReady, ConfigEntryAuthFailed):
         raise
+    except SchulmanagerAuthError:
+        raise ConfigEntryAuthFailed("Schulmanager rejected the stored credentials") from None
     except Exception as err:
         reason = failure_reason(err)
         if is_temporary_connection_error(err):
@@ -212,8 +233,24 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         _LOGGER.error("Failed to sign in or load students (%s)", reason)
         return False
     
+    # Entities are keyed by student ID alone: only an unambiguously owned ID is served.
+    incomplete = any(
+        school.get("id") not in api_instances for school in schools if school.get("id")
+    )
+    all_students = _resolve_student_owners(hass, entry, all_students, incomplete)
+
     # Create coordinator with API instances
-    coordinator = SchulmanagerDataUpdateCoordinator(hass, api_instances, entry.options)
+    coordinator = SchulmanagerDataUpdateCoordinator(
+        hass, api_instances, entry.options, config_entry=entry
+    )
+    coordinator.set_students(all_students)
+    if schools and pending_school_ids:
+        # Schools that failed temporarily are probed on later refreshes; once one
+        # answers, the entry is reloaded so its students get their entities.
+        coordinator.pending_school_ids = set(pending_school_ids)
+        coordinator.resume_school = lambda school_id: _async_probe_school(
+            session, email, password, school_id
+        )
     
     # Store coordinator, API instances, and students in hass data
     hass.data.setdefault(DOMAIN, {})
@@ -222,6 +259,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         "api_instances": api_instances,
         "students": all_students,
         "schools": schools,
+        # Compared by the update listener: only changed options or credentials reload.
+        "options": dict(entry.options),
+        "credentials": (email, password),
     }
     
     # Fetch initial data
@@ -242,8 +282,92 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     return True
 
 
+def _resolve_student_owners(
+    hass: HomeAssistant, entry: ConfigEntry, students: list, incomplete: bool = False
+) -> list:
+    """Return only the students whose ID is unambiguously owned by their school.
+
+    Entities are keyed by the student ID alone, so exactly one school may feed an
+    ID. The owner is stored once in the entry (``student_schools``) and never
+    overwritten. The mapping is ambiguous, and the students concerned are withheld
+    (no data, their entities are unavailable, their registry entries stay), when
+
+    * several schools deliver the same ID and no owner was recorded before,
+    * an owner is recorded but only another school delivers the ID (school outage,
+      reload or restart must never move an existing entity to another school), or
+    * entities for the ID already exist without a recorded owner while a
+      configured school is unreachable: the entities may belong to that school.
+
+    Unique IDs, devices and entity IDs of owned students are not touched.
+    """
+    recorded = dict(entry.data.get("student_schools") or {})
+    owners = dict(recorded)
+    groups: dict[str, list] = defaultdict(list)
+    for student in students:
+        if student.get("_institution_id") is not None and student.get("id") is not None:
+            groups[str(student["id"])].append(student)
+
+    existing_ids: set[str] = set()
+    if incomplete and any(sid not in recorded for sid in groups):
+        registry = er.async_get(hass)
+        existing_ids = {
+            reg_entry.unique_id.rsplit("_", 1)[-1]
+            for reg_entry in er.async_entries_for_config_entry(registry, entry.entry_id)
+        }
+
+    withheld: list = []
+    for sid, group in groups.items():
+        if sid in recorded:
+            owner = recorded[sid]
+            kept = False
+            for student in group:
+                if not kept and student["_institution_id"] == owner:
+                    kept = True
+                else:
+                    withheld.append(student)
+            continue
+        schools_with_id = {student["_institution_id"] for student in group}
+        if len(schools_with_id) > 1 or (incomplete and sid in existing_ids):
+            withheld.extend(group)
+            continue
+        owners[sid] = group[0]["_institution_id"]
+        withheld.extend(group[1:])   # same school listing the ID twice: keep the first only
+
+    if owners != recorded:
+        hass.config_entries.async_update_entry(
+            entry, data={**entry.data, "student_schools": owners}
+        )
+    if withheld:
+        _LOGGER.warning(
+            "%d student(s) withheld and shown as unavailable: the student ID is shared by "
+            "several schools, or its school cannot be determined reliably",
+            len(withheld),
+        )
+    withheld_ids = {id(student) for student in withheld}
+    return [student for student in students if id(student) not in withheld_ids]
+
+
+async def _async_probe_school(session, email: str, password: str, school_id) -> bool:
+    """True when the school accepts the login and lists students again."""
+    api = SchulmanagerAPI(email, password, session)
+    await api.authenticate(institution_id=school_id)
+    return bool(await api.get_students())
+
+
 async def async_update_options(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """Update options."""
+    """Reload once after changed options or credentials.
+
+    The reauth flow only updates the stored password; this listener reloads the
+    entry, as Home Assistant expects for entries with an update listener. Other
+    data updates (for example the recorded school owners) do not reload.
+    """
+    runtime = hass.data.get(DOMAIN, {}).get(entry.entry_id)
+    if (
+        runtime is not None
+        and runtime.get("options") == dict(entry.options)
+        and runtime.get("credentials") == (entry.data.get(CONF_EMAIL), entry.data.get(CONF_PASSWORD))
+    ):
+        return
     await hass.config_entries.async_reload(entry.entry_id)
 
 

@@ -47,6 +47,9 @@ def load_modules():
     modules["homeassistant.exceptions"].ConfigEntryNotReady = type(
         "ConfigEntryNotReady", (Exception,), {}
     )
+    modules["homeassistant.exceptions"].ConfigEntryAuthFailed = type(
+        "ConfigEntryAuthFailed", (Exception,), {}
+    )
     modules["homeassistant.exceptions"].ConfigEntryError = type(
         "ConfigEntryError", (Exception,), {}
     )
@@ -405,7 +408,9 @@ class SetupRetryTests(unittest.IsolatedAsyncioTestCase):
             add_update_listener=Mock(),
         )
         hass = SimpleNamespace(
-            data={}, config_entries=SimpleNamespace(async_forward_entry_setups=AsyncMock())
+            data={}, config_entries=SimpleNamespace(
+                async_forward_entry_setups=AsyncMock(), async_update_entry=Mock()
+            )
         )
         coordinator = Mock(async_config_entry_first_refresh=AsyncMock())
         patches = patch.multiple(
@@ -416,6 +421,7 @@ class SetupRetryTests(unittest.IsolatedAsyncioTestCase):
             SchulmanagerDataUpdateCoordinator=Mock(return_value=coordinator),
             async_get_device_registry=Mock(),
             async_register_devices=Mock(),
+            er=Mock(async_entries_for_config_entry=Mock(return_value=[])),
         )
         return hass, entry, session, patches
 
@@ -447,13 +453,18 @@ class SetupRetryTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(len(session.posts), 1)
                 self.assertFalse(hass.data)
 
-    async def test_setup_does_not_retry_rejected_credentials(self):
+    async def test_setup_starts_reauth_for_rejected_credentials_without_retry(self):
         for status in (401, 403):
             with self.subTest(status=status):
                 hass, entry, session, patches = self.prepare_setup([Response(status=status)])
                 with patches, self.assertLogs(level="ERROR") as logs:
-                    self.assertFalse(await integration.async_setup_entry(hass, entry))
+                    with self.assertRaises(integration.ConfigEntryAuthFailed) as failed:
+                        await integration.async_setup_entry(hass, entry)
+                self.assertNotIsInstance(failed.exception, integration.ConfigEntryNotReady)
                 self.assertIn("invalid_auth", "".join(logs.output))
+                self.assertNotIn("synthetic-password", "".join(
+                    logs.output + traceback.format_exception(failed.exception)
+                ))
                 self.assertNotIn(self.private, "".join(logs.output))
                 self.assertEqual(len(session.posts), 1)
                 self.assertFalse(hass.data)
@@ -502,11 +513,349 @@ class SetupRetryTests(unittest.IsolatedAsyncioTestCase):
                         with self.assertRaisesRegex(integration.ConfigEntryNotReady, "timeout"):
                             await integration.async_setup_entry(hass, entry)
                     else:
-                        self.assertFalse(await integration.async_setup_entry(hass, entry))
+                        # Every school rejected the login and none was merely
+                        # unreachable: confirmed rejection, reauth instead of retry.
+                        with self.assertRaises(integration.ConfigEntryAuthFailed):
+                            await integration.async_setup_entry(hass, entry)
                 self.assertEqual(len(session.posts), 2)
                 self.assertNotIn(self.private, "".join(logs.output))
                 self.assertFalse(hass.data)
                 hass.config_entries.async_forward_entry_setups.assert_not_awaited()
+
+
+class ResultValidationTests(unittest.IsolatedAsyncioTestCase):
+    """A valid empty answer is content; failed, missing and invalid answers are errors."""
+
+    def client(self, reply):
+        client = api_module.SchulmanagerAPI("private-email", "private-password", Session(replies=[reply]))
+        client.token, client.token_expires = "private-token", datetime.now() + timedelta(hours=1)
+        client._detect_bundle_version = AsyncMock(return_value=VERSION)
+        client.user_data = {"associatedStudent": {"id": 42}}
+        return client
+
+    def calls(self, client):
+        today = datetime.now().date()
+        return {
+            "homework": lambda: client.get_homework(42),
+            "grades": lambda: client.get_grades(42),
+            "exams": lambda: client.get_exams(42, today, today),
+            "classhours": client.get_class_hours,
+            "schedule": lambda: client.get_schedule(42, today, today),
+        }
+
+    async def test_valid_empty_answers_are_returned(self):
+        for name in ("homework", "grades", "exams", "classhours", "schedule"):
+            with self.subTest(name=name):
+                client = self.client(Response(data={"results": [{"status": 200, "data": []}]}))
+                result = await self.calls(client)[name]()
+                payload = result if isinstance(result, list) else result.get("data", result.get("lessons", []))
+                self.assertEqual(payload, [])
+        client = self.client(Response(data={"results": [{"status": 200}, {"status": 200, "data": []}]}))
+        self.assertEqual((await client.get_letters())["data"], [])
+
+    async def test_known_nested_and_top_level_shapes_are_accepted_unchanged(self):
+        today = datetime.now().date()
+        shapes = (
+            ("homework", "homeworks", lambda c: c.get_homework(42)),
+            ("grades", "grades", lambda c: c.get_grades(42)),
+            ("exams", "exams", lambda c: c.get_exams(42, today, today)),
+        )
+        for name, key, call in shapes:
+            for envelope in ({"data": {key: [{"id": 1}]}}, {key: [{"id": 1}]}, {"data": [{"id": 1}]},
+                             {"data": {key: []}}):
+                with self.subTest(name=name, envelope=str(envelope)):
+                    item = {"status": 200, **envelope}
+                    client = self.client(Response(data={"results": [item]}))
+                    self.assertEqual(await call(client), item)
+            with self.subTest(name=name, envelope="dict without list"):
+                client = self.client(Response(data={"results": [{"status": 200, "data": {"other": []}}]}))
+                with self.assertRaises(api_module.SchulmanagerAPIError) as caught:
+                    await call(client)
+                self.assertEqual(caught.exception.reason, "invalid_response")
+
+    async def test_failed_missing_and_invalid_answers_are_distinct_errors(self):
+        cases = (
+            ({"results": [{"status": 500}]}, "module_error"),
+            ({"results": [{"status": 200, "data": "not-a-list"}]}, "invalid_response"),
+            ({"results": ["not-an-object"]}, "invalid_response"),
+            ({"results": []}, "missing_result"),
+            ({}, "missing_result"),
+            ({"results": [{"data": []}]}, "module_error"),
+        )
+        for name in ("homework", "grades", "exams", "classhours", "schedule"):
+            for payload, reason in cases:
+                with self.subTest(name=name, reason=reason, payload=str(payload)):
+                    client = self.client(Response(data=payload))
+                    with self.assertRaises(api_module.SchulmanagerAPIError) as caught:
+                        await self.calls(client)[name]()
+                    self.assertEqual(caught.exception.reason, reason)
+                    self.assertNotIn("private", str(caught.exception))
+        client = self.client(Response(data={"results": [{"status": 200}]}))
+        with self.assertRaises(api_module.SchulmanagerAPIError) as caught:
+            await client.get_letters()
+        self.assertEqual(caught.exception.reason, "missing_result")
+
+
+class ReauthTests(unittest.IsolatedAsyncioTestCase):
+    """Confirmed login rejection pauses logins; module permission errors never do."""
+    private = "synthetic-parent@example.invalid"
+
+    def client(self, replies):
+        session = Session(replies=replies)
+        return api_module.SchulmanagerAPI(self.private, "synthetic-password", session), session
+
+    async def test_rejected_login_pauses_further_logins_until_new_instance(self):
+        for status in (401, 403):
+            with self.subTest(status=status):
+                client, session = self.client([Response(status=status)])
+                with self.assertLogs(api_module._LOGGER, "ERROR") as logs:
+                    with self.assertRaises(api_module.SchulmanagerAuthError):
+                        await client.authenticate()
+                self.assertTrue(client.auth_rejected)
+                self.assertNotIn("synthetic-password", "".join(logs.output))
+                # Further calls (get_students, API calls, direct logins) send no request.
+                for call in (client.authenticate, client.get_students, client.get_institution):
+                    with self.assertRaises(api_module.SchulmanagerAuthError):
+                        await call()
+                self.assertEqual(len(session.posts), 1)
+                fresh, _ = self.client([])
+                self.assertFalse(fresh.auth_rejected)
+
+    async def test_temporary_login_failures_do_not_pause_or_mark_rejection(self):
+        for reply in (Response(status=503), Response(status=404), TimeoutError(self.private)):
+            client, session = self.client([reply, Response(status=401)])
+            with self.assertLogs(api_module._LOGGER, "ERROR"):
+                with self.assertRaises(api_module.SchulmanagerAPIError) as caught:
+                    await client.authenticate()
+            self.assertNotIsInstance(caught.exception, api_module.SchulmanagerAuthError)
+            self.assertFalse(client.auth_rejected)
+            with self.assertLogs(api_module._LOGGER, "ERROR"):
+                with self.assertRaises(api_module.SchulmanagerAuthError):
+                    await client.authenticate()  # a second attempt is still allowed
+            self.assertEqual(len(session.posts), 2)
+
+    async def test_module_permission_error_is_not_an_authentication_failure(self):
+        for statuses_reply in (
+            Response(status=403, data={}),
+            Response(data={"results": [{"status": 403}]}),
+        ):
+            with self.subTest(reply=statuses_reply.status):
+                client, session = self.client([
+                    statuses_reply, Response(data={"jwt": "token-two", "user": {}}),
+                    Response(data={"results": [{"status": 403}]}),
+                ])
+                client.token, client.token_expires = "token-one", datetime.now() + timedelta(hours=1)
+                client._detect_bundle_version = AsyncMock(return_value=VERSION)
+                with self.assertLogs(api_module._LOGGER, "WARNING"):
+                    with self.assertRaises(api_module.SchulmanagerAPIError) as caught:
+                        await client._make_api_call([{"moduleName": "x", "endpointName": "y"}])
+                self.assertNotIsInstance(caught.exception, api_module.SchulmanagerAuthError)
+                self.assertEqual(caught.exception.reason, "access_denied")
+                self.assertFalse(client.auth_rejected)
+                self.assertEqual(len(session.posts), 3)  # login after 403, calls: 403 + retry
+
+    async def test_nested_module_403_does_not_relogin_after_fresh_login_or_confirmed_forbidden(self):
+        forbidden = lambda: Response(data={"results": [{"status": 403}]})
+        login = lambda: Response(data={"jwt": "token-two", "user": {}})
+        call = [{"moduleName": "x", "endpointName": "y"}]
+        client, session = self.client([forbidden(), login(), forbidden(), forbidden(), forbidden()])
+        client._detect_bundle_version = AsyncMock(return_value=VERSION)
+        # Old token: one re-login and one retry; the 403 survives, which is recorded.
+        client.token, client.token_expires = "token-one", datetime.now() + timedelta(minutes=30)
+        with self.assertLogs(api_module._LOGGER, "WARNING"):
+            with self.assertRaises(api_module.SchulmanagerAPIError):
+                await client._make_api_call(call)
+        self.assertEqual(len(session.posts), 3)
+        # Fresh token and confirmed forbidden module: neither retry nor login, one request each.
+        for _ in range(2):
+            with self.assertRaises(api_module.SchulmanagerAPIError) as caught:
+                await client._make_api_call(call)
+            self.assertEqual(caught.exception.reason, "access_denied")
+        self.assertEqual(len(session.posts), 5)
+        self.assertFalse(client.auth_rejected)
+
+    async def test_http_request_errors_are_not_connection_failures(self):
+        for status, reason in ((400, "request_error"), (404, "request_error"), (408, "cannot_connect"),
+                               (429, "cannot_connect"), (500, "cannot_connect"), (503, "cannot_connect")):
+            with self.subTest(status=status):
+                client, _ = self.client([Response(status=status, data={})])
+                client.token, client.token_expires = "token", datetime.now() + timedelta(hours=1)
+                client._detect_bundle_version = AsyncMock(return_value=VERSION)
+                with self.assertRaises(api_module.SchulmanagerAPIError) as caught:
+                    await client._make_api_call([{"moduleName": "x", "endpointName": "y"}])
+                self.assertEqual(caught.exception.reason, reason)
+                self.assertFalse(client.auth_rejected)
+
+    async def test_confirmed_403_of_one_source_does_not_suppress_login_check_for_another(self):
+        def reply(*statuses):
+            return Response(data={"results": [{"status": code} for code in statuses]})
+        login = lambda: Response(data={"jwt": "token", "user": {}})
+        hw = [{"moduleName": "homework", "endpointName": "get-homework"}]
+        sched = [{"moduleName": "schedules", "endpointName": "get-actual-lessons"}]
+        client, session = self.client([
+            reply(403), login(), reply(403),            # homework: confirmed forbidden after fresh login
+            reply(401), Response(status=401),           # schedule: nested 401 -> re-login is rejected
+        ])
+        client._detect_bundle_version = AsyncMock(return_value=VERSION)
+        client.token, client.token_expires = "token-one", datetime.now() + timedelta(minutes=30)
+        with self.assertLogs(api_module._LOGGER, "WARNING"):
+            with self.assertRaises(api_module.SchulmanagerAPIError):
+                await client._make_api_call(hw)
+        self.assertEqual(len(session.posts), 3)
+        self.assertFalse(client.auth_rejected)
+        with self.assertLogs(api_module._LOGGER, "WARNING"):
+            with self.assertRaises(api_module.SchulmanagerAuthError):
+                await client._make_api_call(sched)
+        self.assertTrue(client.auth_rejected)             # leads to the reauth flow
+        self.assertEqual(len(session.posts), 5)
+
+    async def test_http_401_always_gets_one_relogin_even_right_after_login(self):
+        client, session = self.client([
+            Response(status=401, data={}), Response(data={"jwt": "token-two", "user": {}}),
+            Response(data={"results": [{"status": 200, "data": []}]}),
+        ])
+        client.token, client.token_expires = "token-one", datetime.now() + timedelta(hours=1)
+        client._token_issued = datetime.now()
+        client._detect_bundle_version = AsyncMock(return_value=VERSION)
+        with self.assertLogs(api_module._LOGGER, "WARNING"):
+            await client._make_api_call([{"moduleName": "x", "endpointName": "y"}])
+        self.assertEqual(len(session.posts), 3)
+
+    async def test_runtime_relogin_rejection_is_an_authentication_failure_without_hammering(self):
+        client, session = self.client([Response(status=401), Response(status=401)])
+        client.token, client.token_expires = "token-one", datetime.now() + timedelta(hours=1)
+        client._detect_bundle_version = AsyncMock(return_value=VERSION)
+        # The API call is answered 401, then the single re-login is rejected.
+        session.replies = iter([Response(status=401, data={}), Response(status=401)])
+        with self.assertLogs(api_module._LOGGER, "WARNING"):
+            with self.assertRaises(api_module.SchulmanagerAuthError):
+                await client._make_api_call([{"moduleName": "x", "endpointName": "y"}])
+        self.assertTrue(client.auth_rejected)
+        self.assertEqual(len(session.posts), 2)
+        with self.assertRaises(api_module.SchulmanagerAuthError):
+            await client._make_api_call([{"moduleName": "x", "endpointName": "y"}])
+        self.assertEqual(len(session.posts), 2)
+
+    async def test_multi_school_setup_with_one_rejected_school_keeps_the_other(self):
+        schools = [{"id": 11, "name_short": "One"}, {"id": 22, "name_short": "Two"}]
+        helper = SetupRetryTests()
+        hass, entry, session, patches = helper.prepare_setup([
+            Response(status=403),
+            Response(data={"jwt": "offline-token", "user": {"associatedStudent": {"id": 77}}}),
+        ], schools=schools)
+        with patches, self.assertLogs(level="WARNING"):
+            self.assertTrue(await integration.async_setup_entry(hass, entry))
+        runtime = hass.data[integration.DOMAIN][entry.entry_id]
+        self.assertEqual(list(runtime["api_instances"]), [22])
+
+    async def test_multi_school_setup_prefers_retry_over_reauth_when_a_school_is_unreachable(self):
+        schools = [{"id": 11, "name_short": "One"}, {"id": 22, "name_short": "Two"}]
+        helper = SetupRetryTests()
+        hass, entry, _, patches = helper.prepare_setup(
+            [Response(status=403), Response(status=503)], schools=schools,
+        )
+        with patches, self.assertLogs(level="WARNING"):
+            with self.assertRaises(integration.ConfigEntryNotReady):
+                await integration.async_setup_entry(hass, entry)
+
+    async def test_multi_school_accepted_login_with_empty_roster_is_not_a_credential_rejection(self):
+        schools = [{"id": 11, "name_short": "One"}, {"id": 22, "name_short": "Two"}]
+        helper = SetupRetryTests()
+        hass, entry, session, patches = helper.prepare_setup([
+            Response(status=401),
+            Response(data={"jwt": "offline-token", "user": {"institutionId": 22, "associatedParents": []}}),
+        ], schools=schools)
+        with patches, self.assertLogs(level="WARNING"):
+            # No reauth: the account's credentials were accepted by school two.
+            self.assertFalse(await integration.async_setup_entry(hass, entry))
+        self.assertEqual(len(session.posts), 2)
+        self.assertFalse(hass.data)
+
+    def owner_entry(self, recorded=None):
+        entry = SimpleNamespace(entry_id="e1", data={"student_schools": recorded} if recorded else {})
+        hass = SimpleNamespace(config_entries=SimpleNamespace(async_update_entry=Mock()))
+        return hass, entry
+
+    def student(self, student_id, school):
+        return {"id": student_id, "_institution_id": school}
+
+    def test_student_owner_is_recorded_once_and_unique_students_stay(self):
+        hass, entry = self.owner_entry()
+        students = [self.student(1, 11), self.student(2, 22)]
+        self.assertEqual(integration._resolve_student_owners(hass, entry, students), students)
+        saved = hass.config_entries.async_update_entry.call_args.kwargs["data"]["student_schools"]
+        self.assertEqual(saved, {"1": 11, "2": 22})
+
+    def resolve(self, students, recorded=None, existing=(), incomplete=False):
+        hass, entry = self.owner_entry(recorded)
+        with patch.object(integration, "er") as registry:
+            registry.async_entries_for_config_entry.return_value = [
+                SimpleNamespace(unique_id=f"schulmanager_lessons_this_week_{sid}") for sid in existing
+            ]
+            kept = integration._resolve_student_owners(hass, entry, students, incomplete)
+        return kept, hass, entry
+
+    def test_duplicate_id_without_recorded_owner_is_ambiguous_on_new_and_old_entries(self):
+        for existing in ((), (7,)):
+            with self.subTest(existing=existing), self.assertLogs(integration._LOGGER, "WARNING") as logs:
+                kept, hass, _ = self.resolve(
+                    [self.student(7, 11), self.student(7, 22), self.student(8, 11)], existing=existing
+                )
+            self.assertEqual(kept, [self.student(8, 11)])
+            saved = hass.config_entries.async_update_entry.call_args.kwargs["data"]["student_schools"]
+            self.assertEqual(saved, {"8": 11})            # the ambiguous ID is never recorded
+            self.assertNotIn("7", "".join(logs.output))
+
+    def test_recorded_owner_keeps_its_id_and_the_other_school_is_withheld(self):
+        with self.assertLogs(integration._LOGGER, "WARNING"):
+            kept, hass, _ = self.resolve([self.student(7, 22), self.student(7, 11)], recorded={"7": 11})
+        self.assertEqual(kept, [self.student(7, 11)])
+        hass.config_entries.async_update_entry.assert_not_called()
+
+    def test_entity_never_switches_to_another_school_after_outage_or_restart(self):
+        # School 11 owned ID 7. After an outage only school 22 delivers ID 7: withheld.
+        with self.assertLogs(integration._LOGGER, "WARNING"):
+            kept, hass, _ = self.resolve([self.student(7, 22)], recorded={"7": 11}, incomplete=True)
+        self.assertEqual(kept, [])
+        hass.config_entries.async_update_entry.assert_not_called()   # owner never overwritten
+
+    def test_existing_entities_without_owner_wait_for_all_schools_before_an_owner_is_recorded(self):
+        # Entities of ID 7 exist from before the owner was recorded; school 11 is unreachable.
+        with self.assertLogs(integration._LOGGER, "WARNING"):
+            kept, hass, _ = self.resolve([self.student(7, 22)], existing=(7,), incomplete=True)
+        self.assertEqual(kept, [])
+        hass.config_entries.async_update_entry.assert_not_called()
+        # Everything reachable and unique: the owner is recorded, nothing is withheld.
+        kept, hass, _ = self.resolve([self.student(7, 22)], existing=(7,), incomplete=False)
+        self.assertEqual(kept, [self.student(7, 22)])
+        # No entities yet for that ID: an unreachable school does not block it.
+        kept, _, _ = self.resolve([self.student(7, 22)], existing=(), incomplete=True)
+        self.assertEqual(kept, [self.student(7, 22)])
+
+    async def test_update_listener_reloads_once_for_changed_options_or_credentials_only(self):
+        data = {"email": "synthetic@example.invalid", "password": "synthetic-old", "student_schools": {}}
+        entry = SimpleNamespace(entry_id="e1", options={"include_homework": True}, data=dict(data))
+        hass = SimpleNamespace(
+            data={integration.DOMAIN: {"e1": {
+                "options": {"include_homework": True},
+                "credentials": ("synthetic@example.invalid", "synthetic-old"),
+            }}},
+            config_entries=SimpleNamespace(async_reload=AsyncMock()),
+        )
+        # Recorded school owners are data, not credentials: no reload.
+        entry.data = {**data, "student_schools": {"7": 11}}
+        await integration.async_update_options(hass, entry)
+        hass.config_entries.async_reload.assert_not_awaited()
+        # A changed password (reauth) reloads exactly once.
+        entry.data = {**data, "password": "synthetic-new"}
+        await integration.async_update_options(hass, entry)
+        hass.config_entries.async_reload.assert_awaited_once_with("e1")
+        hass.config_entries.async_reload.reset_mock()
+        # Changed options reload as before.
+        entry.data = dict(data)
+        entry.options = {"include_homework": False}
+        await integration.async_update_options(hass, entry)
+        hass.config_entries.async_reload.assert_awaited_once_with("e1")
 
 
 def real_fixture():

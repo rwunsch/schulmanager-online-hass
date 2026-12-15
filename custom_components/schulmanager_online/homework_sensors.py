@@ -4,17 +4,13 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from typing import Any, Dict, List
 
+from .response_utils import homework_subject, homework_text, items_or_empty
+
 
 def _extract_homeworks(homework_data: Dict[str, Any]) -> List[Dict[str, Any]]:
     """Extract homework list from API response."""
-    # Handle different data structures
-    data = homework_data.get("data", [])
-    if isinstance(data, list):
-        return data
-    elif isinstance(data, dict):
-        return data.get("homeworks", [])
-    else:
-        return homework_data.get("homeworks", [])
+    # data: [...], data: {homeworks: [...]} or homeworks: [...] on the top level
+    return items_or_empty(homework_data, "homeworks")
 
 
 def get_homework_due_today_count(student_data: Dict[str, Any]) -> str:
@@ -44,8 +40,8 @@ def get_homework_due_today_attributes(student_data: Dict[str, Any]) -> Dict[str,
 
     for hw in due_today:
         hw_info = {
-            "subject": hw.get("subject", "Unknown"),
-            "homework": hw.get("homework", "No homework description"),
+            "subject": homework_subject(hw) or "Unknown",
+            "homework": homework_text(hw) or "No homework description",
             "date": hw.get("date", ""),
         }
         attributes["homework"].append(hw_info)
@@ -79,8 +75,8 @@ def get_homework_due_tomorrow_attributes(student_data: Dict[str, Any]) -> Dict[s
 
     for hw in due_tomorrow:
         hw_info = {
-            "subject": hw.get("subject", "Unknown"),
-            "homework": hw.get("homework", "No homework description"),
+            "subject": homework_subject(hw) or "Unknown",
+            "homework": homework_text(hw) or "No homework description",
             "date": hw.get("date", ""),
         }
         attributes["homework"].append(hw_info)
@@ -115,8 +111,8 @@ def get_homework_overdue_attributes(student_data: Dict[str, Any]) -> Dict[str, A
 
     for hw in overdue:
         hw_info = {
-            "subject": hw.get("subject", "Unknown"),
-            "homework": hw.get("homework", "No homework description"),
+            "subject": homework_subject(hw) or "Unknown",
+            "homework": homework_text(hw) or "No homework description",
             "date": hw.get("date", ""),
             "days_overdue": calculate_days_overdue(hw.get("date", "")),
         }
@@ -161,8 +157,8 @@ def get_homework_upcoming_attributes(student_data: Dict[str, Any]) -> Dict[str, 
 
     for hw in upcoming:
         hw_info = {
-            "subject": hw.get("subject", "Unknown"),
-            "homework": hw.get("homework", "No homework description"),
+            "subject": homework_subject(hw) or "Unknown",
+            "homework": homework_text(hw) or "No homework description",
             "date": hw.get("date", ""),
             "days_until_due": calculate_days_until_due(hw.get("date", "")),
         }
@@ -203,13 +199,13 @@ def get_homework_recent_attributes(student_data: Dict[str, Any]) -> Dict[str, An
     attributes = {
         "homework": [],
         "count": len(recent),
-        "subjects": list(set(hw.get("subject", "Unknown") for hw in recent)),
+        "subjects": list({homework_subject(hw) or "Unknown" for hw in recent}),
     }
 
     for hw in recent:
         hw_info = {
-            "subject": hw.get("subject", "Unknown"),
-            "homework": hw.get("homework", "No homework description"),
+            "subject": homework_subject(hw) or "Unknown",
+            "homework": homework_text(hw) or "No homework description",
             "date": hw.get("date", ""),
             "days_ago": calculate_days_ago(hw.get("date", "")),
         }

@@ -18,6 +18,13 @@
           "include_exams": "Klassenarbeiten/Tests einbeziehen",
           "include_grades": "Noten einbeziehen (experimentell)"
         }
+      },
+      "reauth_confirm": {
+        "title": "Schulmanager Online erneut anmelden",
+        "description": "Schulmanager Online hat das gespeicherte Passwort für {email} abgelehnt. Gib das aktuelle Passwort ein.",
+        "data": {
+          "password": "Passwort"
+        }
       }
     },
     "error": {
@@ -27,7 +34,8 @@
       "unknown": "Unerwarteter Fehler aufgetreten"
     },
     "abort": {
-      "already_configured": "Konto ist bereits konfiguriert"
+      "already_configured": "Konto ist bereits konfiguriert",
+      "reauth_successful": "Passwort erfolgreich aktualisiert"
     }
   },
   "options": {
@@ -46,8 +54,7 @@
         }
       }
     }
-  }
-  ,
+  },
   "services": {
     "clear_cache": {
       "name": "Authentifizierungs-Cache leeren",

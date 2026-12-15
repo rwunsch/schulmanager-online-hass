@@ -4,14 +4,22 @@ from __future__ import annotations
 import copy
 import logging
 from datetime import datetime, timedelta
-from typing import Any, Dict, List, Optional
+from typing import Any, Awaitable, Callable, Dict, List, Optional
 
+from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
-from .api import SchulmanagerAPIError, failure_reason
+from .api import (
+    SchulmanagerAPIError,
+    SchulmanagerAuthError,
+    failure_reason,
+    is_temporary_connection_error,
+)
 from .const import DEFAULT_LOOKAHEAD_WEEKS, DOMAIN, UPDATE_INTERVAL
+from .response_utils import homework_subject, homework_text, items_or_empty
 from .free_hours_utils import add_free_hours_to_schedule, parse_time_to_minutes, format_minutes_to_time
 from .student_utils import get_api_for_student
 
@@ -30,6 +38,13 @@ def _now_local() -> datetime:
     return dt_util.now().replace(tzinfo=None)
 
 
+def _is_connection_outage(error: Exception) -> bool:
+    """Timeouts and transport failures, also when the client wrapped them."""
+    return is_temporary_connection_error(error) or failure_reason(error) in (
+        "timeout", "cannot_connect",
+    )
+
+
 class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
     """Class to manage fetching data from the API."""
 
@@ -37,15 +52,27 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
         self, 
         hass: HomeAssistant, 
         api_instances: Dict[int, Any],  # Changed from single api to api_instances dict
-        options: Dict[str, Any]
+        options: Dict[str, Any],
+        config_entry: Optional[ConfigEntry] = None,
     ) -> None:
         """Initialize the coordinator."""
         self.api_instances = api_instances  # Dict of {institution_id: SchulmanagerAPI}
         self.options = options
         self.students: List[Dict[str, Any]] = []
+        self._students_fixed = False
         self.previous_data: Dict[str, Any] = {}  # For change detection
-        self._last_successful_student_data: Dict[int, Dict[str, Any]] = {}
+        # Keyed by (school, student): the same numeric student ID at two schools
+        # must never share last-good data.
+        self._last_successful_student_data: Dict[Any, Dict[str, Any]] = {}
+        self._duplicate_student_id_logged = False
         self._initial_refresh_done = False
+        # Schools that failed temporarily at setup, and the probe that can resume one.
+        self.pending_school_ids: set = set()
+        self.rejected_school_ids: set = set()
+        self.resume_school: Optional[Callable[[Any], Awaitable[bool]]] = None
+        self._last_class_hours: Dict[Any, Any] = {}
+        self._last_letters: Dict[Any, List[Dict[str, Any]]] = {}
+        self._account_sources: Dict[str, Dict[Any, Dict[str, Any]]] = {}
         self._seen_homework: set = set()
         self._seen_grades: set = set()
         
@@ -54,13 +81,33 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
             _LOGGER,
             name=DOMAIN,
             update_interval=timedelta(seconds=UPDATE_INTERVAL),
+            config_entry=config_entry,
         )
+
+    def _auth_rejected_everywhere(self) -> bool:
+        """True when the server rejected the login of every school.
+
+        Only a confirmed login rejection counts. A permission error of one API
+        module or one school is a partial failure and never lands here.
+        """
+        return bool(self.api_instances) and all(
+            getattr(api, "auth_rejected", False) is True
+            for api in self.api_instances.values()
+        )
+
+    def _raise_if_auth_rejected(self) -> None:
+        if self._auth_rejected_everywhere():
+            # HA starts one reauth flow for this entry and stops polling until
+            # the reload after reauth; no login is sent in the meantime.
+            raise ConfigEntryAuthFailed("Schulmanager rejected the stored credentials")
     
     async def _async_update_data(self) -> Dict[str, Any]:
         """Update data via library."""
+        self._raise_if_auth_rejected()
+        await self._async_resume_pending_schools()
         try:
             # Get students if not already cached
-            if not self.students:
+            if not self.students and not self._students_fixed:
                 # Collect students from all API instances
                 all_students = []
                 for institution_id, api in self.api_instances.items():
@@ -99,101 +146,136 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
             # refresh cycle instead of once per student.
             class_hours_by_institution: Dict[Any, Any] = {}
 
-            # Get data for each student
+            # Every source (schedule, homework, grades, exams per student; class
+            # hours and letters per school) succeeds or fails on its own. A failed
+            # source keeps its last valid content and last success time.
             for student in self.students:
                 student_id = student.get("id")
-                
+
                 if not student_id:
                     continue
-                
+
+                cache_key = self._student_key(student)
+                previous = self._last_successful_student_data.get(cache_key)
+                sources = copy.deepcopy((previous or {}).get("_sources", {}))
+                student_api = None
+                student_data: Optional[Dict[str, Any]] = None
+                outage: Optional[str] = None
+
                 try:
                     # Get the correct API instance for this student
                     student_api = get_api_for_student(student, self.api_instances)
-                    
-                    # Get schedule and class hours
-                    schedule_data = await student_api.get_schedule(
-                        student_id, start_date, end_date
-                    )
-                    
-                    # Get class hours configuration (for free hour detection),
-                    # cached per institution for the duration of this refresh
+
+                    schedule_error: Optional[Exception] = None
+                    schedule_data = None
+                    try:
+                        schedule_data = await student_api.get_schedule(
+                            student_id, start_date, end_date
+                        )
+                    except Exception as e:
+                        schedule_error = e
+
+                    # Class hours (free hour detection) belong to the school, not to this
+                    # student's schedule: fetch them once per school and refresh, even when
+                    # the schedule failed, unless the connection itself is down. A failed
+                    # fetch reuses the last valid grid of the same school.
                     institution_id = student.get("_institution_id")
+                    skip_class_hours = schedule_error is not None and _is_connection_outage(schedule_error)
+                    if institution_id not in class_hours_by_institution:
+                        hours = copy.deepcopy(self._last_class_hours.get(institution_id, []))
+                        if skip_class_hours:
+                            self._record_account_source(
+                                "class_hours", institution_id, failure_reason(schedule_error)
+                            )
+                        else:
+                            try:
+                                hours = await student_api.get_class_hours()
+                                self._last_class_hours[institution_id] = copy.deepcopy(hours)
+                                self._record_account_source("class_hours", institution_id, None)
+                            except Exception as e:
+                                _LOGGER.warning("Failed to fetch class hours (%s)", failure_reason(e))
+                                self._record_account_source(
+                                    "class_hours", institution_id, failure_reason(e)
+                                )
+                            class_hours_by_institution[institution_id] = hours
                     if institution_id in class_hours_by_institution:
-                        class_hours_data = class_hours_by_institution[institution_id]
-                    else:
-                        try:
-                            class_hours_data = await student_api.get_class_hours()
-                        except Exception as e:
-                            _LOGGER.warning("Failed to fetch class hours (%s)", failure_reason(e))
-                            class_hours_data = []
-                        class_hours_by_institution[institution_id] = class_hours_data
-                    data["class_hours"] = class_hours_data
-                    
+                        data["class_hours"] = class_hours_by_institution[institution_id]
+                    elif institution_id in self._last_class_hours:
+                        data["class_hours"] = copy.deepcopy(self._last_class_hours[institution_id])
+
+                    if schedule_error is not None:
+                        raise schedule_error
+
                     # Process regular schedule data
                     processed_schedule = self._process_schedule_data(schedule_data)
-                    
+
                     # Add free hours using centralized utility
                     processed_schedule = add_free_hours_to_schedule(
                         processed_schedule, data.get("class_hours", []), start_date, end_date
                     )
-                    
+
                     student_data = self._build_student_data(student, processed_schedule, "loaded", "")
-
-                    # Get homework if enabled
-                    if include_homework:
-                        try:
-                            homework_data = await student_api.get_homework(student_id)
-                            student_data["homework"] = homework_data
-                        except SchulmanagerAPIError as e:
-                            _LOGGER.warning("Failed to get homework (%s)", failure_reason(e))
-                            student_data["homework"] = self._get_previous_field(
-                                student_id, "homework", {"homeworks": []}
-                            )
-                            self._mark_student_data_partial(student_data, f"homework: API request failed ({failure_reason(e)})")
-
-                    # Get grades if enabled
-                    if include_grades:
-                        try:
-                            grades_data = await student_api.get_grades(student_id)
-                            student_data["grades"] = grades_data
-                        except SchulmanagerAPIError as e:
-                            _LOGGER.warning("Failed to get grades (%s)", failure_reason(e))
-                            student_data["grades"] = self._get_previous_field(
-                                student_id, "grades", {"grades": []}
-                            )
-                            self._mark_student_data_partial(student_data, f"grades: API request failed ({failure_reason(e)})")
-
-                    # Get exams if enabled
-                    if include_exams:
-                        try:
-                            # Get exams for extended period (8 weeks for better coverage)
-                            exam_start_date = today - timedelta(weeks=1)  # Include past week
-                            exam_end_date = start_date + timedelta(weeks=8)  # Extended range
-                            exams_data = await student_api.get_exams(student_id, exam_start_date, exam_end_date)
-                            student_data["exams"] = exams_data
-                        except SchulmanagerAPIError as e:
-                            _LOGGER.warning("Failed to get exams (%s)", failure_reason(e))
-                            student_data["exams"] = self._get_previous_field(
-                                student_id, "exams", {"exams": [], "data": []}
-                            )
-                            self._mark_student_data_partial(student_data, f"exams: API request failed ({failure_reason(e)})")
-
-                    data["students"][student_id] = student_data
-                    self._last_successful_student_data[student_id] = copy.deepcopy(student_data)
-
+                    self._record_source(sources, "schedule", None)
                 except SchulmanagerAPIError as e:
                     _LOGGER.error("Failed to update a student schedule (%s)", failure_reason(e))
-                    data["students"][student_id] = self._get_fallback_student_data(
+                    student_data = self._get_fallback_student_data(
                         student, f"schedule: API request failed ({failure_reason(e)})"
                     )
+                    self._record_source(sources, "schedule", failure_reason(e))
+                    if _is_connection_outage(e):
+                        outage = failure_reason(e)
                 except Exception as e:
                     _LOGGER.error("Unexpected error updating student data (%s)", failure_reason(e))
-                    data["students"][student_id] = self._get_fallback_student_data(
+                    student_data = self._get_fallback_student_data(
                         student, f"Student update failed ({failure_reason(e)})"
                     )
+                    self._record_source(sources, "schedule", failure_reason(e))
+                    if _is_connection_outage(e):
+                        outage = failure_reason(e)
 
-            # Get letters (Elternbriefe) - these are account-wide, not per student
-            # Try to get letters from each school's API
+                # Optional modules are independent of the schedule and of each other.
+                # A valid empty answer replaces the previous content; only a failure
+                # keeps it (already present from the fallback copy or fetched below).
+                if outage is not None:
+                    # Connection outage: do not queue three more timeouts per student;
+                    # the enabled modules keep their last valid content and are marked stale.
+                    for module, enabled in (("homework", include_homework),
+                                            ("grades", include_grades),
+                                            ("exams", include_exams)):
+                        if enabled:
+                            self._record_source(sources, module, outage)
+                elif student_api is not None:
+                    if include_homework:
+                        await self._update_module(
+                            student_data, sources, cache_key, "homework", {"homeworks": []},
+                            lambda: student_api.get_homework(student_id),
+                        )
+                    if include_grades:
+                        await self._update_module(
+                            student_data, sources, cache_key, "grades", {"grades": []},
+                            lambda: student_api.get_grades(student_id),
+                        )
+                    if include_exams:
+                        # Extended range (8 weeks) for better coverage, including last week
+                        exam_start_date = today - timedelta(weeks=1)
+                        exam_end_date = start_date + timedelta(weeks=8)
+                        await self._update_module(
+                            student_data, sources, cache_key, "exams", {"exams": [], "data": []},
+                            lambda: student_api.get_exams(student_id, exam_start_date, exam_end_date),
+                        )
+
+                student_data["_sources"] = sources
+                if student_id in data["students"] and not self._duplicate_student_id_logged:
+                    # The published mapping is keyed by student ID; entities and devices
+                    # rely on it. Caches stay separate per school, but one ID shown twice
+                    # can only be published once (the later school wins).
+                    self._duplicate_student_id_logged = True
+                    _LOGGER.warning("The same student ID occurs at more than one school")
+                data["students"][student_id] = student_data
+                self._last_successful_student_data[cache_key] = copy.deepcopy(student_data)
+
+            # Get letters (Elternbriefe) - these are account-wide, not per student.
+            # Each school succeeds or fails on its own and keeps its last valid letters.
             include_letters = self.options.get("include_letters", True)
             if include_letters:
                 all_letters = []
@@ -204,13 +286,26 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
                         # Add institution info to each letter to avoid duplicates
                         for letter in letters_list:
                             letter["_institution_id"] = institution_id
-                        all_letters.extend(letters_list)
-                    except SchulmanagerAPIError as e:
+                        self._last_letters[institution_id] = copy.deepcopy(letters_list)
+                        self._record_account_source("letters", institution_id, None)
+                    except Exception as e:
                         _LOGGER.warning("Failed to get letters from a school (%s)", failure_reason(e))
-                        continue
-                
+                        letters_list = copy.deepcopy(self._last_letters.get(institution_id, []))
+                        self._record_account_source("letters", institution_id, failure_reason(e))
+                    all_letters.extend(letters_list)
+
                 data["letters"] = {"data": all_letters}
                 _LOGGER.debug("Retrieved %d letters across all schools", len(all_letters))
+
+            data["sources"] = {
+                **copy.deepcopy(self._account_sources),
+                "pending_schools": sorted(self.pending_school_ids),
+                "rejected_schools": sorted(self.rejected_school_ids),
+            }
+
+            # A rejected login for every school is no partial failure: do not publish
+            # stale fallback data as a successful update, ask for new credentials.
+            self._raise_if_auth_rejected()
 
             # Detect new homework/grades after the first successful refresh only
             try:
@@ -230,8 +325,73 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
 
             return data
 
+        except ConfigEntryAuthFailed:
+            raise
         except Exception as e:
             raise UpdateFailed(f"Schulmanager update failed ({failure_reason(e)})") from None
+
+    def _record_source(
+        self, sources: Dict[str, Dict[str, Any]], name: str, error: Optional[str]
+    ) -> None:
+        """Record one source result; a failure keeps the last success time."""
+        previous = sources.get(name, {}).get("last_success")
+        if error is None:
+            sources[name] = {
+                "status": "ok", "last_success": _now_local().isoformat(), "last_error": "",
+            }
+        else:
+            sources[name] = {
+                "status": "stale" if previous else "not_loaded",
+                "last_success": previous,
+                "last_error": error,
+            }
+
+    def _record_account_source(self, kind: str, institution_id: Any, error: Optional[str]) -> None:
+        self._record_source(self._account_sources.setdefault(kind, {}), institution_id, error)
+
+    async def _update_module(
+        self,
+        student_data: Dict[str, Any],
+        sources: Dict[str, Dict[str, Any]],
+        cache_key: Any,
+        module: str,
+        default: Any,
+        fetch: Callable[[], Awaitable[Any]],
+    ) -> None:
+        """Fetch one optional module; on failure keep its last valid content."""
+        try:
+            student_data[module] = await fetch()
+            self._record_source(sources, module, None)
+        except Exception as e:
+            reason = failure_reason(e)
+            _LOGGER.warning("Failed to get %s (%s)", module, reason)
+            student_data[module] = self._get_previous_field(cache_key, module, default)
+            self._record_source(sources, module, reason)
+            self._mark_student_data_partial(student_data, f"{module}: API request failed ({reason})")
+
+    async def _async_resume_pending_schools(self) -> None:
+        """Probe schools that failed temporarily at setup; reload once one is back."""
+        if (
+            not self._initial_refresh_done
+            or not self.pending_school_ids
+            or self.resume_school is None
+            or self.config_entry is None
+        ):
+            return
+        for school_id in sorted(self.pending_school_ids):
+            try:
+                if await self.resume_school(school_id):
+                    _LOGGER.info("A school that was unavailable at setup is reachable again; reloading")
+                    self.hass.config_entries.async_schedule_reload(self.config_entry.entry_id)
+                    return
+            except SchulmanagerAuthError:
+                # Confirmed rejection: stop probing this school. Reauth is not needed
+                # while other schools work; a reload re-evaluates the school.
+                _LOGGER.warning("A school that was unavailable at setup rejected the login")
+                self.pending_school_ids.discard(school_id)
+                self.rejected_school_ids.add(school_id)
+            except Exception as e:
+                _LOGGER.debug("School still unavailable (%s)", failure_reason(e))
 
     def _build_student_data(
         self,
@@ -275,8 +435,7 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
         self, student: Dict[str, Any], last_error: str
     ) -> Dict[str, Any]:
         """Return last successful student data, or stable empty defaults."""
-        student_id = student.get("id")
-        previous = self._last_successful_student_data.get(student_id)
+        previous = self._last_successful_student_data.get(self._student_key(student))
         if previous:
             fallback = copy.deepcopy(previous)
             fallback["_data_status"] = "stale"
@@ -285,16 +444,22 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
 
         return self._get_empty_student_data(student, "not_loaded", last_error)
 
-    def _get_previous_field(self, student_id: int, field: str, default: Any) -> Any:
+    @staticmethod
+    def _student_key(student: Dict[str, Any]) -> Any:
+        """Data identity of a student: school plus student ID."""
+        return (student.get("_institution_id"), student.get("id"))
+
+    def _get_previous_field(self, cache_key: Any, field: str, default: Any) -> Any:
         """Return a previous field value or a defensive default."""
-        previous = self._last_successful_student_data.get(student_id, {})
+        previous = self._last_successful_student_data.get(cache_key, {})
         if field in previous:
             return copy.deepcopy(previous[field])
         return copy.deepcopy(default)
 
     def _mark_student_data_partial(self, student_data: Dict[str, Any], error: str) -> None:
-        """Mark otherwise loaded student data as partially stale."""
-        student_data["_data_status"] = "partial"
+        """Mark loaded student data as partially stale; stale/not_loaded stay as they are."""
+        if student_data.get("_data_status", "loaded") == "loaded":
+            student_data["_data_status"] = "partial"
         existing_error = student_data.get("_last_error", "")
         student_data["_last_error"] = "; ".join(filter(None, [existing_error, error]))
 
@@ -548,12 +713,32 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
             _LOGGER.debug("Failed to parse lesson datetime (%s)", type(e).__name__)
             return None
 
-    def get_student_data(self, student_id: int) -> Optional[Dict[str, Any]]:
-        """Get data for a specific student."""
+    def set_students(self, students: List[Dict[str, Any]]) -> None:
+        """Fix the students that setup resolved; withheld students are not re-added."""
+        self.students = list(students)
+        self._students_fixed = True
+
+    def student_school_matches(self, student_id: Any, institution_id: Any) -> bool:
+        """False when the published data of this ID belongs to another school."""
+        student_data = (self.data or {}).get("students", {}).get(student_id)
+        if student_data is None or institution_id is None:
+            return True
+        owner = (student_data.get("info") or {}).get("_institution_id")
+        return owner is None or owner == institution_id
+
+    def get_student_data(
+        self, student_id: int, institution_id: Any = None
+    ) -> Optional[Dict[str, Any]]:
+        """Get data for a specific student, only if it belongs to the given school."""
         if not self.data or "students" not in self.data:
             return None
-        
-        return self.data["students"].get(student_id)
+
+        student_data = self.data["students"].get(student_id)
+        if student_data is not None and institution_id is not None:
+            owner = (student_data.get("info") or {}).get("_institution_id")
+            if owner is not None and owner != institution_id:
+                return None
+        return student_data
 
     def get_all_students(self) -> List[Dict[str, Any]]:
         """Get all students."""
@@ -931,8 +1116,7 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
         """Seed seen sets with initial data to avoid firing events on first load."""
         for student_id, student_data in data.get("students", {}).items():
             # Seed homework
-            homework_data = student_data.get("homework", {}) or {}
-            homeworks = homework_data.get("homeworks", []) or []
+            homeworks = items_or_empty(student_data.get("homework"), "homeworks")
             for item in homeworks:
                 key = self._homework_key(student_id, item)
                 if key:
@@ -961,8 +1145,7 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
         
         # Homework events
         for student_id, student_data in data.get("students", {}).items():
-            homework_data = student_data.get("homework", {}) or {}
-            homeworks = homework_data.get("homeworks", []) or []
+            homeworks = items_or_empty(student_data.get("homework"), "homeworks")
             for item in homeworks:
                 key = self._homework_key(student_id, item)
                 if not key or key in self._seen_homework:
@@ -973,8 +1156,8 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
                     {
                         "student_id": student_id,
                         "student_name": student_names.get(student_id, ""),
-                        "subject": item.get("subject", ""),
-                        "homework": item.get("homework") or item.get("description", ""),
+                        "subject": homework_subject(item),
+                        "homework": homework_text(item),
                         "date": item.get("date", ""),
                     },
                 )
@@ -1012,8 +1195,8 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
     def _homework_key(self, student_id: int, item: Dict[str, Any]) -> Optional[str]:
         """Generate unique key for homework item."""
         date = str(item.get("date") or "").strip()
-        subject = str(item.get("subject") or "").strip()
-        homework = str(item.get("homework") or item.get("description") or "").strip()
+        subject = homework_subject(item).strip()
+        homework = homework_text(item).strip()
         if not date or not (subject or homework):
             return None
         return f"{student_id}_{date}_{subject}_{homework}"

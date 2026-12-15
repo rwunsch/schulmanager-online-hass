@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.4.0
+
+- Replace the modified `LICENSE` text with the unchanged official Apache License 2.0 text, as the file's own title and appendix already declare, and add a `NOTICE` file with the original copyright line. GitHub and HACS can now identify the license.
+- Ask for new credentials through Home Assistant's reauthentication flow when Schulmanager rejects the login (HTTP 401/403), during setup and while running. One flow is started per account, logins pause until the password is corrected, and the entry reloads once afterwards. Entry ID, entities, devices, options and school selection stay unchanged. Network errors and HTTP 503 keep the existing setup retry. A permission error of a single module or school is treated as a partial failure and does not start reauthentication.
+- Update each school, student and API module independently. A failed source keeps its last valid data and its last success time and is marked stale, while valid updates of other sources stay visible. A valid empty answer replaces the previous content, whereas failed, missing and invalid answers no longer overwrite it. Sensors gain an additive `source_status` attribute; existing attributes are unchanged.
+- Keep last valid data separate per school and student, so the same numeric student ID at two schools never shares cached data. Accept the known nested response shapes of homework, grades and exams. A school that rejects the login during later checks is no longer probed again.
+- Show only data of the school that unambiguously owns a student ID. The owner school of each ID is stored once in the config entry. If several schools deliver the same ID without a recorded owner, if only another school delivers an ID after a school outage or reload, or if existing entities of an ID could belong to an unreachable school, the affected students are withheld and their entities are unavailable; entity IDs, devices and registry entries are kept. Supporting both students with the same ID is planned as a separate migration. Homework, class hours and the schedule are independent sources: an HTTP request error or a failed schedule no longer blocks them. Homework lists in all supported response shapes (`data: [...]`, `data: {homeworks: [...]}`, `homeworks: [...]`) reach sensors, calendars and events through one shared extraction. Homework items are read with documented plain-text fields as well as subject and task objects, so sensors, the homework calendar and the `schulmanager_homework_new` event show the same content.
+- Avoid repeated logins for permission errors of a single module. A school that was temporarily unreachable during setup is retried during operation, and the entry reloads once when it answers again.
+
 ## 1.3.4
 
 - Keep personal data and school content out of the integration's diagnostic export. Limit integration logs and the manual login helper to technical status information.

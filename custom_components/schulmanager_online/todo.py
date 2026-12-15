@@ -15,6 +15,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
 from .coordinator import SchulmanagerDataUpdateCoordinator
+from .entity_utils import SchoolBoundEntityMixin
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -58,7 +59,7 @@ async def async_setup_entry(
     async_add_entities(entities, update_before_add=True)
 
 
-class HomeworkTodoList(CoordinatorEntity[SchulmanagerDataUpdateCoordinator], TodoListEntity):
+class HomeworkTodoList(SchoolBoundEntityMixin, CoordinatorEntity[SchulmanagerDataUpdateCoordinator], TodoListEntity):
     """Todo list entity for student homework."""
     
     _attr_has_entity_name = True
@@ -94,7 +95,7 @@ class HomeworkTodoList(CoordinatorEntity[SchulmanagerDataUpdateCoordinator], Tod
     @callback
     def _handle_coordinator_update(self) -> None:
         """Handle updated data from the coordinator."""
-        student_data = self.coordinator.get_student_data(self.student_id)
+        student_data = self.coordinator.get_student_data(self.student_id, self.student_info.get("_institution_id"))
         if not student_data:
             self._attr_todo_items = []
             super()._handle_coordinator_update()

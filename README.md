@@ -247,7 +247,7 @@ Share only reviewed technical excerpts when opening an issue. See [Collecting de
 - [Documentation index](documentation/README.md)
 - [API troubleshooting](documentation/Schedule_API_Troubleshooting.md)
 
-This project is not affiliated with Schulmanager Online. See [LICENSE](LICENSE) for license terms.
+This project is not affiliated with Schulmanager Online. Licensed under the [Apache License 2.0](LICENSE); see [NOTICE](NOTICE) for attribution.
 
 ## Authors and acknowledgements
 

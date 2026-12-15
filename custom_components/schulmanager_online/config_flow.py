@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
 from typing import Any, Dict, Optional
 
 import voluptuous as vol
@@ -29,6 +30,8 @@ STEP_USER_DATA_SCHEMA = vol.Schema(
         vol.Required(CONF_PASSWORD): str,
     }
 )
+
+STEP_REAUTH_DATA_SCHEMA = vol.Schema({vol.Required(CONF_PASSWORD): str})
 
 STEP_OPTIONS_DATA_SCHEMA = vol.Schema(
     {
@@ -196,6 +199,14 @@ async def validate_input(hass: HomeAssistant, data: Dict[str, Any]) -> Dict[str,
         ) from None
 
 
+async def validate_credentials(hass: HomeAssistant, email: str, password: str) -> None:
+    """Check only that the login accepts these credentials (no roster, no schools)."""
+    api = SchulmanagerAPI(email, password, async_get_clientsession(hass))
+    # Multi-school accounts answer with a school list instead of a token; that
+    # still proves the credentials are accepted.
+    await api.authenticate()
+
+
 class SchulmanagerOnlineConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     """Handle a config flow for Schulmanager Online."""
 
@@ -250,6 +261,50 @@ class SchulmanagerOnlineConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         # If there were errors, show the form again
         return self.async_show_form(
             step_id="user", data_schema=STEP_USER_DATA_SCHEMA, errors=errors
+        )
+
+    async def async_step_reauth(
+        self, entry_data: Mapping[str, Any]
+    ) -> FlowResult:
+        """Start a reauth flow after Schulmanager rejected the stored credentials."""
+        return await self.async_step_reauth_confirm()
+
+    async def async_step_reauth_confirm(
+        self, user_input: Optional[Dict[str, Any]] = None
+    ) -> FlowResult:
+        """Ask for a new password of the same account and update the entry."""
+        entry = self._get_reauth_entry()
+        errors: Dict[str, str] = {}
+
+        if user_input is not None:
+            try:
+                await validate_credentials(
+                    self.hass, entry.data[CONF_EMAIL], user_input[CONF_PASSWORD]
+                )
+            except Exception as err:
+                reason = failure_reason(err)
+                _LOGGER.error("Schulmanager reauthentication failed (%s)", reason)
+                errors["base"] = "unknown" if reason == "unexpected_error" else reason
+            else:
+                # Only the password changes: entry ID, unique ID, schools and
+                # options stay as they are, so entities and devices are kept.
+                updates = {CONF_PASSWORD: user_input[CONF_PASSWORD]}
+                if not getattr(entry, "update_listeners", None):
+                    # Setup failed, so no update listener is registered: reload here.
+                    return self.async_update_reload_and_abort(entry, data_updates=updates)
+                # A loaded entry has an update listener that reloads it once when the
+                # credentials changed. Only an unchanged password needs an own reload.
+                changed = entry.data.get(CONF_PASSWORD) != updates[CONF_PASSWORD]
+                result = self.async_update_and_abort(entry, data_updates=updates)
+                if not changed:
+                    self.hass.config_entries.async_schedule_reload(entry.entry_id)
+                return result
+
+        return self.async_show_form(
+            step_id="reauth_confirm",
+            data_schema=STEP_REAUTH_DATA_SCHEMA,
+            description_placeholders={"email": entry.data[CONF_EMAIL]},
+            errors=errors,
         )
 
     async def async_step_options(
