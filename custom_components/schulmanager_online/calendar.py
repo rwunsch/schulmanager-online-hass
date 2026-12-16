@@ -300,40 +300,109 @@ class SchulmanagerOnlineCalendar(SchoolBoundEntityMixin, CoordinatorEntity, Cale
         highlight = bool(opts.get(OPT_SCHEDULE_HIGHLIGHT, True))
         hide_cancelled_no_highlight = bool(opts.get(OPT_SCHEDULE_HIDE_CANCELLED_NO_HIGHLIGHT, False))
 
-        # Group by date+hour to de-duplicate replacement vs cancelled
-        grouped: Dict[str, List[Dict[str, Any]]] = {}
-        for i, lesson in enumerate(schedule):
+        for lesson in self._schedule_lessons_to_show(schedule, hide_cancelled_no_highlight and not highlight):
             try:
-                date_key = str(lesson.get("date") or "")[:10]
-                hour = (lesson.get("classHour") or {}).get("number")
-                hour_key = str(hour) if hour is not None else f"idx_{i}"
-                key = f"{date_key}|{hour_key}"
-                grouped.setdefault(key, []).append(lesson)
+                event = self._create_lesson_event(lesson, highlight=highlight)
             except Exception as e:
                 _LOGGER.warning("Failed to create lesson event (%s)", type(e).__name__)
                 continue
-        
-        # Build events per group with de-dup logic
-        for key, lessons in grouped.items():
-            cancelled = [l for l in lessons if l.get("type") == "cancelledLesson"]
-            active = [l for l in lessons if l.get("type") != "cancelledLesson"]
-
-            if active:
-                chosen = active[0]
-                event = self._create_lesson_event(chosen, highlight=highlight)
-                if event and self._event_in_range(event, start_date, end_date):
-                    events.append(event)
-            else:
-                # only cancellations present
-                if not highlight and hide_cancelled_no_highlight:
-                    continue
-                canc = cancelled[0]
-                event = self._create_lesson_event(canc, highlight=highlight)
-                if event and self._event_in_range(event, start_date, end_date):
-                    events.append(event)
+            if event and self._event_in_range(event, start_date, end_date):
+                events.append(event)
 
         _LOGGER.debug(f"Created {len(events)} schedule events")
         return events
+
+    @staticmethod
+    def _hour_key(lesson: Dict[str, Any]) -> str:
+        """Hour number as the coordinator exposes it; empty for unnumbered lessons (AGs)."""
+        hour = lesson.get("class_hour_number")
+        if hour is None or str(hour).strip() == "":
+            return ""
+        try:
+            return str(int(hour))
+        except (TypeError, ValueError):
+            return str(hour).strip()
+
+    @staticmethod
+    def _is_replacement(lesson: Dict[str, Any]) -> bool:
+        return lesson.get("type") == "substitution" or bool(lesson.get("is_substitution"))
+
+    def _lesson_signature(self, lesson: Dict[str, Any]) -> tuple:
+        """Identity of one schedule entry (same appointment), to drop exact repeats.
+
+        Date, hour and lesson ID are part of it: the same subject on another day or in
+        another hour, or an independent course with its own lesson ID, is a different entry.
+        """
+        teachers = tuple(
+            str(t.get("name") or t.get("abbreviation") or "")
+            for t in (lesson.get("teachers") or []) if isinstance(t, dict)
+        )
+        return (
+            str(lesson.get("date") or "")[:10], self._hour_key(lesson), lesson.get("id"),
+            lesson.get("type"), bool(lesson.get("is_substitution")),
+            lesson.get("subject") or lesson.get("subject_name") or "",
+            lesson.get("original_subject") or "", lesson.get("room") or "",
+            lesson.get("start_time") or "", lesson.get("end_time") or "", teachers,
+        )
+
+    def _schedule_lessons_to_show(
+        self, schedule: List[Dict[str, Any]], hide_cancelled: bool
+    ) -> List[Dict[str, Any]]:
+        """Select the processed lessons that become calendar events.
+
+        Lessons are the coordinator's output, which carries the period in
+        ``class_hour_number``. Order of steps:
+
+        1. Exact repeats of one entry (same day, hour, lesson ID and content) collapse.
+        2. In each day and period, a cancellation is dropped when a replacement covers
+           it: the replacement names the cancelled subject as its original subject.
+           A replacement without any original subject covers the one remaining
+           cancellation, but only when exactly one of each is left. A replacement that
+           names a different original subject never hides an unrelated cancellation.
+        3. Everything else stays its own entry: parallel courses in one period,
+           lessons with different lesson IDs, and unnumbered lessons (AGs).
+        4. A cancellation without a replacement follows the display options.
+        """
+        seen = set()
+        by_slot: Dict[tuple, List[Dict[str, Any]]] = {}
+        shown: List[Dict[str, Any]] = []
+        for lesson in schedule:
+            if not isinstance(lesson, dict) or is_free_hour(lesson):
+                continue
+            signature = self._lesson_signature(lesson)
+            if signature in seen:
+                continue
+            seen.add(signature)
+            hour = self._hour_key(lesson)
+            if hour:
+                by_slot.setdefault((str(lesson.get("date") or "")[:10], hour), []).append(lesson)
+            else:
+                shown.append(lesson)
+
+        for lessons in by_slot.values():
+            unreplaced = [l for l in lessons if l.get("type") == "cancelledLesson"]
+            replacements = [l for l in lessons if l.get("type") != "cancelledLesson" and self._is_replacement(l)]
+            without_original = []
+            for replacement in replacements:
+                original = str(replacement.get("original_subject") or "")
+                if not original:
+                    without_original.append(replacement)
+                    continue
+                match = next(
+                    (c for c in unreplaced if original == str(c.get("subject") or c.get("subject_name") or "")),
+                    None,
+                )
+                if match is not None:
+                    unreplaced.remove(match)
+            if len(unreplaced) == 1 and len(without_original) == 1:
+                unreplaced.clear()
+            shown.extend(l for l in lessons if l.get("type") != "cancelledLesson")
+            shown.extend(unreplaced)
+
+        return [
+            lesson for lesson in shown
+            if not (hide_cancelled and lesson.get("type") == "cancelledLesson")
+        ]
 
     def _get_homework_events(
         self, 
