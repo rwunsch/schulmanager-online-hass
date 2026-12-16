@@ -6,6 +6,7 @@ from datetime import datetime
 from typing import Any, Dict, List, Optional
 
 from .free_hours_utils import (
+    is_active_lesson,
     is_free_hour,
     filter_actual_lessons,
     count_lessons_by_type,
@@ -130,7 +131,7 @@ def _get_subject_for_display(lesson: Dict[str, Any]) -> str:
     Get subject for display purposes (state values, summaries).
     Uses abbreviation for brevity in state display.
     """
-    return lesson.get("subject_abbreviation", lesson.get("subject", ""))
+    return lesson.get("subject_abbreviation") or lesson.get("subject") or ""
 
 
 def _sanitize_subject_name(subject: str) -> str:
@@ -186,8 +187,7 @@ def _get_effective_periods(lessons: List[Dict[str, Any]]) -> Dict[tuple, Dict[st
     for key, period_lessons in grouped.items():
         active = [
             lesson for lesson in period_lessons
-            if lesson.get("type") not in ("cancelledLesson", "freeHour")
-            and not is_free_hour(lesson)
+            if is_active_lesson(lesson)
         ]
         if active:
             effective[key] = next(
@@ -337,7 +337,7 @@ def get_next_lesson_attributes(student_data: Dict[str, Any]) -> Dict[str, Any]:
 def get_today_lessons_count(student_data: Dict[str, Any]) -> str:
     """Get count of today's lessons."""
     today_lessons = _as_lesson_list(_as_dict(student_data).get("today_lessons", []))
-    return str(len(today_lessons))
+    return str(count_lessons_by_type(today_lessons)["actual"])
 
 
 def get_today_lessons_attributes(student_data: Dict[str, Any]) -> Dict[str, Any]:
@@ -378,7 +378,7 @@ def get_today_lessons_attributes(student_data: Dict[str, Any]) -> Dict[str, Any]
 def get_tomorrow_lessons_count(student_data: Dict[str, Any]) -> str:
     """Get count of tomorrow's lessons."""
     tomorrow_lessons = _as_lesson_list(_as_dict(student_data).get("tomorrow_lessons", []))
-    return str(len(tomorrow_lessons))
+    return str(count_lessons_by_type(tomorrow_lessons)["actual"])
 
 
 def get_tomorrow_lessons_attributes(student_data: Dict[str, Any]) -> Dict[str, Any]:

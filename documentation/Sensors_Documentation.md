@@ -17,9 +17,9 @@ student ID, preserving entity identity across student display-name changes.
 | --- | --- |
 | Current Lesson | Subject/room or `No current lesson`; current lesson fields |
 | Next Lesson | Subject/start time or `No upcoming lessons`; next lesson fields |
-| Lessons Today | Source row count; `lessons`, `total_lessons`, `free_hours`, `lessons_by_hour`, subjects, teachers, change count |
-| Lessons Tomorrow | Source row count; corresponding tomorrow attributes |
-| Lessons Next School Day | Summary and lesson attributes for the next weekday with timetable rows, searched up to seven days ahead |
+| Lessons Today | Timetable row count excluding generated gaps; `lessons`, `total_lessons`, `free_hours`, `lessons_by_hour`, subjects, teachers, change count |
+| Lessons Tomorrow | Same count and attributes for the next calendar day |
+| Lessons Next School Day | Summary and lesson attributes for the next day with an active lesson or school event, searched up to seven days ahead |
 | Changes Today | Change count and details supplied by the current timetable |
 | Lessons This Week | Week summary; `lessons`, `total_lessons`, `free_hours`, `lessons_by_day`, subjects, teachers |
 | Lessons Next Week | Separate lesson, event and cancellation summary; occupied-period attributes below |
@@ -29,9 +29,11 @@ student ID, preserving entity identity across student display-name changes.
 | Homework Upcoming | Next seven days after today; count and `homework` entries |
 | Exams Today / This Week / Next Week / Upcoming | Count and `exams` entries; upcoming covers the next 30 days |
 
-Daily row counts and generic summaries are not interchangeable with attended
-period counts. Source lists can contain `freeHour`, `cancelledLesson`, events
-and repeated period rows. The next-week occupied-period summary is deliberately
+Current Lesson and Next Lesson skip generated gaps and cancellations. A day
+with only cancellations is skipped when finding the next school day. Scheduled
+weekend events can qualify. Daily counts still include cancellation rows, events
+and repeated period rows. Generated gaps remain in the `lessons` attribute
+and are counted separately in `free_hours`. The next-week occupied-period summary is deliberately
 more specific than the generic daily/this-week counters. For dashboard attendance
 summaries, filter by lesson type and apply the intended period de-duplication.
 

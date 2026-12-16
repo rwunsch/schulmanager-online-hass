@@ -20,12 +20,7 @@ from .const import (
 from .coordinator import SchulmanagerDataUpdateCoordinator
 from .entity_utils import SchoolBoundEntityMixin
 from .response_utils import homework_subject, homework_text, items_or_empty
-from .free_hours_utils import (
-    format_minutes_to_time,
-    is_free_hour,
-    parse_time_to_minutes,
-    resolve_period_times,
-)
+from .free_hours_utils import is_free_hour, resolve_period_times
 
 _LOGGER = logging.getLogger(__name__)
 

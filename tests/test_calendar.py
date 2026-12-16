@@ -513,9 +513,12 @@ class CoordinatorToCalendarContractTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([e.summary for e in events], ["🔄 Robotics (R101)"])
 
     async def test_free_hours_from_the_coordinator_do_not_create_events(self):
-        schedule, events = await self.calendar_events([self.raw("regularLesson", "Mathematics")])
+        schedule, events = await self.calendar_events([
+            self.raw("regularLesson", "Mathematics", hour=1),
+            self.raw("regularLesson", "Physics", hour=3),
+        ])
         self.assertTrue(any(item.get("type") == "freeHour" or item.get("is_free_hour") for item in schedule))
-        self.assertEqual([event.summary for event in events], ["Mathematics (R101)"])
+        self.assertEqual([event.summary for event in events], ["Mathematics (R101)", "Physics (R101)"])
 
 
 if __name__ == "__main__":

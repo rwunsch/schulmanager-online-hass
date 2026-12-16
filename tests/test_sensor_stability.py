@@ -649,7 +649,7 @@ class LessonTimesTest(unittest.IsolatedAsyncioTestCase):
         return coordinator.data
 
     def times(self, data, student_id, lesson_type="regularLesson"):
-        """Times by hour number on DAY (free hours are generated for every school day)."""
+        """Times by hour number on DAY, for either lessons or interior gaps."""
         return {
             lesson["class_hour_number"]: (lesson["start_time"], lesson["end_time"])
             for lesson in data["students"][student_id]["schedule"]
@@ -662,7 +662,7 @@ class LessonTimesTest(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(coordinator.data)                      # nothing published yet
         data = await self.refresh(coordinator, self.T1)
         self.assertEqual(self.times(data, 5), {2: ("09:10:00", "09:55:00")})
-        self.assertEqual(self.times(data, 5, "freeHour"), {1: ("08:00:00", "08:45:00")})
+        self.assertEqual(self.times(data, 5, "freeHour"), {})
 
     async def test_two_schools_keep_their_own_times_on_first_and_follow_up_refresh(self):
         school_a = self.grid((1, "08:00:00", "08:45:00"), (2, "09:10:00", "09:55:00"))
@@ -671,15 +671,15 @@ class LessonTimesTest(unittest.IsolatedAsyncioTestCase):
         b_later = self.grid((1, "07:35:00", "08:20:00"), (2, "10:05:00", "10:50:00"), (3, "11:00:00", "11:45:00"))
         for failing in (1, 2):
             with self.subTest(failing_grid_of_school=failing):
-                apis = {1: self.api(school_a, self.lesson(2)), 2: self.api(school_b, self.lesson(2))}
+                lessons = (self.lesson(1), self.lesson(3))
+                apis = {1: self.api(school_a, *lessons), 2: self.api(school_b, *lessons)}
                 students = [{"id": 5, "_institution_id": 1}, {"id": 6, "_institution_id": 2}]
                 coordinator = self.coordinator_for(apis, students)
                 data = await self.refresh(coordinator, self.T1)
-                self.assertEqual(self.times(data, 5), {2: ("09:10:00", "09:55:00")})
-                self.assertEqual(self.times(data, 6), {2: ("10:00:00", "10:45:00")})
-                self.assertEqual(set(self.times(data, 5, "freeHour")), {1})
-                self.assertEqual(set(self.times(data, 6, "freeHour")), {1, 3})
-                self.assertEqual(self.times(data, 6, "freeHour")[3], ("10:55:00", "11:40:00"))
+                self.assertEqual(self.times(data, 5)[1], ("08:00:00", "08:45:00"))
+                self.assertEqual(self.times(data, 6)[1], ("07:30:00", "08:15:00"))
+                self.assertEqual(self.times(data, 5, "freeHour"), {2: ("09:10:00", "09:55:00")})
+                self.assertEqual(self.times(data, 6, "freeHour"), {2: ("10:00:00", "10:45:00")})
 
                 # Follow-up: one school's grid fetch fails, the other school's grid changes.
                 failed, other = (apis[failing], apis[3 - failing])
@@ -693,7 +693,7 @@ class LessonTimesTest(unittest.IsolatedAsyncioTestCase):
                 student_of = {1: 5, 2: 6}
                 for school in (1, 2):
                     want = old[school] if school == failing else new[school]
-                    self.assertEqual(self.times(data, student_of[school]), {2: want}, school)
+                    self.assertEqual(self.times(data, student_of[school], "freeHour"), {2: want}, school)
                 self.assertEqual(data["sources"]["class_hours"][failing]["status"], "stale")
                 self.assertEqual(data["sources"]["class_hours"][3 - failing]["status"], "ok")
 
@@ -729,6 +729,81 @@ class LessonTimesTest(unittest.IsolatedAsyncioTestCase):
         data = await self.refresh(coordinator, self.T1)
         self.assertEqual(self.times(data, 5), {2: ("08:48:00", "09:33:00")})
         self.assertEqual(self.times(data, 5, "freeHour"), {})           # no grid, no free hours
+
+    async def test_interior_gap_is_visible_but_does_not_count_or_become_a_lesson(self):
+        grid = self.grid(*[(n, f"{n + 6:02}:00:00", f"{n + 6:02}:45:00") for n in range(1, 6)])
+        api = self.api(grid, self.lesson(2), self.lesson(4))
+        coordinator = self.coordinator_for({1: api}, [{"id": 5, "_institution_id": 1}])
+        before = (await self.refresh(coordinator, datetime(2998, 12, 31, 16)))["students"][5]
+        self.assertEqual(schedule_sensors.get_tomorrow_lessons_count(before), "2")
+        self.assertEqual(schedule_sensors.get_tomorrow_lessons_attributes(before)["free_hours"], 1)
+
+        during = (await self.refresh(coordinator, datetime(2999, 1, 1, 9, 15)))["students"][5]
+        attributes = schedule_sensors.get_today_lessons_attributes(during)
+        self.assertEqual(schedule_sensors.get_today_lessons_count(during), "2")
+        self.assertEqual(attributes["total_lessons"], 2)
+        self.assertEqual(attributes["free_hours"], 1)
+        self.assertEqual([row["class_hour"] for row in attributes["lessons"]], [2, 3, 4])
+        self.assertEqual(attributes["lessons"][1]["type"], "freeHour")
+        self.assertEqual(schedule_sensors.get_current_lesson_state(during), "No current lesson")
+        self.assertEqual(schedule_sensors.get_next_lesson_state(during), "Fach 4 at 10:00")
+
+        after = (await self.refresh(coordinator, datetime(2999, 1, 1, 10, 50)))["students"][5]
+        self.assertEqual(schedule_sensors.get_next_lesson_state(after), "No upcoming lessons")
+        self.assertEqual(schedule_sensors.get_tomorrow_lessons_count(after), "0")
+        self.assertEqual(schedule_sensors.get_next_school_day_lessons_count(after), "No upcoming school day")
+
+    async def test_next_school_day_skips_empty_and_cancelled_days_but_keeps_weekend_event(self):
+        grid = self.grid((1, "08:00:00", "08:45:00"), (2, "09:00:00", "09:45:00"),
+                         (3, "10:00:00", "10:45:00"))
+        cancelled_day = "2026-10-23"  # Friday
+        weekend = "2026-10-24"
+        event = {
+            "date": weekend, "type": "event", "event": {"text": "School open day"},
+            "classHour": {"from": "11:15:00", "until": "12:45:00"},
+        }
+        api = self.api(
+            grid,
+            dict(self.lesson(1), date="2026-10-21"),
+            dict(self.lesson(1), date=cancelled_day, type="cancelledLesson"),
+            dict(self.lesson(3), date=cancelled_day, type="cancelledLesson"),
+            event,
+        )
+        coordinator = self.coordinator_for({1: api}, [{"id": 5, "_institution_id": 1}])
+        data = (await self.refresh(coordinator, datetime(2026, 10, 21, 12)))["students"][5]
+        self.assertEqual(schedule_sensors.get_tomorrow_lessons_count(data), "0")
+        self.assertEqual([row["date"] for row in data["next_school_day"]], [weekend])
+        self.assertEqual(schedule_sensors.get_next_lesson_state(data), "School open day at 11:15")
+
+        data = (await self.refresh(coordinator, datetime(2026, 10, 23, 8, 15)))["students"][5]
+        self.assertEqual(schedule_sensors.get_current_lesson_state(data), "No current lesson")
+        self.assertEqual([row["type"] for row in data["today_lessons"]], ["cancelledLesson"] * 2)
+        self.assertEqual(len(data["today_changes"]), 2)
+
+    async def test_cancellation_inside_day_occupies_its_period_without_creating_a_gap(self):
+        grid = self.grid((1, "08:00:00", "08:45:00"), (2, "09:00:00", "09:45:00"),
+                         (3, "10:00:00", "10:45:00"), (4, "11:00:00", "11:45:00"))
+        api = self.api(grid, self.lesson(1), dict(self.lesson(2), type="cancelledLesson"),
+                       self.lesson(3), dict(self.lesson(4), type="cancelledLesson"))
+        coordinator = self.coordinator_for({1: api}, [{"id": 5, "_institution_id": 1}])
+        data = (await self.refresh(coordinator, datetime(2999, 1, 1, 9, 15)))["students"][5]
+        self.assertEqual([row["type"] for row in data["today_lessons"]],
+                         ["regularLesson", "cancelledLesson", "regularLesson", "cancelledLesson"])
+        self.assertEqual(schedule_sensors.get_current_lesson_state(data), "No current lesson")
+        self.assertEqual(schedule_sensors.get_next_lesson_state(data), "Fach 3 at 10:00")
+
+    async def test_extending_a_school_day_does_not_report_the_new_gap_as_an_added_lesson(self):
+        grid = self.grid((1, "08:00:00", "08:45:00"), (2, "09:00:00", "09:45:00"),
+                         (3, "10:00:00", "10:45:00"))
+        api = self.api(grid, self.lesson(1))
+        coordinator = self.coordinator_for({1: api}, [{"id": 5, "_institution_id": 1}])
+        await self.refresh(coordinator, self.T1)
+
+        api.get_schedule.return_value = {"lessons": [self.lesson(1), self.lesson(3)]}
+        data = (await self.refresh(coordinator, self.T2))["students"][5]
+        self.assertEqual(len(data["today_lessons"]), 3)
+        self.assertEqual([(row["type"], row["class_hour"]) for row in data["changes_detected"]["changes"]],
+                         [("added", 3)])
 
 
 if __name__ == "__main__":
