@@ -21,6 +21,13 @@
           "schedule_highlight": "Выделять изменения расписания (использовать эмодзи)",
           "schedule_hide_cancelled_no_highlight": "Скрыть отмены при выключенном выделении"
         }
+      },
+      "reauth_confirm": {
+        "title": "Повторная аутентификация Schulmanager Online",
+        "description": "Schulmanager Online отклонил сохраненный пароль для {email}. Введите текущий пароль, чтобы продолжить.",
+        "data": {
+          "password": "Пароль"
+        }
       }
     },
     "error": {
@@ -30,7 +37,8 @@
       "unknown": "Произошла неожиданная ошибка"
     },
     "abort": {
-      "already_configured": "Учетная запись уже настроена"
+      "already_configured": "Учетная запись уже настроена",
+      "reauth_successful": "Пароль успешно обновлен"
     }
   },
   "options": {

@@ -21,6 +21,13 @@
           "schedule_highlight": "Markera schemaändringar (använd emojis)",
           "schedule_hide_cancelled_no_highlight": "Dölj inställda lektioner när markering är av"
         }
+      },
+      "reauth_confirm": {
+        "title": "Autentisera Schulmanager Online igen",
+        "description": "Schulmanager Online avvisade det sparade lösenordet för {email}. Ange det aktuella lösenordet för att fortsätta.",
+        "data": {
+          "password": "Lösenord"
+        }
       }
     },
     "error": {
@@ -30,7 +37,8 @@
       "unknown": "Oväntat fel inträffade"
     },
     "abort": {
-      "already_configured": "Kontot är redan konfigurerat"
+      "already_configured": "Kontot är redan konfigurerat",
+      "reauth_successful": "Lösenordet har uppdaterats"
     }
   },
   "options": {

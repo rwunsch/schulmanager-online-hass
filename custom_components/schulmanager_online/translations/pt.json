@@ -21,6 +21,13 @@
           "schedule_highlight": "Destacar mudanças no horário (usar emojis)",
           "schedule_hide_cancelled_no_highlight": "Ocultar cancelamentos quando destaque desativado"
         }
+      },
+      "reauth_confirm": {
+        "title": "Autenticar novamente o Schulmanager Online",
+        "description": "O Schulmanager Online rejeitou a senha salva para {email}. Digite a senha atual para continuar.",
+        "data": {
+          "password": "Senha"
+        }
       }
     },
     "error": {
@@ -30,7 +37,8 @@
       "unknown": "Erro inesperado ocorreu"
     },
     "abort": {
-      "already_configured": "Conta já está configurada"
+      "already_configured": "Conta já está configurada",
+      "reauth_successful": "Senha atualizada com sucesso"
     }
   },
   "options": {
