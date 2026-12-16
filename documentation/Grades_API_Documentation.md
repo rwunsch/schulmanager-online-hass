@@ -126,6 +126,17 @@ What follows:
 * What `classbook/get-homework` and the grade call answer for an account whose school has booked and released them. Only such an account can show that the sequence returns real grades and homework.
 * Whether a school with `gradesAreVisibleForParents` off but `finalGradesAreVisibleForParents` on returns only final grades. The integration handles both lists independently.
 
+## Smallest read-only acceptance test with a real account
+
+Use an account whose school has booked the grades module and released it for parents (the web client shows "Noten"). Nothing is changed and no raw data needs to leave the machine.
+
+1. Install this version, enable "Include grades" and let one refresh run.
+2. Open the integration's diagnostics (or the `source_status` attribute of a grade sensor) and read only the entry for `grades`: `status`, `last_error` and `last_api_status`.
+3. Expected: `status: ok`, an empty `last_error` and no `last_api_status`. A grade sensor then has a value (or a valid empty list if the school has entered no grades yet).
+4. If `status` is not `ok`, note only `last_error` and `last_api_status` (for example `403` for a module the school has not booked or released) and report those numbers.
+
+Optionally compare the number of grades in the "Noten" view of the web client with `total_numeric_grades` of the overall average sensor. The two can differ: only "Noten 1 bis 6" counts there, not points, annotations or final grades.
+
 ## Remarks on third-party descriptions
 
 Several community projects and notes describe `grades/get-grades`. This endpoint does not exist in the current web client and answers `404` (checked in the web client and with a logged-in account), so descriptions of it are unreliable. `403` meaning "module not booked or role not allowed" and `500` for a hidden classbook view are consistent with the observations above; `500` as a plain parameter error is not, because the web client's own parameters produce it. A note that `schedules/*` is blocked for parents does not match this integration, which reads the timetable through it.
