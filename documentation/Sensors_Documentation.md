@@ -157,7 +157,7 @@ Homework attributes are under `homework`; exam entries are under `exams` and
 contain subject, title, date, time, period, type and available room/teacher/comment
 fields. Upcoming exam entries include relative-day information and identify the
 next exam. Grade sensors provide an overall mean and per-subject means for the
-numeric grades the integration can parse; they are experimental and created
+numeric grades of the "Noten 1 bis 6" scale (points and annotations are left out); they are experimental and created
 from subjects available at setup.
 
 Fetching letters is an option, but the currently loaded platforms are sensor and

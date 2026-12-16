@@ -5,13 +5,21 @@ import asyncio
 import base64
 import logging
 import re
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any, Dict, List, Optional
 
 import aiohttp
 
 from .const import API_BASE_URL, CALLS_URL, LOGIN_URL
 from .bundle import BundleDetectionError, detect_bundle_version
+from .grades_utils import (
+    build_grades_payload,
+    final_grade_types,
+    normalize_periods,
+    periods_for_student,
+    request_window,
+    tendency_from_settings,
+)
 from .response_utils import extract_items
 
 _LOGGER = logging.getLogger(__name__)
@@ -19,6 +27,10 @@ _LOGGER = logging.getLogger(__name__)
 RETRYABLE_LOGIN_STATUSES = frozenset({408, 429, 500, 502, 503, 504})
 RELOGIN_MIN_TOKEN_AGE = timedelta(seconds=60)
 FORBIDDEN_CONFIRMED_WINDOW = timedelta(hours=1)
+# Lists the grading-information answer always contains (the web client reads them unguarded).
+GRADING_INFORMATION_LISTS = ("courses", "indiviualGrades", "gradingEvents", "finalGrades")
+# UI state the web client reports with its model requests on a student's grade page.
+GRADES_UI_STATE = "main.modules.grades.student"
 
 
 def valid_api_status(value: Any) -> Optional[int]:
@@ -401,12 +413,11 @@ class SchulmanagerAPI:
         raise SchulmanagerAPIError("API retry budget exhausted")
 
     @staticmethod
-    def _unwrap_result(response: Any, index: int, label: str, *keys: str) -> Dict[str, Any]:
-        """Return one validated result envelope or raise a typed, content-free error.
+    def _result_item(response: Any, index: int, label: str) -> Dict[str, Any]:
+        """Return one result envelope whose own status is 200, else a typed, content-free error.
 
-        Separates a failed module (non-200 status), a missing result and an
-        invalid payload from a valid empty answer (status 200 with an empty
-        list), which callers must treat as the new, authoritative content.
+        The status of this module's own result decides, whatever the outer HTTP
+        answer was; an invalid or missing one is not taken over.
         """
         results = response.get("results") if isinstance(response, dict) else None
         if not isinstance(results, list) or len(results) <= index:
@@ -417,8 +428,6 @@ class SchulmanagerAPI:
         status = item.get("status")
         valid = valid_api_status(status)
         safe = valid if valid is not None else "invalid"
-        # The status of this module's own result decides, whatever the outer
-        # HTTP answer was; an invalid or missing one is not taken over.
         if status in (401, 403):
             raise SchulmanagerAPIError(
                 f"{label}: access denied (HTTP {safe})", reason="access_denied", api_status=valid
@@ -427,10 +436,37 @@ class SchulmanagerAPI:
             raise SchulmanagerAPIError(
                 f"{label}: module status {safe}", reason="module_error", api_status=valid
             )
+        return item
+
+    @classmethod
+    def _unwrap_result(cls, response: Any, index: int, label: str, *keys: str) -> Dict[str, Any]:
+        """Return one validated result envelope or raise a typed, content-free error.
+
+        Separates a failed module (non-200 status), a missing result and an
+        invalid payload from a valid empty answer (status 200 with an empty
+        list), which callers must treat as the new, authoritative content.
+        """
+        item = cls._result_item(response, index, label)
         # Known shapes: data as list, data as {key: list}, or the list under a top-level key.
         if not any(extract_items(item, key) is not None for key in (keys or (None,))):
             raise SchulmanagerAPIError(f"{label}: invalid payload", reason="invalid_response")
         return item
+
+    @classmethod
+    def _result_data(cls, response: Any, index: int, label: str, kind: type) -> Any:
+        """The ``data`` of a successful result, which must be of the given type."""
+        data = cls._result_item(response, index, label).get("data")
+        # Model requests ("poqa") may wrap their answer in a second status/data envelope.
+        if isinstance(data, dict) and "data" in data and type(data.get("status")) is int:
+            if data["status"] != 200:
+                raise SchulmanagerAPIError(
+                    f"{label}: module status {valid_api_status(data['status']) or 'invalid'}",
+                    reason="module_error", api_status=data["status"],
+                )
+            data = data["data"]
+        if not isinstance(data, kind):
+            raise SchulmanagerAPIError(f"{label}: invalid payload", reason="invalid_response")
+        return data
 
     async def get_students(self) -> List[Dict[str, Any]]:
         """Get list of students (children) from user data."""
@@ -637,30 +673,78 @@ class SchulmanagerAPI:
                 f"Failed to get homework (legacy) ({reason})", reason=reason
             ) from None
 
-    async def get_grades(self, student_id: int) -> Dict[str, Any]:
-        """Get grades for a student."""
-        # NOTE: previously used the legacy {"method", "data"} request shape,
-        # which the backend appears to have dropped (every other endpoint has
-        # migrated to moduleName/endpointName/parameters). Aligned with the
-        # same convention used by get_homework/get_exams; not yet verified
-        # against a live account since grades is an opt-in feature.
-        requests = [
-            {
-                "moduleName": "grades",
-                "endpointName": "get-grades",
-                "parameters": {"student": {"id": student_id}}
-            }
-        ]
+    async def get_grades(self, student_id: int, today: Optional[date] = None) -> Dict[str, Any]:
+        """Get a student's grades the way the web client's grade view does.
 
+        The web client has no ``get-grades`` call. It asks for the school's
+        current term and its grading periods, picks the period for the student
+        by grade level and branch, and then requests
+        ``grades/get-grading-information-for-student`` for that term and period.
+        Subject names and the student's grade level and branch come from model
+        requests of the same web client. Every step must answer with status 200;
+        any failure keeps the caller's last valid grades.
+        """
+        today = today or datetime.now().date()
         try:
-            response = await self._make_api_call(requests)
-            grades_data = self._unwrap_result(response, 0, "grades", "grades")
-            grades = grades_data.get("grades", grades_data.get("data", []))
-            
-            _LOGGER.debug("Found %d grades", len(grades))
-            
+            response = await self._make_api_call([
+                {"moduleName": "main", "endpointName": "get-current-term"},
+            ])
+            term = self._result_data(response, 0, "grades: term", dict)
+            term_id = term.get("id")
+            if type(term_id) is not int:
+                raise SchulmanagerAPIError("grades: term without id", reason="invalid_response")
+
+            response = await self._make_api_call([
+                {"moduleName": "grades", "endpointName": "get-grading-periods-for-term",
+                 "parameters": {"termId": term_id}},
+                self._model_request(
+                    "main/student", "findByPk",
+                    [student_id, {"attributes": ["gradeLevel", "branchId"]}],
+                ),
+                self._model_request(
+                    "main/subject", "findAll",
+                    [{"attributes": ["id", "name", "abbreviation", "orderIndex", "officialKey"]}],
+                ),
+                {"moduleName": "main", "endpointName": "get-grading-system-settings-of-term",
+                 "parameters": {"termId": term_id}},
+            ])
+            periods = normalize_periods(self._result_data(response, 0, "grades: periods", list))
+            student = self._result_data(response, 1, "grades: student", dict)
+            subjects = self._result_data(response, 2, "grades: subjects", list)
+            settings = self._result_data(response, 3, "grades: scale settings", list)
+
+            student_periods = periods_for_student(
+                periods, student.get("gradeLevel"), student.get("branchId")
+            )
+            period_type, start, end, span = request_window(student_periods, today)
+
+            response = await self._make_api_call([{
+                "moduleName": "grades",
+                "endpointName": "get-grading-information-for-student",
+                "parameters": {
+                    "studentId": student_id,
+                    "termId": term_id,
+                    "start": start.isoformat(),
+                    "end": end.isoformat(),
+                    "gradingPeriodType": period_type,
+                },
+            }])
+            info = self._result_data(response, 0, "grades", dict)
+            if not all(isinstance(info.get(key), list) for key in GRADING_INFORMATION_LISTS):
+                raise SchulmanagerAPIError("grades: invalid payload", reason="invalid_response")
+
+            grades_data = build_grades_payload(
+                info,
+                student_id=student_id,
+                subjects=subjects,
+                period_type=period_type,
+                span=span,
+                final_types=final_grade_types(student_periods, period_type),
+                tendency=tendency_from_settings(settings),
+            )
+            _LOGGER.debug("Found %d grades", len(grades_data["grades"]))
             return grades_data
-            
+
         except SchulmanagerAPIError:
             raise
         except Exception as err:
@@ -668,6 +752,18 @@ class SchulmanagerAPI:
             raise SchulmanagerAPIError(
                 f"Failed to get grades ({reason})", reason=reason
             ) from None
+
+    @staticmethod
+    def _model_request(model: str, action: str, parameters: List[Any]) -> Dict[str, Any]:
+        """A model query ("poqa") exactly as the web client sends it from the grade view."""
+        return {
+            "moduleName": "grades",
+            "endpointName": "poqa",
+            "parameters": {
+                "action": {"model": model, "action": action, "parameters": parameters},
+                "uiState": GRADES_UI_STATE,
+            },
+        }
 
     async def get_exams(self, student_id: int, start_date: datetime.date, end_date: datetime.date) -> Dict[str, Any]:
         """Get exams/tests for a student in a date range."""

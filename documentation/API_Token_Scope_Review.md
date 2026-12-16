@@ -194,14 +194,9 @@ async def get_homework(self, student_id: int):
 
 #### Grades API
 ```python
-# api.py Lines 639-664
-async def get_grades(self, student_id: int):
-    requests = [{
-        "method": "grades/get-grades",
-        "data": {"studentId": student_id}
-    }]
-    
-    response = await self._make_api_call(requests)  # Uses self.token
+# api.py: get_grades(student_id, today)
+# Several requests in up to three HTTP calls, all through self._make_api_call
+# (term, grading periods, student, subjects, scale settings, then the grades).
 ```
 
 **Token Validation:**
