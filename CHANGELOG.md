@@ -1,9 +1,10 @@
 # Changelog
 
-## Unreleased
+## 1.4.4
 
-- Retrieve grades the way the Schulmanager web client does. The integration called `grades/get-grades`, which the web client does not have. It now asks for the school's current term and grading periods, selects the period for the student by grade level and branch, and requests `get-grading-information-for-student`. Individual grades, grades from tests and exams, and final grades are mapped to their courses and subjects. Grading systems are kept apart: only "Noten 1 bis 6" enters the existing averages, with the school's tendency setting; points and annotations do not. Only grades within the selected period are kept, and a malformed course, grade or test row is skipped on its own instead of discarding the valid grades. Entity IDs, attribute names and options are unchanged, and averages stay unweighted. See [Grades and homework](documentation/Grades_API_Documentation.md).
-- Homework: the request already matched the web client, so it is unchanged. A nested `500` stays a module error with its status; no release state is inferred from it, and the source keeps being queried. The new documentation lists what is still open.
+- Fetch grades the way the Schulmanager web client does. The integration called `grades/get-grades`, which the web client does not have, so grades never loaded. It now asks for the school's current term and grading periods, selects the period for the student by grade level and branch, and requests the grading information for that student. Individual grades, grades from tests and exams, and final grades are mapped to their courses and subjects. Only grades within the selected period are kept, and a malformed course, grade or test row is skipped on its own instead of discarding the valid grades. (#20)
+- Keep the grade sensors as they are: entity IDs, attribute names and options are unchanged, and averages stay simple and unweighted. Only the grading system "Noten 1 bis 6" enters them, with the school's tendency setting; points, annotations such as "n. b." and final grades do not. (#20)
+- In a test with one parent account at a school where the grades module was inactive, the grades request returned a nested `403`. The integration reports this as `access_denied` with `last_api_status: 403` in `source_status`, and the other sources keep refreshing. A nested `500` from the homework request is reported as a module error. See [Grades and homework](documentation/Grades_API_Documentation.md). (#20)
 
 ## 1.4.3
 
