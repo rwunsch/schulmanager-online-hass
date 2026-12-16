@@ -23,8 +23,8 @@ from .response_utils import homework_subject, homework_text, items_or_empty
 from .free_hours_utils import (
     add_free_hours_to_schedule,
     find_period_times,
-    format_minutes_to_time,
-    parse_time_to_minutes,
+    is_active_lesson,
+    is_free_hour,
 )
 from .student_utils import get_api_for_student
 
@@ -700,6 +700,8 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
         now = _now_local()
         
         for lesson in lessons:
+            if not is_active_lesson(lesson):
+                continue
             lesson_datetime = self._parse_lesson_datetime(lesson)
             if lesson_datetime and lesson_datetime > now:
                 return lesson
@@ -832,6 +834,8 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
         now = _now_local()
         
         for lesson in lessons:
+            if not is_active_lesson(lesson):
+                continue
             lesson_start = self._parse_lesson_datetime(lesson)
             lesson_end = self._parse_lesson_end_datetime(lesson)
             
@@ -890,20 +894,13 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
         return week_lessons
 
     def _get_next_school_day_lessons(self, lessons: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-        """Get lessons for the next school day (skipping weekends)."""
-        now = _now_local()
-        current_date = now.date()
-        
-        # Find next school day (Monday-Friday)
-        for days_ahead in range(1, 8):  # Check up to 7 days ahead
-            check_date = current_date + timedelta(days=days_ahead)
-            # Skip weekends (Saturday=5, Sunday=6)
-            if check_date.weekday() < 5:
-                date_str = check_date.isoformat()
-                day_lessons = [lesson for lesson in lessons if lesson.get("date") == date_str]
-                if day_lessons:  # Only return if there are actually lessons
-                    return day_lessons
-        
+        """Find the next day with an active lesson or event within seven days."""
+        today = _now_local().date()
+        for days_ahead in range(1, 8):
+            date_str = (today + timedelta(days=days_ahead)).isoformat()
+            day_lessons = [lesson for lesson in lessons if lesson.get("date") == date_str]
+            if any(is_active_lesson(lesson) for lesson in day_lessons):
+                return day_lessons
         return []
 
     def _detect_changes(self, student_id: int, current_schedule: List[Dict[str, Any]]) -> Dict[str, Any]:
@@ -922,11 +919,15 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
         # Create lookup dictionaries for easier comparison
         previous_lookup = {}
         for lesson in previous_schedule:
+            if is_free_hour(lesson):
+                continue
             key = f"{lesson.get('date', '')}_{lesson.get('class_hour_number', '')}"
             previous_lookup[key] = lesson
         
         current_lookup = {}
         for lesson in current_schedule:
+            if is_free_hour(lesson):
+                continue
             key = f"{lesson.get('date', '')}_{lesson.get('class_hour_number', '')}"
             current_lookup[key] = lesson
         
