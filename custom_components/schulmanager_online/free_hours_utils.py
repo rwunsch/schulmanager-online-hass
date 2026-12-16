@@ -7,6 +7,48 @@ from typing import Any, Dict, List, Optional, Set
 
 _LOGGER = logging.getLogger(__name__)
 
+# Built-in period times. Only the fallback for an hour the school's class hours
+# (the authoritative grid from the API) do not provide, or provide without a value.
+DEFAULT_PERIOD_TIMES: Dict[int, tuple[str, str]] = {
+    1: ("08:00:00", "08:45:00"),
+    2: ("08:48:00", "09:33:00"),
+    3: ("09:53:00", "10:38:00"),
+    4: ("10:43:00", "11:28:00"),
+    5: ("11:38:00", "12:23:00"),
+    6: ("12:28:00", "13:13:00"),
+    7: ("14:08:00", "14:53:00"),
+    8: ("14:58:00", "15:43:00"),
+    9: ("15:48:00", "16:33:00"),
+    10: ("16:38:00", "17:23:00"),
+    11: ("17:28:00", "18:13:00"),
+}
+_FALLBACK_PERIOD_TIMES = ("08:00:00", "08:45:00")
+
+
+def resolve_period_times(
+    period_num: Any, class_hour: Optional[Dict[str, Any]] = None
+) -> tuple[str, str]:
+    """Start and end time of a period: the school's class hour first, then the built-in table.
+
+    Each value is resolved on its own, so a class hour that only has "until" still
+    gets its start from the built-in table.
+    """
+    try:
+        default_start, default_end = DEFAULT_PERIOD_TIMES.get(int(period_num), _FALLBACK_PERIOD_TIMES)
+    except (ValueError, TypeError):
+        default_start, default_end = _FALLBACK_PERIOD_TIMES
+    class_hour = class_hour if isinstance(class_hour, dict) else {}
+    return class_hour.get("from") or default_start, class_hour.get("until") or default_end
+
+
+def find_period_times(class_hours: Any, period_num: Any) -> tuple[str, str]:
+    """Times of one period from a school's class hours, with the built-in table as fallback."""
+    if isinstance(class_hours, list):
+        for class_hour in class_hours:
+            if isinstance(class_hour, dict) and str(class_hour.get("number", "")) == str(period_num):
+                return resolve_period_times(period_num, class_hour)
+    return resolve_period_times(period_num)
+
 
 def is_free_hour(lesson: Dict[str, Any]) -> bool:
     """Check if a lesson is a free hour."""
@@ -80,16 +122,13 @@ def get_available_periods_from_class_hours(
     available_periods = set()
     period_times = {}  # period_number -> (start_time, end_time)
     
-    for class_hour in class_hours:
+    for class_hour in class_hours if isinstance(class_hours, list) else []:
         try:
             period_num = int(class_hour.get("number", 0))
-            if 1 <= period_num <= 12:  # Reasonable period range
+            if 1 <= period_num <= 12 and period_num not in period_times:  # Reasonable period range
                 available_periods.add(period_num)
-                period_times[period_num] = (
-                    class_hour.get("from", "08:00:00"),
-                    class_hour.get("until", "08:45:00")
-                )
-        except (ValueError, TypeError):
+                period_times[period_num] = resolve_period_times(period_num, class_hour)
+        except (ValueError, TypeError, AttributeError):
             continue
     
     return available_periods, period_times
@@ -153,7 +192,7 @@ def add_free_hours_to_schedule(
         # Add free hours for unoccupied periods
         for period_num in available_periods:
             if period_num not in occupied_periods:
-                start_time, end_time = period_times.get(period_num, ("08:00:00", "08:45:00"))
+                start_time, end_time = period_times[period_num]
                 free_hour = create_free_hour_lesson(date_str, period_num, start_time, end_time)
                 all_lessons_with_free.append(free_hour)
         

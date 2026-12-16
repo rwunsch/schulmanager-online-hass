@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Declare the Home Assistant category “Productivity & information” in the manifest, and update the CI workflows to `actions/checkout@v7`.
+- Fix wrong lesson times right after Home Assistant starts. Lessons without times of their own now take them from the class hours of their own school in the running refresh, instead of the built-in table (first refresh) or the previous refresh's data, which with several schools could belong to another school. Free hours use the same school grid, and a failed class-hours request keeps the last valid grid of that school. Times given by the API are kept; only missing start or end times are filled in, and the built-in table remains the fallback for hours the grid does not provide.
 
 ## 1.4.0
 

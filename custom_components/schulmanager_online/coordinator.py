@@ -20,7 +20,12 @@ from .api import (
 )
 from .const import DEFAULT_LOOKAHEAD_WEEKS, DOMAIN, UPDATE_INTERVAL
 from .response_utils import homework_subject, homework_text, items_or_empty
-from .free_hours_utils import add_free_hours_to_schedule, parse_time_to_minutes, format_minutes_to_time
+from .free_hours_utils import (
+    add_free_hours_to_schedule,
+    find_period_times,
+    format_minutes_to_time,
+    parse_time_to_minutes,
+)
 from .student_utils import get_api_for_student
 
 _LOGGER = logging.getLogger(__name__)
@@ -198,20 +203,27 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
                                     "class_hours", institution_id, failure_reason(e)
                                 )
                             class_hours_by_institution[institution_id] = hours
+                    # The grid of this student's own school, from this refresh (or its last
+                    # valid one). Lesson times and free hours below both use exactly this
+                    # grid; neither reads the previous refresh's data or another school's.
                     if institution_id in class_hours_by_institution:
-                        data["class_hours"] = class_hours_by_institution[institution_id]
+                        class_hours = class_hours_by_institution[institution_id]
+                        data["class_hours"] = class_hours
                     elif institution_id in self._last_class_hours:
-                        data["class_hours"] = copy.deepcopy(self._last_class_hours[institution_id])
+                        class_hours = copy.deepcopy(self._last_class_hours[institution_id])
+                        data["class_hours"] = class_hours
+                    else:
+                        class_hours = []
 
                     if schedule_error is not None:
                         raise schedule_error
 
                     # Process regular schedule data
-                    processed_schedule = self._process_schedule_data(schedule_data)
+                    processed_schedule = self._process_schedule_data(schedule_data, class_hours)
 
                     # Add free hours using centralized utility
                     processed_schedule = add_free_hours_to_schedule(
-                        processed_schedule, data.get("class_hours", []), start_date, end_date
+                        processed_schedule, class_hours, start_date, end_date
                     )
 
                     student_data = self._build_student_data(student, processed_schedule, "loaded", "")
@@ -476,8 +488,14 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
                 student_data["_last_error"] = last_error
         return data
 
-    def _process_schedule_data(self, schedule_data: Dict[str, Any]) -> List[Dict[str, Any]]:
-        """Process and normalize schedule data."""
+    def _process_schedule_data(
+        self, schedule_data: Dict[str, Any], class_hours: Optional[List[Dict[str, Any]]] = None
+    ) -> List[Dict[str, Any]]:
+        """Process and normalize schedule data.
+
+        class_hours is the grid of the school this schedule belongs to; lessons
+        without times get theirs from it.
+        """
         if not isinstance(schedule_data, dict):
             return []
 
@@ -490,7 +508,7 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
         for lesson in lessons:
             if not isinstance(lesson, dict):
                 continue
-            processed_lesson = self._process_lesson(lesson)
+            processed_lesson = self._process_lesson(lesson, class_hours)
             if processed_lesson:
                 processed_lessons.append(processed_lesson)
         
@@ -498,11 +516,13 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
         processed_lessons.sort(key=lambda x: (x.get("date") or "", x.get("start_time") or ""))
         
         # Post-process to assign correct hour numbers by date
-        processed_lessons = self._assign_correct_hour_numbers(processed_lessons)
+        processed_lessons = self._assign_correct_hour_numbers(processed_lessons, class_hours)
         
         return processed_lessons
 
-    def _process_lesson(self, lesson: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    def _process_lesson(
+        self, lesson: Dict[str, Any], class_hours: Optional[List[Dict[str, Any]]] = None
+    ) -> Optional[Dict[str, Any]]:
         """Process a single lesson."""
         try:
             if not isinstance(lesson, dict):
@@ -589,7 +609,7 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
                 processed["original_comment"] = original_comment
             
             # If class_hour_number or times are missing, calculate them
-            processed = self._enhance_lesson_with_calculated_times(processed)
+            processed = self._enhance_lesson_with_calculated_times(processed, class_hours)
             
             # Handle teacher information
             teachers = processed["teachers"]
@@ -744,26 +764,20 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
         """Get all students."""
         return self.students
 
-    def _enhance_lesson_with_calculated_times(self, lesson: Dict[str, Any]) -> Dict[str, Any]:
-        """Enhance lesson with calculated times and hour numbers if missing."""
-        # If we already have complete data, return as-is
-        if (lesson.get("class_hour_number") and 
-            lesson.get("start_time") and 
-            lesson.get("end_time")):
-            return lesson
-            
-        # If class_hour_number is missing, leave it as None (like AGs, special events)
-        # These lessons will use their actual start_time and end_time directly
-        
-        # Only calculate times if we have a class_hour_number but missing times
-        if lesson.get("class_hour_number") and (not lesson.get("start_time") or not lesson.get("end_time")):
-            hour_number = lesson.get("class_hour_number")
-            start_time, end_time = self._calculate_times_for_hour(hour_number)
-            lesson["start_time"] = start_time
-            lesson["end_time"] = end_time
-        
-        # For lessons without class_hour_number (AGs, etc.), keep original times from API
-            
+    def _enhance_lesson_with_calculated_times(
+        self, lesson: Dict[str, Any], class_hours: Optional[List[Dict[str, Any]]] = None
+    ) -> Dict[str, Any]:
+        """Fill in missing start/end times from the school's class hours.
+
+        Times the API gave explicitly are kept; only missing values are added.
+        Lessons without an hour number (AGs, special events) keep what the API gave.
+        """
+        hour_number = lesson.get("class_hour_number")
+        if hour_number and (not lesson.get("start_time") or not lesson.get("end_time")):
+            start_time, end_time = self._calculate_times_for_hour(hour_number, class_hours)
+            lesson["start_time"] = lesson.get("start_time") or start_time
+            lesson["end_time"] = lesson.get("end_time") or end_time
+
         return lesson
     
     def _get_lessons_for_date(self, date: str) -> List[Dict[str, Any]]:
@@ -779,8 +793,16 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
             
         return all_lessons
         
-    def _calculate_times_for_hour(self, hour_number) -> tuple[str, str]:
-        """Get start and end time for a given hour number from API class hours data."""
+    def _calculate_times_for_hour(
+        self, hour_number, class_hours: Optional[List[Dict[str, Any]]] = None
+    ) -> tuple[str, str]:
+        """Start and end time of an hour from the given school's class hours.
+
+        class_hours must be the grid of the school the lesson belongs to. It is
+        never taken from self.data, which still holds the previous refresh (empty
+        at startup) and, with several schools, the grid of whichever school came
+        last. Without a matching value the built-in table applies.
+        """
         try:
             # Convert hour_number to int if it's a string
             if isinstance(hour_number, str):
@@ -789,46 +811,20 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
                 hour_number = 1
         except (ValueError, TypeError):
             hour_number = 1
-        
-        # Get class hours from API data
-        if self.data and "class_hours" in self.data:
-            class_hours = self.data["class_hours"]
-            for class_hour in class_hours:
-                if str(class_hour.get("number", "")) == str(hour_number):
-                    start_time = class_hour.get("from", "08:00:00")
-                    end_time = class_hour.get("until", "08:45:00")
-                    return start_time, end_time
-        
-        # Fallback to default times if API data not available (should not happen)
-        default_times = {
-            "1": ("08:00:00", "08:45:00"),
-            "2": ("08:48:00", "09:33:00"),
-            "3": ("09:53:00", "10:38:00"),
-            "4": ("10:43:00", "11:28:00"),
-            "5": ("11:38:00", "12:23:00"),
-            "6": ("12:28:00", "13:13:00"),
-            "7": ("14:08:00", "14:53:00"),
-            "8": ("14:58:00", "15:43:00"),
-            "9": ("15:48:00", "16:33:00"),
-            "10": ("16:38:00", "17:23:00"),
-            "11": ("17:28:00", "18:13:00"),
-        }
-        return default_times.get(str(hour_number), ("08:00:00", "08:45:00"))
-        
-    def _assign_correct_hour_numbers(self, lessons: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-        """Ensure lessons have correct times based on their API-provided period numbers."""
+
+        return find_period_times(class_hours, hour_number)
+
+    def _assign_correct_hour_numbers(
+        self, lessons: List[Dict[str, Any]], class_hours: Optional[List[Dict[str, Any]]] = None
+    ) -> List[Dict[str, Any]]:
+        """Ensure lessons have times based on their API-provided period numbers."""
         # The API already provides correct class_hour_number in classHour.number
         # We should NOT reassign these numbers as they indicate the actual periods
-        # We just need to ensure times are correctly set from class hours data
-        
+        # We just need to ensure missing times are set from the school's class hours
+
         for lesson in lessons:
-            # Only update times if we have a valid class_hour_number from API
-            if lesson.get("class_hour_number") and not lesson.get("start_time"):
-                hour_number = lesson.get("class_hour_number")
-                start_time, end_time = self._calculate_times_for_hour(hour_number)
-                lesson["start_time"] = start_time
-                lesson["end_time"] = end_time
-        
+            self._enhance_lesson_with_calculated_times(lesson, class_hours)
+
         return lessons
 
     def _get_current_lesson(self, lessons: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
