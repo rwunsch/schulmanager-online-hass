@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Declare the Home Assistant category “Productivity & information” in the manifest, and update the CI workflows to `actions/checkout@v7`.
+
 ## 1.4.0
 
 - Replace the modified `LICENSE` text with the unchanged official Apache License 2.0 text, as the file's own title and appendix already declare, and add a `NOTICE` file with the original copyright line. GitHub and HACS can now identify the license.

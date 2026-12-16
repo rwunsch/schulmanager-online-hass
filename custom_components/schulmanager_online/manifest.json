@@ -1,6 +1,7 @@
 {
   "domain": "schulmanager_online",
   "name": "Schulmanager Online",
+  "categories": ["productivity_information"],
   "codeowners": ["@wunsch"],
   "config_flow": true,
   "dependencies": [],
