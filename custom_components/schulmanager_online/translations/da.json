@@ -21,6 +21,13 @@
           "schedule_highlight": "Fremhæv planændringer (brug emojis)",
           "schedule_hide_cancelled_no_highlight": "Skjul aflysninger når fremhævning er slået fra"
         }
+      },
+      "reauth_confirm": {
+        "title": "Log ind på Schulmanager Online igen",
+        "description": "Schulmanager Online har afvist den gemte adgangskode for {email}. Indtast den aktuelle adgangskode for at fortsætte.",
+        "data": {
+          "password": "Adgangskode"
+        }
       }
     },
     "error": {
@@ -30,7 +37,8 @@
       "unknown": "Uventet fejl opstod"
     },
     "abort": {
-      "already_configured": "Kontoen er allerede konfigureret"
+      "already_configured": "Kontoen er allerede konfigureret",
+      "reauth_successful": "Adgangskoden er opdateret"
     }
   },
   "options": {

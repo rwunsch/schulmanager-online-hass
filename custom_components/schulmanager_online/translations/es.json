@@ -21,6 +21,13 @@
           "schedule_highlight": "Destacar cambios en el horario (usar emojis)",
           "schedule_hide_cancelled_no_highlight": "Ocultar cancelaciones cuando el resaltado está desactivado"
         }
+      },
+      "reauth_confirm": {
+        "title": "Volver a autenticar Schulmanager Online",
+        "description": "Schulmanager Online rechazó la contraseña guardada para {email}. Ingrese la contraseña actual para continuar.",
+        "data": {
+          "password": "Contraseña"
+        }
       }
     },
     "error": {
@@ -30,7 +37,8 @@
       "unknown": "Error inesperado"
     },
     "abort": {
-      "already_configured": "La cuenta ya está configurada"
+      "already_configured": "La cuenta ya está configurada",
+      "reauth_successful": "Contraseña actualizada correctamente"
     }
   },
   "options": {

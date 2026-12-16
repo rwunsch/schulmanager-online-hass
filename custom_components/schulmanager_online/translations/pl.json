@@ -21,6 +21,13 @@
           "schedule_highlight": "Podświetl zmiany w planie (użyj emoji)",
           "schedule_hide_cancelled_no_highlight": "Ukryj odwołania gdy podświetlenie wyłączone"
         }
+      },
+      "reauth_confirm": {
+        "title": "Ponowne uwierzytelnienie Schulmanager Online",
+        "description": "Schulmanager Online odrzucił zapisane hasło dla {email}. Wprowadź aktualne hasło, aby kontynuować.",
+        "data": {
+          "password": "Hasło"
+        }
       }
     },
     "error": {
@@ -30,7 +37,8 @@
       "unknown": "Wystąpił nieoczekiwany błąd"
     },
     "abort": {
-      "already_configured": "Konto jest już skonfigurowane"
+      "already_configured": "Konto jest już skonfigurowane",
+      "reauth_successful": "Hasło zostało pomyślnie zaktualizowane"
     }
   },
   "options": {

@@ -21,6 +21,13 @@
           "schedule_highlight": "Roosterwijzigingen markeren (emoji's gebruiken)",
           "schedule_hide_cancelled_no_highlight": "Geannuleerde lessen verbergen wanneer markering uit staat"
         }
+      },
+      "reauth_confirm": {
+        "title": "Schulmanager Online opnieuw verifiëren",
+        "description": "Schulmanager Online heeft het opgeslagen wachtwoord voor {email} geweigerd. Voer het huidige wachtwoord in om door te gaan.",
+        "data": {
+          "password": "Wachtwoord"
+        }
       }
     },
     "error": {
@@ -30,7 +37,8 @@
       "unknown": "Onverwachte fout opgetreden"
     },
     "abort": {
-      "already_configured": "Account is al geconfigureerd"
+      "already_configured": "Account is al geconfigureerd",
+      "reauth_successful": "Wachtwoord succesvol bijgewerkt"
     }
   },
   "options": {
