@@ -73,8 +73,10 @@ class CalendarRegressionTest(unittest.TestCase):
     def setUp(self):
         self.coordinator = Mock()
         self.coordinator.config_entry.options = {}
+        # coordinator.data["class_hours"] is the grid of the school processed last, which
+        # may be another school's: the calendar must not read it.
         self.coordinator.data = {
-            "class_hours": [{"number": 2, "from": "09:10:00", "until": "09:55:00"}]
+            "class_hours": [{"number": 2, "from": "10:00:00", "until": "10:45:00"}]
         }
         self.calendar = self.module.SchulmanagerOnlineCalendar(
             self.coordinator, student_id=1, student_name="Test Student", calendar_type="schedule"
@@ -92,6 +94,7 @@ class CalendarRegressionTest(unittest.TestCase):
         result = {
             "date": "2026-10-22", "subject": "Mathematics", "room": "R101",
             "class_hour_number": 2, "classHour": {"number": 2},
+            "start_time": "09:10:00", "end_time": "09:55:00",       # as resolved by the coordinator
             "type": "regularLesson", "teachers": [{"name": "Test Teacher"}],
         }
         result.update(overrides)
@@ -137,7 +140,7 @@ class CalendarRegressionTest(unittest.TestCase):
                 )
                 if hour == "missing":
                     del lesson["class_hour_number"]
-                with patch.object(self.calendar, "_get_configurable_class_times") as times:
+                with patch.object(self.module, "resolve_period_times") as times:
                     events = self.events([lesson])
                     times.assert_not_called()
                 self.assertEqual(len(events), 1)
@@ -147,17 +150,34 @@ class CalendarRegressionTest(unittest.TestCase):
                 self.assertEqual(event.end, self.start.replace(hour=15, minute=42))
                 self.assertNotIn("Class Hour:", event.description)
 
-    def test_numbered_lessons_use_api_class_times(self):
+    def test_numbered_lessons_use_the_times_the_coordinator_resolved(self):
         for hour in (2, "2"):
             with self.subTest(hour=hour):
-                event = self.calendar._create_lesson_event(self.lesson(
-                    class_hour_number=hour, start_time="14:00:00", end_time="15:00:00"
-                ))
+                event = self.calendar._create_lesson_event(self.lesson(class_hour_number=hour))
                 self.assertIsNotNone(event)
+                # Not the shared grid in coordinator.data (10:00-10:45), which can belong to another school.
                 self.assertEqual(event.start, self.start.replace(hour=9, minute=10))
                 self.assertEqual(event.end, self.start.replace(hour=9, minute=55))
                 self.assertIn("Class Hour: 2", event.description)
                 self.assertIn("Teacher: Test Teacher", event.description)
+
+    def test_explicit_lesson_times_are_kept_for_numbered_lessons(self):
+        event = self.calendar._create_lesson_event(self.lesson(start_time="14:00:00", end_time="15:00:00"))
+        self.assertEqual(event.start, self.start.replace(hour=14))
+        self.assertEqual(event.end, self.start.replace(hour=15))
+        self.assertIn("Class Hour: 2", event.description)
+
+    def test_numbered_lesson_without_times_falls_back_to_the_built_in_table_not_the_shared_grid(self):
+        for missing in (("start_time", "end_time"), ("end_time",), ("start_time",)):
+            with self.subTest(missing=missing):
+                lesson = self.lesson()
+                for key in missing:
+                    del lesson[key]
+                event = self.calendar._create_lesson_event(lesson)
+                built_in = (self.start.replace(hour=8, minute=48), self.start.replace(hour=9, minute=33))
+                given = (self.start.replace(hour=9, minute=10), self.start.replace(hour=9, minute=55))
+                self.assertEqual(event.start, built_in[0] if "start_time" in missing else given[0])
+                self.assertEqual(event.end, built_in[1] if "end_time" in missing else given[1])
 
     def test_unnumbered_named_lesson_does_not_drop_event(self):
         event = self.calendar._create_lesson_event(self.lesson(

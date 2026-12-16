@@ -20,26 +20,16 @@ from .const import (
 from .coordinator import SchulmanagerDataUpdateCoordinator
 from .entity_utils import SchoolBoundEntityMixin
 from .response_utils import homework_subject, homework_text, items_or_empty
-from .free_hours_utils import is_free_hour, parse_time_to_minutes, format_minutes_to_time
+from .free_hours_utils import (
+    format_minutes_to_time,
+    is_free_hour,
+    parse_time_to_minutes,
+    resolve_period_times,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
 TIMEZONE = ZoneInfo("Europe/Berlin")
-
-# Default class times (estimates based on typical German school schedules)
-DEFAULT_CLASS_TIMES = {
-    "1": ("08:00", "08:45"),
-    "2": ("08:50", "09:35"),
-    "3": ("09:55", "10:40"),
-    "4": ("10:45", "11:30"),
-    "5": ("11:40", "12:25"),
-    "6": ("12:30", "13:15"),
-    "7": ("13:20", "14:05"),
-    "8": ("14:10", "14:55"),
-    "9": ("15:00", "15:45"),
-    "10": ("15:50", "16:35"),
-    "11": ("16:40", "17:25"),
-}
 
 async def async_setup_entry(
     hass: HomeAssistant,
@@ -421,7 +411,14 @@ class SchulmanagerOnlineCalendar(SchoolBoundEntityMixin, CoordinatorEntity, Cale
                 end_time_str = lesson.get("end_time", "08:45:00")[:5]      # Extract HH:MM
             else:
                 class_hour_number = str(class_hour_raw)
-                start_time_str, end_time_str = self._get_configurable_class_times(class_hour_number)
+                # The coordinator already resolved start and end from the class hours of
+                # this student's own school (and kept explicit API times). Never look the
+                # hour up in coordinator.data["class_hours"] here: that is the grid of
+                # whichever school was processed last. Only a lesson that arrives without
+                # a value gets the built-in time for its hour.
+                default_start, default_end = resolve_period_times(class_hour_raw)
+                start_time_str = (lesson.get("start_time") or default_start)[:5]
+                end_time_str = (lesson.get("end_time") or default_end)[:5]
             
             # Create datetime objects
             start_datetime = datetime.combine(
@@ -636,38 +633,3 @@ class SchulmanagerOnlineCalendar(SchoolBoundEntityMixin, CoordinatorEntity, Cale
         except Exception as e:
             _LOGGER.warning("Failed to create exam event (%s)", type(e).__name__)
             return None
-
-    def _get_configurable_class_times(self, class_hour_number: str) -> tuple[str, str]:
-        """Get class times from API data first, then fall back to calculated times."""
-        try:
-            # First priority: Use actual class hours from API data
-            if self.coordinator.data and "class_hours" in self.coordinator.data:
-                class_hours = self.coordinator.data["class_hours"]
-                for class_hour in class_hours:
-                    if str(class_hour.get("number", "")) == str(class_hour_number):
-                        start_time = class_hour.get("from", "08:00:00")
-                        end_time = class_hour.get("until", "08:45:00")
-                        # Convert from HH:MM:SS to HH:MM format for calendar
-                        return start_time[:5], end_time[:5]
-            
-            # Fallback to default times if API data not available (should not happen)
-            # These times match the API test results we saw
-            default_times = {
-                "1": ("08:00", "08:45"),
-                "2": ("08:48", "09:33"), 
-                "3": ("09:53", "10:38"),
-                "4": ("10:43", "11:28"),
-                "5": ("11:38", "12:23"),
-                "6": ("12:28", "13:13"),
-                "7": ("14:08", "14:53"),
-                "8": ("14:58", "15:43"),
-                "9": ("15:48", "16:33"),
-                "10": ("16:38", "17:23"),
-                "11": ("17:28", "18:13"),
-            }
-            return default_times.get(class_hour_number, ("08:00", "08:45"))
-            
-        except Exception as e:
-            _LOGGER.debug("Error calculating configurable class times (%s)", type(e).__name__)
-            # Fallback to default times
-            return DEFAULT_CLASS_TIMES.get(class_hour_number, ("08:00", "08:45"))
