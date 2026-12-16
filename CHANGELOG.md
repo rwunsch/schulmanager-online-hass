@@ -4,7 +4,7 @@
 
 - Fetch grades the way the Schulmanager web client does. The integration called `grades/get-grades`, which the web client does not have, so grades never loaded. It now asks for the school's current term and grading periods, selects the period for the student by grade level and branch, and requests the grading information for that student. Individual grades, grades from tests and exams, and final grades are mapped to their courses and subjects. Only grades within the selected period are kept, and a malformed course, grade or test row is skipped on its own instead of discarding the valid grades. (#20)
 - Keep the grade sensors as they are: entity IDs, attribute names and options are unchanged, and averages stay simple and unweighted. Only the grading system "Noten 1 bis 6" enters them, with the school's tendency setting; points, annotations such as "n. b." and final grades do not. (#20)
-- A school that has not booked or released the grades module still answers with a nested `403`, shown as `last_api_status` in `source_status`; the other sources keep refreshing. Homework is unchanged: its request already matched the web client, and a `500` stays a module error without an inferred release state. See [Grades and homework](documentation/Grades_API_Documentation.md). (#20)
+- In a test with one parent account at a school where the grades module was inactive, the grades request returned a nested `403`. The integration reports this as `access_denied` with `last_api_status: 403` in `source_status`, and the other sources keep refreshing. A nested `500` from the homework request is reported as a module error. See [Grades and homework](documentation/Grades_API_Documentation.md). (#20)
 
 ## 1.4.3
 
