@@ -607,7 +607,8 @@ class ResultValidationTests(unittest.IsolatedAsyncioTestCase):
         }
 
     async def test_valid_empty_answers_are_returned(self):
-        for name in ("homework", "grades", "exams", "classhours", "schedule"):
+        # Grades are a multi-step retrieval with their own tests (test_grades.py).
+        for name in ("homework", "exams", "classhours", "schedule"):
             with self.subTest(name=name):
                 client = self.client(Response(data={"results": [{"status": 200, "data": []}]}))
                 result = await self.calls(client)[name]()
@@ -620,7 +621,6 @@ class ResultValidationTests(unittest.IsolatedAsyncioTestCase):
         today = datetime.now().date()
         shapes = (
             ("homework", "homeworks", lambda c: c.get_homework(42)),
-            ("grades", "grades", lambda c: c.get_grades(42)),
             ("exams", "exams", lambda c: c.get_exams(42, today, today)),
         )
         for name, key, call in shapes:

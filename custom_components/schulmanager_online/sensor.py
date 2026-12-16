@@ -508,9 +508,30 @@ def _parse_german_grade(value: Any) -> float | None:
         except Exception:
             return None
     try:
-        return float(s)
+        return float(s.replace(",", "."))
     except Exception:
         return None
+
+
+def _grade_number(grade: Any) -> float | None:
+    """Value of one grade on the German 1-6 scale, or None when it has none.
+
+    Grades from the current API carry their grading system and a numeric value
+    that already includes the school's tendency setting. Only the 1-6 system
+    counts; points (0-15) and annotations are never mixed into a grade average.
+    Entries without that information keep the earlier text parsing.
+    """
+    if not isinstance(grade, dict):
+        return None
+    system = grade.get("grading_system")
+    if system is not None:
+        if system != 0:
+            return None
+        value = grade.get("numeric_value")
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return None
+        return float(value)
+    return _parse_german_grade(grade.get("value"))
 
 
 class GradeSubjectAverageSensor(SchoolBoundEntityMixin, CoordinatorEntity[SchulmanagerDataUpdateCoordinator], SensorEntity):
@@ -568,7 +589,7 @@ class GradeSubjectAverageSensor(SchoolBoundEntityMixin, CoordinatorEntity[Schulm
                 abbr = str(subj)
             if (abbr or "").strip() != self.subject_key:
                 continue
-            v = _parse_german_grade(g.get("value"))
+            v = _grade_number(g)
             if v is not None and 1.0 <= v <= 6.0:
                 values.append(v)
         if not values:
@@ -594,7 +615,7 @@ class GradeSubjectAverageSensor(SchoolBoundEntityMixin, CoordinatorEntity[Schulm
                 abbr = str(subj)
             if (abbr or "").strip() != self.subject_key:
                 continue
-            if _parse_german_grade(g.get("value")) is not None:
+            if _grade_number(g) is not None:
                 count += 1
         return {
             "subject": self.subject_name_full,
@@ -644,7 +665,7 @@ class GradesOverallAverageSensor(SchoolBoundEntityMixin, CoordinatorEntity[Schul
             items = grades_payload or []
         values: List[float] = []
         for g in items:
-            v = _parse_german_grade(g.get("value"))
+            v = _grade_number(g)
             if v is not None and 1.0 <= v <= 6.0:
                 values.append(v)
         if not values:
@@ -668,7 +689,7 @@ class GradesOverallAverageSensor(SchoolBoundEntityMixin, CoordinatorEntity[Schul
                 abbr = subj.get("abbreviation") or subj.get("shortName") or subj.get("name")
             else:
                 abbr = str(subj)
-            v = _parse_german_grade(g.get("value"))
+            v = _grade_number(g)
             if v is None or not (1.0 <= v <= 6.0):
                 continue
             subject_values.setdefault(abbr, []).append(v)

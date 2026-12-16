@@ -272,7 +272,7 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
                     if include_grades:
                         await self._update_module(
                             student_data, sources, cache_key, "grades", {"grades": []},
-                            lambda: student_api.get_grades(student_id),
+                            lambda: student_api.get_grades(student_id, today),
                         )
                     if include_exams:
                         # Extended range (8 weeks) for better coverage, including last week

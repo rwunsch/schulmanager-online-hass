@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Retrieve grades the way the Schulmanager web client does. The integration called `grades/get-grades`, which the web client does not have. It now asks for the school's current term and grading periods, selects the period for the student by grade level and branch, and requests `get-grading-information-for-student`. Individual grades, grades from tests and exams, and final grades are mapped to their courses and subjects. Grading systems are kept apart: only "Noten 1 bis 6" enters the existing averages, with the school's tendency setting; points and annotations do not. Only grades within the selected period are kept, and a malformed course, grade or test row is skipped on its own instead of discarding the valid grades. Entity IDs, attribute names and options are unchanged, and averages stay unweighted. See [Grades and homework](documentation/Grades_API_Documentation.md).
+- Homework: the request already matched the web client, so it is unchanged. A nested `500` stays a module error with its status; no release state is inferred from it, and the source keeps being queried. The new documentation lists what is still open.
+
 ## 1.4.3
 
 - Label the homework option “Include homework” (“Hausaufgaben einbeziehen” in German) in both setup and options. The switch controls the homework fetch for sensors and the calendar. Existing settings carry over. (#18)
