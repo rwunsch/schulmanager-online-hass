@@ -4,11 +4,11 @@
 [![HACS custom repository](https://img.shields.io/badge/HACS-Custom-orange.svg)](https://hacs.xyz/)
 [![License](https://img.shields.io/github/license/tkarle/schulmanager-online-hass)](LICENSE)
 
-A custom Home Assistant integration for [Schulmanager Online](https://login.schulmanager-online.de/). It provides timetable, change, homework and exam sensors, calendars, and a bundled Lovelace timetable card. Multiple students and accounts with access to multiple schools are supported.
+A custom Home Assistant integration for [Schulmanager Online](https://login.schulmanager-online.de/). It provides timetable, change, homework and exam sensors, calendars, and a bundled Lovelace timetable card. You can connect several accounts in one Home Assistant instance and monitor students from multiple schools.
 
 The extended school dashboard also supports **additional lessons (Zusatzunterricht), hiding individual periods, and replacing lessons with school events through a separate calendar**. These features use separately configured HA templates and dashboard cards. They are documented in the [dashboard extensions guide](documentation/Dashboard_Extensions.md); installing the integration alone does not install that dashboard.
 
-Version 1.3.2 restores login after the removal of Schulmanager's old salt endpoint. Existing accounts do not need to be configured again. See the [login fix notes](documentation/Login_Fix_2026-12.md).
+In v1.4.1, the timetable and calendar use each school's own lesson times from the first refresh. The update also completes the German setup label for letters and messages and adds nine reauthentication translations. See the [changelog](CHANGELOG.md#141) for details.
 
 Home Assistant **2026.10.0 or newer** is required for entry-scoped device registry APIs. Existing device/entity identifiers and calendar behavior are retained. See the [maintenance notes](documentation/Maintenance_2026-10.md) for bundle discovery, fallback policy and migration details.
 
@@ -22,6 +22,8 @@ Home Assistant **2026.10.0 or newer** is required for entry-scoped device regist
 
 | Feature | Provided by | Details |
 | --- | --- | --- |
+| Multiple accounts and schools | Integration | Add one integration entry per email address. A single login can also cover several schools. |
+| Localized setup and reauthentication | Integration | 11 languages, including the prompt to re-enter the current password |
 | Nine timetable sensors per student | Integration | Current/next lesson, today, tomorrow, next school day, both weeks, changes today, detected changes |
 | AGs and lessons without a period number | Integration | Actual start/end times are retained in calendar events |
 | Substitutions and original values | Integration | Subject, room, teacher and comment before/after values where supplied by the API |
@@ -30,7 +32,7 @@ Home Assistant **2026.10.0 or newer** is required for entry-scoped device regist
 | Manually hide or replace periods | Extended dashboard | Calendar description rules such as `Action: hide` or `Action: replace` |
 | Day/week plans, exam badges, end-of-school summaries | Extended dashboard | Combines timetable attributes, exams and calendar additions |
 | New homework and grade notifications | Integration + your automations | `schulmanager_homework_new` and `schulmanager_grade_new` events |
-| Last successful data after API failures | Integration | `data_status` and `last_error` expose freshness and errors |
+| Independent updates and cached data | Integration | A failed source keeps its last successful data while the other sources continue updating. See `source_status` for details. |
 
 The dashboard extensions are separate from the bundled experimental `schulmanager-schedule-card`. Their installation-specific dashboard YAML and helper sensors are not shipped as an automatically installed add-on. The guide explains the requirements and the calendar format used by the existing extension.
 
@@ -45,7 +47,7 @@ Each student gets sensors for:
 - Lessons this week and next week
 - Changes today and detected timetable changes
 
-Schedule sensors include structured `lessons` attributes with date, period, time, subject, room, teacher, lesson type, and substitution details where the API provides them. Subject names are also exposed as `subject_sanitized` for templates and voice announcements. API failures are marked with `data_status` and `last_error`; the integration keeps the last successful data when an update fails.
+Schedule sensors include structured `lessons` attributes with date, period, time, subject, room, teacher, lesson type, and substitution details where the API provides them. Subject names are also exposed as `subject_sanitized` for templates and voice announcements. Timetable, homework, exams and grades refresh independently. When a source fails, its last successful data stays available, and other sources can still update. The `source_status` attribute shows each source's status and last successful refresh. The `data_status` and `last_error` attributes summarize the overall state.
 
 Changed lessons can retain `original_subject`, `original_room`, `original_teacher` and `original_comment`. The **Changes Detected** sensor exposes field-level before/after values, including `subject_old`/`subject_new`, `room_old`/`room_new` and `teacher_old`/`teacher_new` when those fields changed. API-provided original values can be used on the first refresh, without needing a previous poll. See the [current sensor reference](documentation/Sensors_Documentation.md).
 
@@ -68,7 +70,7 @@ Its attributes include `total_lessons`, `scheduled_periods`, `event_periods`, `c
 
 ### Timetable calendars, AGs, and cancellations
 
-Numbered calendar lessons use the school's API class-hour grid when available, with estimated fallback times if it is missing. **Unnumbered AGs and special lessons use their actual supplied start/end times**. For example, an AG from 14:17 to 15:42 keeps that interval. A missing or empty subject falls back to `subject_name`, then `Lesson`; it no longer drops the calendar event.
+The timetable sensors and lesson calendars use each school's own class-hour grid from the first refresh. If a school's grid request fails, its last successful grid is used. Missing times fall back to built-in estimates when neither source provides a matching time. Explicit start and end times from Schulmanager are kept, including those for unnumbered AGs and special lessons. A missing or empty subject falls back to `subject_name`, then `Lesson`.
 
 Calendar entries include subject, period when present, room, teachers, lesson type and comment when available. With highlighting enabled, substitutions use `🔄` and cancellations use `❌ … (Cancelled)`. With highlighting disabled, substitutions use a plain title and visible cancellations use `X … (Cancelled)`.
 
@@ -99,7 +101,7 @@ The [dashboard extensions guide](documentation/Dashboard_Extensions.md) includes
 
 ### Lovelace timetable card
 
-The integration bundles `schulmanager-schedule-card`, with weekly matrix, weekly list, daily list, and compact views. Home Assistant copies it to `/local/` and registers it when the integration starts. The card is experimental and uses legacy entity-name discovery; if discovery fails, it can display generated sample data. Check actual sensor attributes before relying on its display. It does not implement the external-calendar `Action` rules. See the [bundled card reference](documentation/Custom_Card_Documentation.md).
+The integration bundles `schulmanager-schedule-card`, with weekly matrix, weekly list, daily list, and compact views. Home Assistant copies it to `/local/` and registers it when the integration starts. The card is experimental and uses legacy entity-name discovery. It shows an empty state or an entity status when timetable data is unavailable. Use the extended dashboard for external-calendar `Action` rules. See the [bundled card reference](documentation/Custom_Card_Documentation.md).
 
 The examples below use placeholder entity IDs. Select the actual IDs created for your student under **Settings → Devices & services → Schulmanager Online**.
 
@@ -118,7 +120,11 @@ Copy `custom_components/schulmanager_online` from a release into `<config>/custo
 
 ## Setup and options
 
-Sign in with the email address and password for your Schulmanager Online account. The integration discovers the students associated with the account. For accounts with access to more than one school, school information is discovered during setup.
+Sign in with the email address and password for your Schulmanager Online account. To connect another account with a different email address, use **Add integration** again. If one login already gives you access to several schools, setup discovers the schools and their students in a single entry.
+
+If two schools under one login return the same student ID and Home Assistant cannot determine which school owns it, the affected entities become unavailable. See [troubleshooting duplicate student IDs](documentation/Troubleshooting_Guide.md#entities-of-one-student-are-unavailable-same-student-id-at-two-schools).
+
+The setup, options and reauthentication dialogs are available in Danish, Dutch, English, French, German, Italian, Polish, Portuguese, Russian, Spanish and Swedish. The German setup labels the letters and messages option **Briefe/Nachrichten einbeziehen**.
 
 In the integration's **Configure** dialog, you can set:
 
@@ -224,9 +230,9 @@ The integration provides these `schulmanager_online` services:
 ## Troubleshooting
 
 1. Confirm the integration is loaded under **Settings → Devices & services** and that its student device has entities.
-2. Check **Developer tools → States** for each sensor's `data_status` and `last_error` attributes.
+2. Check **Developer tools → States** for each sensor's `data_status` and `last_error` attributes. Use `source_status` to see which data source failed and when it last updated.
 3. Use the `schulmanager_online.refresh` service to request an update.
-4. If authentication fails, check the account credentials and try `schulmanager_online.clear_cache`.
+4. If Schulmanager rejects the saved password, Home Assistant shows **Needs attention** on the affected account. Choose **Reconfigure** and enter the current password. The integration reloads the account and keeps its devices, entities and options. [Reauthentication troubleshooting](documentation/Troubleshooting_Guide.md#home-assistant-asks-to-re-authenticate)
 5. For detailed logs, add this to `configuration.yaml` and restart Home Assistant:
 
    ```yaml
@@ -241,6 +247,7 @@ Share only reviewed technical excerpts when opening an issue. See [Collecting de
 
 - [Issues](https://github.com/tkarle/schulmanager-online-hass/issues)
 - [Releases](https://github.com/tkarle/schulmanager-online-hass/releases)
+- [Changelog](CHANGELOG.md)
 - [Sensor attribute reference](documentation/Sensors_Documentation.md)
 - [Additional lessons, manual cancellations, and dashboard extensions](documentation/Dashboard_Extensions.md)
 - [Homework and grade events](documentation/Integration_Events.md)
@@ -248,6 +255,12 @@ Share only reviewed technical excerpts when opening an issue. See [Collecting de
 - [API troubleshooting](documentation/Schedule_API_Troubleshooting.md)
 
 This project is not affiliated with Schulmanager Online. Licensed under the [Apache License 2.0](LICENSE); see [NOTICE](NOTICE) for attribution.
+
+### Release process
+
+1. Prepare the version in the integration manifest and the matching section in `CHANGELOG.md` in a pull request.
+2. After merging, confirm that HACS, Hassfest and the offline tests pass on the release commit on `main`. Create and push the tag `vX.Y.Z` at that exact commit.
+3. Publish the GitHub release with the title **Schulmanager Online vX.Y.Z** and the notes from the matching changelog section at the tagged commit. With GitHub CLI, use `gh release create vX.Y.Z --verify-tag --title "Schulmanager Online vX.Y.Z" --notes-file release-notes.md`.
 
 ## Authors and acknowledgements
 
