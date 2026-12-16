@@ -1,10 +1,10 @@
 # Changelog
 
-## Unreleased
+## 1.4.3
 
-- Rename the German option "Hausaufgaben-Kalender einbeziehen" to "Hausaufgaben einbeziehen" in the setup and options dialogs, and align the English label and the other translations ("Include homework"). The switch controls the whole homework fetch, so the homework sensors and the homework calendar follow it. The option key, its default and stored settings are unchanged.
-- Show the numeric API status of a failed optional module as `last_api_status` in the additive `source_status` attribute, for example `500` or `503`. For `module_error` the status of the module's own result decides, even when the outer HTTP answer was 200. Only integers from 100 to 599 are taken over; with a missing or invalid status the error reason stays as before and the field is omitted. The field disappears after the next successful fetch. Requests, retries and error classification are unchanged, and a general `module_error` is not read as a missing permission.
-- Add the codes per module to the Home Assistant diagnostics export as aggregate counts (`coordinator.source_api_status_counts`), without student or school IDs, credentials, response content or free-text error messages.
+- Label the homework option “Include homework” (“Hausaufgaben einbeziehen” in German) in both setup and options. The switch controls the homework fetch for sensors and the calendar. Existing settings carry over. (#18)
+- Report a valid numeric API error code as `last_api_status` when a source fails and clear it after recovery. A module error can report its own code even when the enclosing request returns HTTP 200. Modules continue to refresh according to the configured options. (#18)
+- Include aggregate API status counts per source in Home Assistant diagnostics. The counts contain only source names, numeric codes and totals. (#18)
 
 ## 1.4.2
 
