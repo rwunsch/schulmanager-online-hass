@@ -24,7 +24,8 @@ DEFAULT_ATTEMPTS: Final = 3
 DEFAULT_BACKOFF_FACTOR: Final = 2
 
 # NOTE: Default timing values removed - API provides authoritative class hours
-# See coordinator.py _calculate_times_for_hour() for API-based time calculation
+# See coordinator.py _calculate_times_for_hour() for API-based time calculation;
+# free_hours_utils.DEFAULT_PERIOD_TIMES is only the fallback for hours the grid lacks.
 
 # Platforms
 PLATFORMS: Final = [Platform.SENSOR, Platform.CALENDAR, Platform.BUTTON, Platform.TODO]

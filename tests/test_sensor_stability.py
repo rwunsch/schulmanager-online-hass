@@ -603,5 +603,133 @@ class PartialUpdateTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(data["students"][5]["_data_status"], "loaded")
 
 
+class LessonTimesTest(unittest.IsolatedAsyncioTestCase):
+    """Lesson times and free hours come from the class hours of the student's own school."""
+
+    T1, T2, T3 = (datetime(2999, 1, 1, 8, 0), datetime(2999, 1, 1, 8, 15), datetime(2999, 1, 1, 8, 30))
+    DAY = "2999-01-01"
+
+    @classmethod
+    def setUpClass(cls):
+        _install_homeassistant_stubs()
+        cls.coordinator_module = importlib.import_module(f"{PACKAGE_NAME}.coordinator")
+        cls.api_module = importlib.import_module(f"{PACKAGE_NAME}.api")
+
+    @staticmethod
+    def grid(*hours):
+        return [{"number": str(n), "from": start, "until": end} for n, start, end in hours]
+
+    def lesson(self, number, **class_hour):
+        """A documented lesson: the API gives the hour number, usually without times."""
+        return {
+            "date": self.DAY, "type": "regularLesson",
+            "classHour": {"id": number, "number": str(number), **class_hour},
+            "actualLesson": {"lessonId": number, "subject": {"name": f"Fach {number}"}},
+        }
+
+    def api(self, grid, *lessons):
+        return Mock(
+            auth_rejected=False,
+            get_schedule=AsyncMock(return_value={"lessons": list(lessons)}),
+            get_class_hours=AsyncMock(return_value=grid),
+        )
+
+    def coordinator_for(self, api_instances, students):
+        coordinator = self.coordinator_module.SchulmanagerDataUpdateCoordinator(
+            hass=Mock(), api_instances=api_instances,
+            options={"include_homework": False, "include_exams": False, "include_letters": False},
+        )
+        coordinator.students = students
+        return coordinator
+
+    async def refresh(self, coordinator, when):
+        """One refresh; like Home Assistant, publish the result as the next refresh's self.data."""
+        with patch.object(self.coordinator_module, "_now_local", return_value=when):
+            coordinator.data = await coordinator._async_update_data()
+        return coordinator.data
+
+    def times(self, data, student_id, lesson_type="regularLesson"):
+        """Times by hour number on DAY (free hours are generated for every school day)."""
+        return {
+            lesson["class_hour_number"]: (lesson["start_time"], lesson["end_time"])
+            for lesson in data["students"][student_id]["schedule"]
+            if lesson["type"] == lesson_type and lesson["date"] == self.DAY
+        }
+
+    async def test_first_refresh_uses_the_class_hours_fetched_in_that_refresh(self):
+        api = self.api(self.grid((1, "08:00:00", "08:45:00"), (2, "09:10:00", "09:55:00")), self.lesson(2))
+        coordinator = self.coordinator_for({1: api}, [{"id": 5, "_institution_id": 1}])
+        self.assertIsNone(coordinator.data)                      # nothing published yet
+        data = await self.refresh(coordinator, self.T1)
+        self.assertEqual(self.times(data, 5), {2: ("09:10:00", "09:55:00")})
+        self.assertEqual(self.times(data, 5, "freeHour"), {1: ("08:00:00", "08:45:00")})
+
+    async def test_two_schools_keep_their_own_times_on_first_and_follow_up_refresh(self):
+        school_a = self.grid((1, "08:00:00", "08:45:00"), (2, "09:10:00", "09:55:00"))
+        school_b = self.grid((1, "07:30:00", "08:15:00"), (2, "10:00:00", "10:45:00"), (3, "10:55:00", "11:40:00"))
+        a_later = self.grid((1, "08:05:00", "08:50:00"), (2, "09:15:00", "10:00:00"))
+        b_later = self.grid((1, "07:35:00", "08:20:00"), (2, "10:05:00", "10:50:00"), (3, "11:00:00", "11:45:00"))
+        for failing in (1, 2):
+            with self.subTest(failing_grid_of_school=failing):
+                apis = {1: self.api(school_a, self.lesson(2)), 2: self.api(school_b, self.lesson(2))}
+                students = [{"id": 5, "_institution_id": 1}, {"id": 6, "_institution_id": 2}]
+                coordinator = self.coordinator_for(apis, students)
+                data = await self.refresh(coordinator, self.T1)
+                self.assertEqual(self.times(data, 5), {2: ("09:10:00", "09:55:00")})
+                self.assertEqual(self.times(data, 6), {2: ("10:00:00", "10:45:00")})
+                self.assertEqual(set(self.times(data, 5, "freeHour")), {1})
+                self.assertEqual(set(self.times(data, 6, "freeHour")), {1, 3})
+                self.assertEqual(self.times(data, 6, "freeHour")[3], ("10:55:00", "11:40:00"))
+
+                # Follow-up: one school's grid fetch fails, the other school's grid changes.
+                failed, other = (apis[failing], apis[3 - failing])
+                failed.get_class_hours.side_effect = self.api_module.SchulmanagerAPIError(
+                    "synthetic failure", reason="module_error")
+                other.get_class_hours.return_value = a_later if failing == 2 else b_later
+                with self.assertLogs(self.coordinator_module._LOGGER, "WARNING"):
+                    data = await self.refresh(coordinator, self.T2)
+                old = {1: ("09:10:00", "09:55:00"), 2: ("10:00:00", "10:45:00")}
+                new = {1: ("09:15:00", "10:00:00"), 2: ("10:05:00", "10:50:00")}
+                student_of = {1: 5, 2: 6}
+                for school in (1, 2):
+                    want = old[school] if school == failing else new[school]
+                    self.assertEqual(self.times(data, student_of[school]), {2: want}, school)
+                self.assertEqual(data["sources"]["class_hours"][failing]["status"], "stale")
+                self.assertEqual(data["sources"]["class_hours"][3 - failing]["status"], "ok")
+
+    async def test_explicit_api_times_are_kept_and_only_missing_values_are_filled(self):
+        grid = self.grid((1, "08:00:00", "08:45:00"), (2, "09:10:00", "09:55:00"))
+        api = self.api(
+            grid,
+            self.lesson(1, **{"from": "08:02:00", "until": "08:40:00"}),   # both given: untouched
+            self.lesson(2, **{"from": "09:20:00"}),                         # end missing
+        )
+        extra = self.lesson(2, until="09:50:00")                            # start missing
+        extra["date"] = "2999-01-02"
+        api.get_schedule.return_value["lessons"].append(extra)
+        coordinator = self.coordinator_for({1: api}, [{"id": 5, "_institution_id": 1}])
+        data = await self.refresh(coordinator, self.T1)
+        by_key = {(l["date"], l["class_hour_number"]): (l["start_time"], l["end_time"])
+                  for l in data["students"][5]["schedule"] if l["type"] == "regularLesson"}
+        self.assertEqual(by_key[(self.DAY, 1)], ("08:02:00", "08:40:00"))
+        self.assertEqual(by_key[(self.DAY, 2)], ("09:20:00", "09:55:00"))
+        self.assertEqual(by_key[("2999-01-02", 2)], ("09:10:00", "09:50:00"))
+
+    async def test_built_in_table_fills_hours_the_school_grid_does_not_provide(self):
+        grid = [{"number": "1", "from": "08:00:00", "until": "08:45:00"},
+                {"number": "2", "until": "09:55:00"}]                       # no start for hour 2
+        api = self.api(grid, self.lesson(2), self.lesson(3))                # hour 3 not in the grid
+        coordinator = self.coordinator_for({1: api}, [{"id": 5, "_institution_id": 1}])
+        data = await self.refresh(coordinator, self.T1)
+        self.assertEqual(self.times(data, 5), {2: ("08:48:00", "09:55:00"), 3: ("09:53:00", "10:38:00")})
+
+    async def test_built_in_table_is_the_fallback_without_any_grid(self):
+        api = self.api([], self.lesson(2))
+        coordinator = self.coordinator_for({1: api}, [{"id": 5, "_institution_id": 1}])
+        data = await self.refresh(coordinator, self.T1)
+        self.assertEqual(self.times(data, 5), {2: ("08:48:00", "09:33:00")})
+        self.assertEqual(self.times(data, 5, "freeHour"), {})           # no grid, no free hours
+
+
 if __name__ == "__main__":
     unittest.main()
