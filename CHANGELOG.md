@@ -1,10 +1,10 @@
 # Changelog
 
-## Unreleased
+## 1.4.1
 
-- Declare the Home Assistant category “Productivity & information” in the manifest, and update the CI workflows to `actions/checkout@v7`.
-- Fix wrong lesson times right after Home Assistant starts. Lessons without times of their own now take them from the class hours of their own school in the running refresh, instead of the built-in table (first refresh) or the previous refresh's data, which with several schools could belong to another school. Free hours use the same school grid, and a failed class-hours request keeps the last valid grid of that school. Times given by the API are kept; only missing start or end times are filled in, and the built-in table remains the fallback for hours the grid does not provide.
-- Show the same school-specific lesson times in the schedule calendar. It no longer overwrites the coordinator's times with the class hours of the school processed last, which showed one school's hours in another school's calendar.
+- Use each school's own class-hour grid for lesson times in the schedule and calendar from the first refresh on. If the grid request fails, the last valid grid of the same school is kept. Explicit times from the API are preserved. (#11)
+- Show “Briefe/Nachrichten einbeziehen” in the German setup dialog, and translate the reauthentication dialog and its success message into nine more languages. (#12)
+- Declare the manifest category “Productivity & information” and update CI to `actions/checkout@v7` and `actions/setup-python@v6`. (#10)
 
 ## 1.4.0
 
