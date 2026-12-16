@@ -7,7 +7,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import UpdateFailed
 
-from .api import SchulmanagerAPIError, failure_reason
+from .api import SchulmanagerAPIError, failure_reason, valid_api_status
 from .const import (
     CONF_LOOKAHEAD_WEEKS,
     OPT_SCHEDULE_HIDE_CANCELLED_NO_HIGHLIGHT,
@@ -22,6 +22,8 @@ BOOLEAN_OPTIONS = (
     OPT_SCHEDULE_HIGHLIGHT,
     OPT_SCHEDULE_HIDE_CANCELLED_NO_HIGHLIGHT,
 )
+# Fixed module names: only these are exported, never keys taken from data.
+SOURCE_MODULES = ("schedule", "homework", "grades", "exams", "class_hours", "letters")
 BUNDLE_SOURCES = (
     "not_detected",
     "detected",
@@ -29,6 +31,37 @@ BUNDLE_SOURCES = (
     "previous_detection",
     "emergency_fallback",
 )
+
+
+def _source_api_status_counts(coordinator_data: Any) -> dict[str, dict[str, int]]:
+    """Count the last numeric API status per module, without any identifiers.
+
+    Student and school IDs (the keys above the source entries) are never read
+    into the result; only fixed module names and valid status codes are.
+    """
+    entries: dict[str, list[Any]] = {module: [] for module in SOURCE_MODULES}
+    if isinstance(coordinator_data, dict):
+        students = coordinator_data.get("students")
+        for student in students.values() if isinstance(students, dict) else ():
+            sources = student.get("_sources") if isinstance(student, dict) else None
+            if isinstance(sources, dict):
+                for module in SOURCE_MODULES:
+                    entries[module].append(sources.get(module))
+        account_sources = coordinator_data.get("sources")
+        if isinstance(account_sources, dict):
+            for module in ("class_hours", "letters"):
+                per_school = account_sources.get(module)
+                if isinstance(per_school, dict):
+                    entries[module].extend(per_school.values())
+
+    counts: dict[str, dict[str, int]] = {}
+    for module, module_entries in entries.items():
+        for entry in module_entries:
+            code = valid_api_status(entry.get("last_api_status")) if isinstance(entry, dict) else None
+            if code is not None:
+                counts.setdefault(module, {}).setdefault(str(code), 0)
+                counts[module][str(code)] += 1
+    return {module: dict(sorted(codes.items())) for module, codes in counts.items()}
 
 
 async def async_get_config_entry_diagnostics(
@@ -95,5 +128,8 @@ async def async_get_config_entry_diagnostics(
         "coordinator": {
             "last_update_success": last_update_success if type(last_update_success) is bool else None,
             "last_error_reason": error_reason,
+            "source_api_status_counts": _source_api_status_counts(
+                getattr(coordinator, "data", None)
+            ),
         },
     }

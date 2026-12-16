@@ -14,7 +14,7 @@
         "description": "Configura la tua integrazione Schulmanager Online.\n\nStudenti trovati: {students}",
         "data": {
           "lookahead_weeks": "Settimane in anticipo (1-4)",
-          "include_homework": "Includi calendario compiti",
+          "include_homework": "Includi compiti",
           "include_exams": "Includi esami/test",
           "include_letters": "Includi lettere/messaggi",
           "include_grades": "Includi voti (sperimentale)",
@@ -48,7 +48,7 @@
         "description": "Aggiorna impostazioni integrazione",
         "data": {
           "lookahead_weeks": "Settimane in anticipo (1-4)",
-          "include_homework": "Includi calendario compiti",
+          "include_homework": "Includi compiti",
           "include_exams": "Includi esami/test",
           "include_letters": "Includi lettere/messaggi",
           "include_grades": "Includi voti (sperimentale)",

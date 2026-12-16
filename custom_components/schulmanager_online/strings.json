@@ -14,7 +14,7 @@
         "description": "Configure your Schulmanager Online integration.\n\nStudents found: {students}",
         "data": {
           "lookahead_weeks": "Weeks to look ahead (1-4)",
-          "include_homework": "Include homework calendar",
+          "include_homework": "Include homework",
           "include_exams": "Include exams/tests",
           "include_letters": "Include letters/messages",
           "include_grades": "Include grades (experimental)"
@@ -58,7 +58,7 @@
         "description": "Update your integration settings",
         "data": {
           "lookahead_weeks": "Weeks to look ahead (1-4)",
-          "include_homework": "Include homework calendar",
+          "include_homework": "Include homework",
           "include_exams": "Include exams/tests",
           "include_letters": "Include letters/messages",
           "include_grades": "Include grades (experimental)"

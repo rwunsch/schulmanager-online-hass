@@ -15,8 +15,10 @@ from homeassistant.util import dt as dt_util
 from .api import (
     SchulmanagerAPIError,
     SchulmanagerAuthError,
+    failure_api_status,
     failure_reason,
     is_temporary_connection_error,
+    valid_api_status,
 )
 from .const import DEFAULT_LOOKAHEAD_WEEKS, DOMAIN, UPDATE_INTERVAL
 from .response_utils import homework_subject, homework_text, items_or_empty
@@ -200,7 +202,8 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
                             except Exception as e:
                                 _LOGGER.warning("Failed to fetch class hours (%s)", failure_reason(e))
                                 self._record_account_source(
-                                    "class_hours", institution_id, failure_reason(e)
+                                    "class_hours", institution_id, failure_reason(e),
+                                    failure_api_status(e),
                                 )
                             class_hours_by_institution[institution_id] = hours
                     # The grid of this student's own school, from this refresh (or its last
@@ -233,7 +236,9 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
                     student_data = self._get_fallback_student_data(
                         student, f"schedule: API request failed ({failure_reason(e)})"
                     )
-                    self._record_source(sources, "schedule", failure_reason(e))
+                    self._record_source(
+                        sources, "schedule", failure_reason(e), failure_api_status(e)
+                    )
                     if _is_connection_outage(e):
                         outage = failure_reason(e)
                 except Exception as e:
@@ -241,7 +246,9 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
                     student_data = self._get_fallback_student_data(
                         student, f"Student update failed ({failure_reason(e)})"
                     )
-                    self._record_source(sources, "schedule", failure_reason(e))
+                    self._record_source(
+                        sources, "schedule", failure_reason(e), failure_api_status(e)
+                    )
                     if _is_connection_outage(e):
                         outage = failure_reason(e)
 
@@ -303,7 +310,9 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
                     except Exception as e:
                         _LOGGER.warning("Failed to get letters from a school (%s)", failure_reason(e))
                         letters_list = copy.deepcopy(self._last_letters.get(institution_id, []))
-                        self._record_account_source("letters", institution_id, failure_reason(e))
+                        self._record_account_source(
+                            "letters", institution_id, failure_reason(e), failure_api_status(e)
+                        )
                     all_letters.extend(letters_list)
 
                 data["letters"] = {"data": all_letters}
@@ -343,9 +352,17 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
             raise UpdateFailed(f"Schulmanager update failed ({failure_reason(e)})") from None
 
     def _record_source(
-        self, sources: Dict[str, Dict[str, Any]], name: str, error: Optional[str]
+        self,
+        sources: Dict[str, Dict[str, Any]],
+        name: str,
+        error: Optional[str],
+        api_status: Optional[int] = None,
     ) -> None:
-        """Record one source result; a failure keeps the last success time."""
+        """Record one source result; a failure keeps the last success time.
+
+        The entry is rebuilt on every call, so a numeric API status of an earlier
+        failure never survives a success or a failure without a valid status.
+        """
         previous = sources.get(name, {}).get("last_success")
         if error is None:
             sources[name] = {
@@ -357,9 +374,16 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
                 "last_success": previous,
                 "last_error": error,
             }
+            if valid_api_status(api_status) is not None:
+                sources[name]["last_api_status"] = api_status
 
-    def _record_account_source(self, kind: str, institution_id: Any, error: Optional[str]) -> None:
-        self._record_source(self._account_sources.setdefault(kind, {}), institution_id, error)
+    def _record_account_source(
+        self, kind: str, institution_id: Any, error: Optional[str],
+        api_status: Optional[int] = None,
+    ) -> None:
+        self._record_source(
+            self._account_sources.setdefault(kind, {}), institution_id, error, api_status
+        )
 
     async def _update_module(
         self,
@@ -378,7 +402,7 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
             reason = failure_reason(e)
             _LOGGER.warning("Failed to get %s (%s)", module, reason)
             student_data[module] = self._get_previous_field(cache_key, module, default)
-            self._record_source(sources, module, reason)
+            self._record_source(sources, module, reason, failure_api_status(e))
             self._mark_student_data_partial(student_data, f"{module}: API request failed ({reason})")
 
     async def _async_resume_pending_schools(self) -> None:

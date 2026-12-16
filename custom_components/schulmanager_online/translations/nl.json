@@ -14,7 +14,7 @@
         "description": "Configureer uw Schulmanager Online integratie.\n\nGevonden studenten: {students}",
         "data": {
           "lookahead_weeks": "Weken vooruit (1-4)",
-          "include_homework": "Huiswerk kalender opnemen",
+          "include_homework": "Huiswerk opnemen",
           "include_exams": "Toetsen/examens opnemen",
           "include_letters": "Brieven/berichten opnemen",
           "include_grades": "Cijfers opnemen (experimenteel)",
@@ -48,7 +48,7 @@
         "description": "Integratie instellingen bijwerken",
         "data": {
           "lookahead_weeks": "Weken vooruit (1-4)",
-          "include_homework": "Huiswerk kalender opnemen",
+          "include_homework": "Huiswerk opnemen",
           "include_exams": "Toetsen/examens opnemen",
           "include_letters": "Brieven/berichten opnemen",
           "include_grades": "Cijfers opnemen (experimenteel)",
