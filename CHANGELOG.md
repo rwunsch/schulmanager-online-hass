@@ -1,8 +1,9 @@
 # Changelog
 
-## Unreleased
+## 1.4.2
 
-- Generate free hours only for empty periods between active numbered timetable entries, using the student's school grid. Keep gaps visible in timetable details and exclude them from daily counts and current or upcoming lessons. Skip days with only cancellations when finding the next school day and include scheduled weekend events.
+- Show one timetable calendar event when a substitution covers a cancellation. Preserve unrelated cancellations, parallel courses, recurring lessons and unnumbered activities. (#15)
+- Generate free hours only for empty periods between active numbered timetable entries, using the student's school grid. Keep gaps visible in timetable details and exclude them from daily counts and current or upcoming lessons. Skip days with only cancellations when finding the next school day and include scheduled weekend events. (#16)
 
 ## 1.4.1
 
