@@ -23,7 +23,7 @@
         }
       },
       "reauth_confirm": {
-        "title": "Schulmanager Online opnieuw verifiëren",
+        "title": "Opnieuw aanmelden bij Schulmanager Online",
         "description": "Schulmanager Online heeft het opgeslagen wachtwoord voor {email} geweigerd. Voer het huidige wachtwoord in om door te gaan.",
         "data": {
           "password": "Wachtwoord"
