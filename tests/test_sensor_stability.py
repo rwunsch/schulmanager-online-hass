@@ -363,6 +363,123 @@ class PartialUpdateTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(third["students"][5]["_data_status"], "loaded")
         self.assertEqual(third["students"][5]["_sources"]["homework"]["last_success"], self.T3.isoformat())
 
+    def module_failure(self, status):
+        """The error a module result with this status raises inside an outer HTTP 200 answer."""
+        try:
+            self.api_module.SchulmanagerAPI._unwrap_result(
+                {"results": [{"status": status, "data": [{"private": "synthetic body"}]}]},
+                0, "homework", "homeworks",
+            )
+        except self.api_module.SchulmanagerAPIError as err:
+            return err
+        self.fail("status was expected to fail")
+
+    async def test_failed_module_shows_numeric_status_and_recovers(self):
+        api = self.fake_api()
+        coordinator = self.coordinator_for({1: api}, [{"id": 5, "_institution_id": 1}])
+        first = await self.refresh(coordinator, self.T1)
+        self.assertNotIn("last_api_status", first["students"][5]["_sources"]["homework"])
+
+        api.get_homework.side_effect = self.module_failure(503)
+        second = await self.refresh(coordinator, self.T2)
+        sources = second["students"][5]["_sources"]
+        self.assertEqual(sources["homework"], {
+            "status": "stale", "last_success": self.T1.isoformat(),
+            "last_error": "module_error", "last_api_status": 503,
+        })
+        # Other modules and the error summary are unchanged by the additive field.
+        self.assertNotIn("last_api_status", sources["exams"])
+        self.assertNotIn("last_api_status", sources["schedule"])
+        self.assertEqual(second["students"][5]["_data_status"], "partial")
+        self.assertEqual(
+            second["students"][5]["_last_error"], "homework: API request failed (module_error)"
+        )
+
+        # A different failing status replaces the old one.
+        api.get_homework.side_effect = self.module_failure(500)
+        third = await self.refresh(coordinator, self.T3)
+        self.assertEqual(third["students"][5]["_sources"]["homework"]["last_api_status"], 500)
+
+        # The next successful fetch leaves no old code behind.
+        api.get_homework.side_effect = None
+        recovered = (await self.refresh(coordinator, self.T3))["students"][5]["_sources"]["homework"]
+        self.assertEqual(recovered["status"], "ok")
+        self.assertEqual(recovered["last_error"], "")
+        self.assertNotIn("last_api_status", recovered)
+        # ... and it stays gone for the following refresh and a copy of the sources.
+        again = (await self.refresh(coordinator, self.T3))["students"][5]["_sources"]["homework"]
+        self.assertNotIn("last_api_status", again)
+
+    async def test_failure_without_valid_status_drops_the_field(self):
+        api = self.fake_api()
+        coordinator = self.coordinator_for({1: api}, [{"id": 5, "_institution_id": 1}])
+        await self.refresh(coordinator, self.T1)
+        invalid = []
+        for value in (None, "500", 500.0, True, 0, 99, 600, [500]):
+            err = self.error()
+            err.api_status = value           # bypass the constructor's own validation
+            invalid.append(err)
+        for status in (None, "500", True, 0, 600):
+            invalid.append(self.module_failure(status))
+        invalid.append(asyncio.TimeoutError())
+        invalid.append(self.error("missing_result"))
+        for failure in invalid:
+            with self.subTest(failure=repr(getattr(failure, "api_status", None))):
+                api.get_homework.side_effect = self.module_failure(500)
+                with_status = await self.refresh(coordinator, self.T2)
+                self.assertEqual(
+                    with_status["students"][5]["_sources"]["homework"]["last_api_status"], 500)
+                api.get_homework.side_effect = failure
+                data = await self.refresh(coordinator, self.T3)
+                entry = data["students"][5]["_sources"]["homework"]
+                self.assertNotIn("last_api_status", entry)    # no stale code from before
+                self.assertEqual(entry["status"], "stale")
+                self.assertEqual(entry["last_success"], self.T1.isoformat())  # only T1 succeeded
+                self.assertEqual(entry["last_error"], self.api_module.failure_reason(failure))
+
+    async def test_status_is_recorded_for_every_failing_source(self):
+        api = self.fake_api()
+        coordinator = self.coordinator_for(
+            {1: api}, [{"id": 5, "_institution_id": 1}], include_grades=True)
+        api.get_schedule.side_effect = self.module_failure(502)
+        api.get_homework.side_effect = self.module_failure(500)
+        api.get_grades.side_effect = self.module_failure(404)
+        api.get_exams.side_effect = self.module_failure(503)
+        api.get_class_hours.side_effect = self.module_failure(504)
+        api.get_letters.side_effect = self.module_failure(429)
+        data = await self.refresh(coordinator, self.T1)
+        sources = data["students"][5]["_sources"]
+        self.assertEqual(
+            {name: sources[name]["last_api_status"] for name in ("schedule", "homework", "grades", "exams")},
+            {"schedule": 502, "homework": 500, "grades": 404, "exams": 503},
+        )
+        for name in ("schedule", "homework", "grades", "exams"):
+            self.assertEqual(sources[name]["last_error"], "module_error")
+            self.assertEqual(sources[name]["status"], "not_loaded")
+        self.assertEqual(data["sources"]["class_hours"][1]["last_api_status"], 504)
+        self.assertEqual(data["sources"]["letters"][1]["last_api_status"], 429)
+        # Success on the next refresh clears all of them.
+        for name in ("get_schedule", "get_homework", "get_grades", "get_exams",
+                     "get_class_hours", "get_letters"):
+            getattr(api, name).side_effect = None
+        data = await self.refresh(coordinator, self.T2)
+        for name in ("schedule", "homework", "grades", "exams"):
+            self.assertNotIn("last_api_status", data["students"][5]["_sources"][name])
+        self.assertNotIn("last_api_status", data["sources"]["class_hours"][1])
+        self.assertNotIn("last_api_status", data["sources"]["letters"][1])
+
+    async def test_outage_marks_modules_stale_without_borrowing_the_schedule_status(self):
+        api = self.fake_api()
+        coordinator = self.coordinator_for({1: api}, [{"id": 5, "_institution_id": 1}])
+        await self.refresh(coordinator, self.T1)
+        api.get_schedule.side_effect = self.api_module.SchulmanagerAPIError(
+            "synthetic outage", reason="cannot_connect", retryable=True, api_status=503)
+        sources = (await self.refresh(coordinator, self.T2))["students"][5]["_sources"]
+        self.assertEqual(sources["schedule"]["last_api_status"], 503)
+        for name in ("homework", "exams"):          # not queried, so no status of their own
+            self.assertEqual(sources[name]["status"], "stale")
+            self.assertNotIn("last_api_status", sources[name])
+
     async def test_valid_empty_answer_replaces_content_but_failures_do_not(self):
         api = self.fake_api()
         coordinator = self.coordinator_for({1: api}, [{"id": 5, "_institution_id": 1}])

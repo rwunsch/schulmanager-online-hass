@@ -14,7 +14,7 @@
         "description": "Konfigurera din Schulmanager Online-integration.\n\nHittade studenter: {students}",
         "data": {
           "lookahead_weeks": "Veckor framåt (1-4)",
-          "include_homework": "Inkludera läxkalender",
+          "include_homework": "Inkludera läxor",
           "include_exams": "Inkludera prov/tester",
           "include_letters": "Inkludera brev/meddelanden",
           "include_grades": "Inkludera betyg (experimentell)",
@@ -48,7 +48,7 @@
         "description": "Uppdatera integrationsinställningar",
         "data": {
           "lookahead_weeks": "Veckor framåt (1-4)",
-          "include_homework": "Inkludera läxkalender",
+          "include_homework": "Inkludera läxor",
           "include_exams": "Inkludera prov/tester",
           "include_letters": "Inkludera brev/meddelanden",
           "include_grades": "Inkludera betyg (experimentell)",

@@ -144,12 +144,75 @@ class DiagnosticsPrivacyTests(unittest.IsolatedAsyncioTestCase):
                         "bundle_version_source": "unknown",
                         "has_last_successful_bundle_version": True,
                     }],
-                    "coordinator": {"last_update_success": success, "last_error_reason": reason},
+                    "coordinator": {
+                        "last_update_success": success,
+                        "last_error_reason": reason,
+                        "source_api_status_counts": {},
+                    },
                 })
                 serialized = json.dumps(exported)
                 for private in (email, student_name, password, token, school, street, entry.entry_id,
                                 str(student_id), str(school_id), str(class_id)):
                     self.assertNotIn(private, serialized)
+
+
+    async def test_exports_module_status_counts_without_identifiers_or_content(self):
+        school_id, student_a, student_b = 91811, 92822, 93833
+        private_text = "synthetic private message"
+        school = "Synthetic Diagnostics School"
+        entry = SimpleNamespace(
+            domain="schulmanager_online", entry_id="synthetic-entry", unique_id="u",
+            title="t", version=3, data={}, options={},
+        )
+
+        def failed(code, **extra):
+            return {"status": "stale", "last_success": "2999-01-01T08:00:00",
+                    "last_error": "module_error", "last_api_status": code, **extra}
+
+        coordinator = SimpleNamespace(
+            last_update_success=True, last_exception=None,
+            data={
+                "students": {
+                    student_a: {"info": {"name": private_text}, "_last_error": private_text, "_sources": {
+                        "schedule": {"status": "ok", "last_success": "x", "last_error": ""},
+                        "homework": failed(500, note=private_text),
+                        "exams": failed(503),
+                        school: failed(500),  # unknown source names are never exported
+                    }},
+                    student_b: {"_sources": {
+                        "homework": failed(500),
+                        "grades": failed(404),
+                        "exams": failed("500"),      # not an integer
+                    }},
+                    "broken": "not-a-student",
+                },
+                "sources": {
+                    "class_hours": {school_id: failed(502), 77: {"status": "ok", "last_error": ""}},
+                    "letters": {school_id: failed(True), 78: failed(99), 79: failed(600),
+                                80: failed(200.0), 81: failed(None)},
+                    "pending_schools": [school_id],
+                    "rejected_schools": [],
+                },
+            },
+        )
+        runtime = {"coordinator": coordinator, "api_instances": {}, "students": []}
+        hass = SimpleNamespace(data={entry.domain: {entry.entry_id: runtime}})
+        exported = await diagnostics.async_get_config_entry_diagnostics(hass, entry)
+        self.assertEqual(exported["coordinator"]["source_api_status_counts"], {
+            "homework": {"500": 2},
+            "grades": {"404": 1},
+            "exams": {"503": 1},
+            "class_hours": {"502": 1},
+        })
+        serialized = json.dumps(exported)
+        for private in (private_text, school, str(school_id), str(student_a), str(student_b), "broken"):
+            self.assertNotIn(private, serialized)
+        # No coordinator data at all (or unusable data) exports an empty block.
+        for data in (None, [], {"students": []}, Mock()):
+            runtime["coordinator"] = SimpleNamespace(
+                last_update_success=True, last_exception=None, data=data)
+            exported = await diagnostics.async_get_config_entry_diagnostics(hass, entry)
+            self.assertEqual(exported["coordinator"]["source_api_status_counts"], {})
 
 
 class Response:
@@ -594,6 +657,97 @@ class ResultValidationTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(api_module.SchulmanagerAPIError) as caught:
             await client.get_letters()
         self.assertEqual(caught.exception.reason, "missing_result")
+
+
+    async def test_module_error_carries_the_status_of_the_module_result(self):
+        """The module's own status decides, whatever the outer HTTP answer was (200)."""
+        for name in ("homework", "grades", "exams", "classhours", "schedule"):
+            for code in (400, 404, 500, 503, 599, 100):
+                with self.subTest(name=name, code=code):
+                    client = self.client(Response(status=200, data={"results": [{"status": code}]}))
+                    with self.assertRaises(api_module.SchulmanagerAPIError) as caught:
+                        await self.calls(client)[name]()
+                    self.assertEqual(caught.exception.reason, "module_error")
+                    self.assertEqual(caught.exception.api_status, code)
+                    self.assertEqual(api_module.failure_api_status(caught.exception), code)
+                    self.assertEqual(len(client.session.posts), 1)  # no extra call or retry
+        client = self.client(Response(data={"results": [{"status": 200}, {"status": 500}]}))
+        with self.assertRaises(api_module.SchulmanagerAPIError) as caught:
+            await client.get_letters()
+        self.assertEqual((caught.exception.reason, caught.exception.api_status), ("module_error", 500))
+
+    async def test_missing_or_invalid_module_status_keeps_reason_without_status(self):
+        invalid = (None, "missing", "500", 500.0, True, False, 0, 99, 600, -1, 10**9, [500], {"code": 500})
+        for value in invalid:
+            for name in ("homework", "exams", "classhours"):
+                with self.subTest(name=name, status=repr(value)):
+                    client = self.client(Response(data={"results": [{"status": value}]}))
+                    with self.assertRaises(api_module.SchulmanagerAPIError) as caught:
+                        await self.calls(client)[name]()
+                    self.assertEqual(caught.exception.reason, "module_error")
+                    self.assertIsNone(caught.exception.api_status)
+                    self.assertIsNone(api_module.failure_api_status(caught.exception))
+        with self.subTest(status="absent"):
+            client = self.client(Response(data={"results": [{"data": []}]}))
+            with self.assertRaises(api_module.SchulmanagerAPIError) as caught:
+                await client.get_homework(42)
+            self.assertEqual(caught.exception.reason, "module_error")
+            self.assertIsNone(caught.exception.api_status)
+        # Failures that are not a module status carry none either.
+        for payload, reason in (({"results": []}, "missing_result"),
+                                ({"results": [{"status": 200, "data": "x"}]}, "invalid_response"),
+                                ({"results": ["x"]}, "invalid_response")):
+            client = self.client(Response(data=payload))
+            with self.assertRaises(api_module.SchulmanagerAPIError) as caught:
+                await client.get_homework(42)
+            self.assertEqual(caught.exception.reason, reason)
+            self.assertIsNone(caught.exception.api_status)
+
+    async def test_status_never_changes_classification_or_message_content(self):
+        client = self.client(Response(data={"results": [{"status": 500, "data": [{"private": "x"}]}]}))
+        with self.assertRaises(api_module.SchulmanagerAPIError) as caught:
+            await client.get_homework(42)
+        self.assertEqual(caught.exception.reason, "module_error")  # no access_denied inferred
+        self.assertNotEqual(caught.exception.reason, "access_denied")
+        self.assertNotIn("private", str(caught.exception))
+        self.assertFalse(caught.exception.retryable)
+
+    async def test_permission_and_outer_http_failures_report_their_status(self):
+        # A nested 403 gets its one fresh login and call (as before), then reports 403.
+        denied = {"results": [{"status": 403}]}
+        client = self.client(Response(data=denied))
+        client.session.replies = iter([Response(data=denied), Response(data=denied)])
+        client.authenticate = AsyncMock()
+        with self.assertRaises(api_module.SchulmanagerAPIError) as caught:
+            await client.get_homework(42)
+        self.assertEqual((caught.exception.reason, caught.exception.api_status), ("access_denied", 403))
+        self.assertEqual(len(client.session.posts), 2)
+        for status, reason in ((500, "cannot_connect"), (404, "request_error")):
+            client = self.client(Response(status=status, data={}))
+            with self.assertRaises(api_module.SchulmanagerAPIError) as caught:
+                await client.get_homework(42)
+            self.assertEqual((caught.exception.reason, caught.exception.api_status), (reason, status))
+        # A non-JSON body on an outer 200 has no failing status to report.
+        client = self.client(Response(status=200, data=ValueError("not json")))
+        with self.assertRaises(api_module.SchulmanagerAPIError) as caught:
+            await client.get_homework(42)
+        self.assertIsNone(caught.exception.api_status)
+
+    async def test_permission_error_under_responses_reports_403(self):
+        denied = {"responses": [{"status": 403}]}
+        client = self.client(Response(status=200, data=denied))
+        client.session.replies = iter([
+            Response(status=200, data=denied),
+            Response(status=200, data=denied),
+        ])
+        client.authenticate = AsyncMock()
+
+        with self.assertRaises(api_module.SchulmanagerAPIError) as caught:
+            await client.get_homework(42)
+
+        self.assertEqual((caught.exception.reason, caught.exception.api_status), ("access_denied", 403))
+        client.authenticate.assert_awaited_once()
+        self.assertEqual(len(client.session.posts), 2)
 
 
 class ReauthTests(unittest.IsolatedAsyncioTestCase):

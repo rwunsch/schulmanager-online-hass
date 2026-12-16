@@ -14,7 +14,7 @@
         "description": "Настройте интеграцию Schulmanager Online.\n\nНайденные студенты: {students}",
         "data": {
           "lookahead_weeks": "Недели вперед (1-4)",
-          "include_homework": "Включить календарь домашних заданий",
+          "include_homework": "Включить домашние задания",
           "include_exams": "Включить экзамены/тесты",
           "include_letters": "Включить письма/сообщения",
           "include_grades": "Включить оценки (экспериментально)",
@@ -48,7 +48,7 @@
         "description": "Обновить настройки интеграции",
         "data": {
           "lookahead_weeks": "Недели вперед (1-4)",
-          "include_homework": "Включить календарь домашних заданий",
+          "include_homework": "Включить домашние задания",
           "include_exams": "Включить экзамены/тесты",
           "include_letters": "Включить письма/сообщения",
           "include_grades": "Включить оценки (экспериментально)",

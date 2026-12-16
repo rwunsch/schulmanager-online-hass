@@ -14,7 +14,7 @@
         "description": "Konfigurer din Schulmanager Online integration.\n\nFundne studerende: {students}",
         "data": {
           "lookahead_weeks": "Uger frem (1-4)",
-          "include_homework": "Inkluder lektiekalender",
+          "include_homework": "Inkluder lektier",
           "include_exams": "Inkluder eksamener/tests",
           "include_letters": "Inkluder breve/beskeder",
           "include_grades": "Inkluder karakterer (eksperimentel)",
@@ -48,7 +48,7 @@
         "description": "Opdater integrationsindstillinger",
         "data": {
           "lookahead_weeks": "Uger frem (1-4)",
-          "include_homework": "Inkluder lektiekalender",
+          "include_homework": "Inkluder lektier",
           "include_exams": "Inkluder eksamener/tests",
           "include_letters": "Inkluder breve/beskeder",
           "include_grades": "Inkluder karakterer (eksperimentel)",

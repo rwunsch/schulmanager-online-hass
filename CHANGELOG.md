@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Rename the German option "Hausaufgaben-Kalender einbeziehen" to "Hausaufgaben einbeziehen" in the setup and options dialogs, and align the English label and the other translations ("Include homework"). The switch controls the whole homework fetch, so the homework sensors and the homework calendar follow it. The option key, its default and stored settings are unchanged.
+- Show the numeric API status of a failed optional module as `last_api_status` in the additive `source_status` attribute, for example `500` or `503`. For `module_error` the status of the module's own result decides, even when the outer HTTP answer was 200. Only integers from 100 to 599 are taken over; with a missing or invalid status the error reason stays as before and the field is omitted. The field disappears after the next successful fetch. Requests, retries and error classification are unchanged, and a general `module_error` is not read as a missing permission.
+- Add the codes per module to the Home Assistant diagnostics export as aggregate counts (`coordinator.source_api_status_counts`), without student or school IDs, credentials, response content or free-text error messages.
+
 ## 1.4.2
 
 - Show one timetable calendar event when a substitution covers a cancellation. Preserve unrelated cancellations, parallel courses, recurring lessons and unnumbered activities. (#15)

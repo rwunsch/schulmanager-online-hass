@@ -21,15 +21,31 @@ RELOGIN_MIN_TOKEN_AGE = timedelta(seconds=60)
 FORBIDDEN_CONFIRMED_WINDOW = timedelta(hours=1)
 
 
+def valid_api_status(value: Any) -> Optional[int]:
+    """Return a real integer HTTP-style status (100-599), else None.
+
+    Booleans, floats, strings and out-of-range numbers are server content that
+    is never taken over.
+    """
+    return value if type(value) is int and 100 <= value <= 599 else None
+
+
 class SchulmanagerAPIError(Exception):
     """An API failure with a message constructed by the integration."""
 
     def __init__(
-        self, message: str, *, reason: str = "cannot_connect", retryable: bool = False
+        self,
+        message: str,
+        *,
+        reason: str = "cannot_connect",
+        retryable: bool = False,
+        api_status: Optional[int] = None,
     ) -> None:
         super().__init__(message)
         self.reason = reason
         self.retryable = retryable
+        # Numeric API status that caused the failure; None when absent or invalid.
+        self.api_status = valid_api_status(api_status)
 
 
 class SchulmanagerAuthError(SchulmanagerAPIError):
@@ -50,6 +66,13 @@ def is_temporary_connection_error(error: Exception) -> bool:
     if isinstance(error, (aiohttp.ClientSSLError, aiohttp.ServerFingerprintMismatch)):
         return False
     return isinstance(error, (TimeoutError, ConnectionError, aiohttp.ClientConnectionError))
+
+
+def failure_api_status(error: Optional[Exception]) -> Optional[int]:
+    """Numeric API status of a failure, or None when there is no valid one."""
+    if isinstance(error, SchulmanagerAPIError):
+        return valid_api_status(error.api_status)
+    return None
 
 
 def failure_reason(error: Exception) -> str:
@@ -324,6 +347,7 @@ class SchulmanagerAPI:
                         raise SchulmanagerAPIError(
                             f"API response is not JSON (HTTP {status})",
                             reason=self._http_reason(status),
+                            api_status=status if status != 200 else None,
                         ) from None
                     data = {}
             statuses = self._response_statuses(data)
@@ -359,9 +383,15 @@ class SchulmanagerAPI:
                     for key, code in rejections:
                         if key is not None and code == 403:
                             self._forbidden_confirmed[key] = datetime.now()
+                # Use both envelopes for diagnostics, as with auth detection above.
+                nested_codes = {code for code in safe_statuses if code in (401, 403)}
                 raise SchulmanagerAPIError(
                     f"API request rejected (HTTP {status}, nested HTTP statuses {safe_statuses})",
                     reason="access_denied" if auth_rejected else self._http_reason(status),
+                    api_status=(
+                        status if status != 200
+                        else nested_codes.pop() if len(nested_codes) == 1 else None
+                    ),
                 )
             if not isinstance(data, dict):
                 raise SchulmanagerAPIError("API response is not an object")
@@ -385,11 +415,18 @@ class SchulmanagerAPI:
         if not isinstance(item, dict):
             raise SchulmanagerAPIError(f"{label}: invalid result", reason="invalid_response")
         status = item.get("status")
-        safe = status if type(status) is int and 100 <= status <= 599 else "invalid"
+        valid = valid_api_status(status)
+        safe = valid if valid is not None else "invalid"
+        # The status of this module's own result decides, whatever the outer
+        # HTTP answer was; an invalid or missing one is not taken over.
         if status in (401, 403):
-            raise SchulmanagerAPIError(f"{label}: access denied (HTTP {safe})", reason="access_denied")
+            raise SchulmanagerAPIError(
+                f"{label}: access denied (HTTP {safe})", reason="access_denied", api_status=valid
+            )
         if status != 200:
-            raise SchulmanagerAPIError(f"{label}: module status {safe}", reason="module_error")
+            raise SchulmanagerAPIError(
+                f"{label}: module status {safe}", reason="module_error", api_status=valid
+            )
         # Known shapes: data as list, data as {key: list}, or the list under a top-level key.
         if not any(extract_items(item, key) is not None for key in (keys or (None,))):
             raise SchulmanagerAPIError(f"{label}: invalid payload", reason="invalid_response")
