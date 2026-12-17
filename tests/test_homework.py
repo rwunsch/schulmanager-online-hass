@@ -144,6 +144,40 @@ class SensorTests(unittest.TestCase):
         self.assertEqual(self.hs.group_homework_by_date({}), [])
 
 
+class OverviewTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.hs = grades_tests.loaded().homework_sensors
+
+    def setUp(self):
+        patcher = patch.object(self.hs, "_today", return_value=TODAY)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_overview_groups_by_date_and_drops_old_items_from_the_attribute_only(self):
+        data = student(ITEMS + [hw("2030-12-01", "Latein", "Sehr alt")])
+        attributes = self.hs.get_homework_overview_attributes(data)
+        dates = [g["date"] for g in attributes["by_date"]]
+        self.assertEqual(dates, ["2031-03-13", "2031-03-10", "2031-03-06", "2031-03-05",
+                                 "2031-03-04", "2031-02-20", None])
+        self.assertNotIn("2030-12-01", dates)                 # older than 28 days
+        self.assertEqual(attributes["count"], 10)
+        self.assertEqual(self.hs.get_homework_overview_count(data), "10")
+        self.assertEqual(attributes["shown_count"], 9)
+        self.assertTrue(attributes["truncated"])
+        self.assertIs(attributes["due_date_available"], False)
+
+    def test_overview_is_capped(self):
+        items = [hw("2031-03-05", f"Fach {i}", "x") for i in range(self.hs.OVERVIEW_MAX_ITEMS + 10)]
+        attributes = self.hs.get_homework_overview_attributes(student(items))
+        self.assertEqual(attributes["shown_count"], self.hs.OVERVIEW_MAX_ITEMS)
+        self.assertTrue(attributes["truncated"])
+
+    def test_empty_overview(self):
+        attributes = self.hs.get_homework_overview_attributes({})
+        self.assertEqual((attributes["by_date"], attributes["count"], attributes["truncated"]), ([], 0, False))
+
+
 class CalendarTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

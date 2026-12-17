@@ -188,6 +188,42 @@ def group_homework_by_date(student_data: Dict[str, Any]) -> List[Dict[str, Any]]
     return result
 
 
+# The overview lists the last weeks and everything ahead, newest day first. The full list
+# stays available in the to-do list and the calendar.
+OVERVIEW_DAYS_BACK = 28
+OVERVIEW_MAX_ITEMS = 100
+
+
+def get_homework_overview_count(student_data: Dict[str, Any]) -> str:
+    """Count of all homework items the last refresh delivered."""
+    return str(len(_extract_homeworks(student_data.get("homework", {}))))
+
+
+def get_homework_overview_attributes(student_data: Dict[str, Any]) -> Dict[str, Any]:
+    """All homework grouped by its date, for dashboards; capped to a recent window."""
+    oldest = (_today() - timedelta(days=OVERVIEW_DAYS_BACK)).isoformat()
+    groups = [g for g in group_homework_by_date(student_data) if g["date"] is None or g["date"] >= oldest]
+    shown = 0
+    capped: List[Dict[str, Any]] = []
+    for group in groups:
+        room = OVERVIEW_MAX_ITEMS - shown
+        if room <= 0:
+            break
+        items = group["items"][:room]
+        shown += len(items)
+        capped.append({"date": group["date"], "items": items})
+    total = len(_extract_homeworks(student_data.get("homework", {})))
+    return {
+        "by_date": capped,
+        "count": total,
+        "shown_count": shown,
+        "truncated": shown < total,
+        "window_days_back": OVERVIEW_DAYS_BACK,
+        "date_meaning": HOMEWORK_DATE_MEANING,
+        "due_date_available": False,
+    }
+
+
 def calculate_days_until_due(date_str: str) -> int:
     """Days from today to the given date (negative when in the past)."""
     try:

@@ -228,5 +228,105 @@ class AveragesAreLabelledTests(module_tests.CoordinatorGateTests):
         self.assertEqual(overall.extra_state_attributes["excluded_grades"], 2)
 
 
+class OverviewTests(module_tests.CoordinatorGateTests):
+    """The dashboard overview groups what the school delivered by subject; nothing more."""
+
+    def school(self, **kwargs):
+        info = info_with_blocks()
+        info["finalGrades"] = [
+            {"id": 601, "studentId": STUDENT_A, "subjectId": 21, "gradingPeriodType": "entireYear",
+             "value": "0~2", "isAuthorized": True},
+            {"id": 602, "studentId": STUDENT_A, "subjectId": 22, "gradingPeriodType": "firstSemester",
+             "value": "1~11"},                                     # points stay points
+        ]
+        kwargs.setdefault("info", info)
+        return super().school(**kwargs)
+
+    async def overview(self, **settings_kwargs):
+        school = self.school(module_settings=module_tests.settings_map(homework=True, **settings_kwargs))
+        coordinator = self.coordinator({1: school}, include_homework=False)
+        await self.refresh(coordinator, self.T1)
+        sensor = self.sensor.GradesOverviewSensor(
+            coordinator, STUDENT_A, {"firstname": "Test", "lastname": "Kind", "_institution_id": 1})
+        return sensor
+
+    async def test_grades_are_grouped_by_subject_with_blocks_and_final_grades(self):
+        sensor = await self.overview(grades=True, final=True)
+        self.assertEqual(sensor.native_value, 4)
+        attributes = sensor.extra_state_attributes
+        subjects = {s["abbreviation"]: s for s in attributes["subjects"]}
+        self.assertEqual(set(subjects), {"Ma", "De"})
+        self.assertEqual([s["subject"] for s in attributes["subjects"]], ["Deutsch", "Mathematik"])
+        ma = subjects["Ma"]
+        self.assertEqual([(g["date"], g["value"], g["kind"], g["block"], g["weighting"]) for g in ma["grades"]], [
+            ("2030-10-05", "2", "individual", "Mündliche Noten", 1),
+            ("2030-10-06", "4", "individual", "Mündliche Noten", 3),
+            ("2030-11-10", "1", "grading_event", "Schriftliche Noten", 2),
+        ])
+        self.assertEqual(ma["final_grades"], [{"value": "2", "period": "entireYear", "authorized": True}])
+        self.assertEqual(subjects["De"]["final_grades"][0]["value"], "11")     # a points value, not a grade 1-6
+        self.assertEqual(ma["average"], 2.33)
+        self.assertEqual(subjects["De"]["average"], 3.0)
+        self.assertEqual(attributes["average_type"], "unweighted")
+        self.assertIs(attributes["official_average"], False)
+        self.assertEqual(attributes["availability"], "available")
+        self.assertFalse(attributes["truncated"])
+
+    async def test_final_grades_never_enter_the_subject_average(self):
+        sensor = await self.overview(grades=True, final=True)
+        subjects = {s["abbreviation"]: s for s in sensor.extra_state_attributes["subjects"]}
+        self.assertEqual(subjects["Ma"]["grades_count"], 3)      # final grade of "2" is not counted
+
+    async def test_withheld_average_leaves_the_grades_visible(self):
+        sensor = await self.overview(grades=True, final=False)
+        attributes = sensor.extra_state_attributes
+        self.assertIs(attributes["average_released"], False)
+        self.assertEqual(sensor.native_value, 4)
+        for subject in attributes["subjects"]:
+            self.assertIsNone(subject["average"])
+            self.assertTrue(subject["grades"])
+
+    async def test_empty_and_unavailable_states(self):
+        school = self.school(info=grades_tests.empty_info(),
+                             module_settings=module_tests.settings_map(grades=True, final=True))
+        coordinator = self.coordinator({1: school}, include_homework=False)
+        await self.refresh(coordinator, self.T1)
+        sensor = self.sensor.GradesOverviewSensor(
+            coordinator, STUDENT_A, {"firstname": "Test", "lastname": "Kind", "_institution_id": 1})
+        self.assertEqual((sensor.native_value, sensor.extra_state_attributes["subjects"]), (0, []))
+        self.assertEqual(sensor.extra_state_attributes["availability"], "empty")
+
+        school = self.school(active=("classbook",),
+                             module_settings=module_tests.settings_map(homework=True))
+        coordinator = self.coordinator({1: school}, include_homework=False)
+        await self.refresh(coordinator, self.T1)
+        sensor = self.sensor.GradesOverviewSensor(
+            coordinator, STUDENT_A, {"firstname": "Test", "lastname": "Kind", "_institution_id": 1})
+        self.assertEqual(sensor.extra_state_attributes["availability"], "not_active")
+        self.assertEqual(sensor.native_value, 0)
+
+    async def test_the_overview_is_capped_and_says_so(self):
+        info = info_with_blocks()
+        info["indiviualGrades"] = [
+            {"id": 1000 + i, "value": "0~2", "date": "2030-10-05", "courseId": COURSE_MA,
+             "studentId": STUDENT_A, "gradingBlockId": 2, "gradeTypeId": 6}
+            for i in range(self.sensor.OVERVIEW_MAX_GRADES + 5)
+        ]
+        info["gradingEvents"] = []
+        school = self.school(info=info, module_settings=module_tests.settings_map(grades=True, final=True))
+        coordinator = self.coordinator({1: school}, include_homework=False)
+        await self.refresh(coordinator, self.T1)
+        sensor = self.sensor.GradesOverviewSensor(
+            coordinator, STUDENT_A, {"firstname": "Test", "lastname": "Kind", "_institution_id": 1})
+        attributes = sensor.extra_state_attributes
+        self.assertEqual(sensor.native_value, self.sensor.OVERVIEW_MAX_GRADES + 5)
+        self.assertEqual(attributes["shown_count"], self.sensor.OVERVIEW_MAX_GRADES)
+        self.assertTrue(attributes["truncated"])
+        self.assertEqual(attributes["subjects"][0]["grades_count"], self.sensor.OVERVIEW_MAX_GRADES + 5)
+
+    def test_the_large_list_is_not_recorded(self):
+        self.assertIn("subjects", self.sensor.GradesOverviewSensor._unrecorded_attributes)
+
+
 if __name__ == "__main__":
     unittest.main()

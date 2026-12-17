@@ -42,6 +42,7 @@ from .const import (
     SENSOR_HOMEWORK_DUE_TODAY,
     SENSOR_HOMEWORK_DUE_TOMORROW,
     SENSOR_HOMEWORK_OVERDUE,
+    SENSOR_HOMEWORK_OVERVIEW,
     SENSOR_HOMEWORK_UPCOMING,
     SENSOR_EXAMS_TODAY,
     SENSOR_EXAMS_THIS_WEEK,
@@ -145,6 +146,11 @@ HOMEWORK_SENSOR_DESCRIPTIONS = [
     SensorEntityDescription(
         key=SENSOR_HOMEWORK_UPCOMING,
         name="Homework Upcoming",
+        icon=ICON_HOMEWORK,
+    ),
+    SensorEntityDescription(
+        key=SENSOR_HOMEWORK_OVERVIEW,
+        name="Homework Overview",
         icon=ICON_HOMEWORK,
     ),
 ]
@@ -301,6 +307,13 @@ async def async_setup_entry(
                     student_info=student,
                 )
             )
+            entities.append(
+                GradesOverviewSensor(
+                    coordinator=coordinator,
+                    student_id=student_id,
+                    student_info=student,
+                )
+            )
     
     # Unread letters and messages belong to the parent's account at a school.
     for school_id in data["api_instances"]:
@@ -353,6 +366,9 @@ class UnreadCountSensor(CoordinatorEntity, SensorEntity):
 
 class SchulmanagerOnlineSensor(SchoolBoundEntityMixin, CoordinatorEntity, SensorEntity):
     """Representation of a Schulmanager Online sensor."""
+
+    # Large lists for dashboards: live in the state machine, kept out of the recorder database.
+    _unrecorded_attributes = frozenset({"by_date"})
 
     def __init__(
         self,
@@ -441,6 +457,8 @@ class SchulmanagerOnlineSensor(SchoolBoundEntityMixin, CoordinatorEntity, Sensor
             return homework_sensors.get_homework_overdue_count(student_data)
         elif self.entity_description.key == SENSOR_HOMEWORK_UPCOMING:
             return homework_sensors.get_homework_upcoming_count(student_data)
+        elif self.entity_description.key == SENSOR_HOMEWORK_OVERVIEW:
+            return homework_sensors.get_homework_overview_count(student_data)
         
         # Exam sensors
         elif self.entity_description.key == SENSOR_EXAMS_TODAY:
@@ -524,6 +542,11 @@ class SchulmanagerOnlineSensor(SchoolBoundEntityMixin, CoordinatorEntity, Sensor
             attributes.update(homework_sensors.get_homework_overdue_attributes(student_data))
         elif self.entity_description.key == SENSOR_HOMEWORK_UPCOMING:
             attributes.update(homework_sensors.get_homework_upcoming_attributes(student_data))
+        elif self.entity_description.key == SENSOR_HOMEWORK_OVERVIEW:
+            attributes.update(homework_sensors.get_homework_overview_attributes(student_data))
+            attributes["availability"] = (
+                (student_data.get("_sources") or {}).get("homework", {}).get("availability")
+            )
         
         # Exam sensors
         elif self.entity_description.key == SENSOR_EXAMS_TODAY:
@@ -730,6 +753,141 @@ class GradeSubjectAverageSensor(SchoolBoundEntityMixin, CoordinatorEntity[Schulm
             "grades_count": count,
             **AVERAGE_LABELS,
             **_average_release(student_data),
+        }
+
+
+# Cap of single grades in the overview attribute; the rest stays in the coordinator data.
+OVERVIEW_MAX_GRADES = 150
+
+
+def build_grades_overview(student_data: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """Grades grouped by subject for dashboards, from the data of the last refresh.
+
+    Each subject lists its single grades (individual grades and test grades, oldest first,
+    with Notenbereich and weighting as the school delivered them) and its final grades.
+    ``average`` is the integration's own unweighted mean of the 1-6 grades, left out
+    when the school does not release averages; see ``AVERAGE_LABELS``.
+    """
+    payload = (student_data or {}).get("grades") or {}
+    items = payload.get("grades") if isinstance(payload, dict) else payload
+    finals = payload.get("final_grades") if isinstance(payload, dict) else None
+    release = _average_release(student_data)
+    subjects: Dict[str, Dict[str, Any]] = {}
+
+    def subject_entry(grade: Dict[str, Any]) -> Dict[str, Any]:
+        subject = grade.get("subject") if isinstance(grade.get("subject"), dict) else {}
+        name = subject.get("name") or subject.get("abbreviation") or ""
+        key = subject.get("abbreviation") or name
+        entry = subjects.get(key)
+        if entry is None:
+            entry = subjects[key] = {
+                "subject": name, "abbreviation": subject.get("abbreviation") or "",
+                "grades": [], "final_grades": [],
+            }
+        return entry
+
+    shown = 0
+    total = 0
+    for grade in items if isinstance(items, list) else []:
+        if not isinstance(grade, dict):
+            continue
+        total += 1
+        entry = subject_entry(grade)
+        if shown >= OVERVIEW_MAX_GRADES:
+            continue
+        shown += 1
+        block = grade.get("grading_block") if isinstance(grade.get("grading_block"), dict) else {}
+        grade_type = grade.get("grade_type") if isinstance(grade.get("grade_type"), dict) else {}
+        entry["grades"].append({
+            "date": grade.get("date"),
+            "value": grade.get("value"),
+            "kind": grade.get("kind"),
+            "grading_system": grade.get("grading_system"),
+            "weighting": grade.get("weighting"),
+            "block": block.get("name"),
+            "type": grade_type.get("name"),
+        })
+    for final in finals if isinstance(finals, list) else []:
+        if isinstance(final, dict):
+            subject_entry(final)["final_grades"].append({
+                "value": final.get("value"),
+                "period": final.get("grading_period_type"),
+                "authorized": final.get("is_authorized"),
+            })
+    for entry in subjects.values():
+        values = [
+            v for v in (_grade_number(g) for g in items if isinstance(g, dict)
+                        and subject_entry(g) is entry)
+            if v is not None and 1.0 <= v <= 6.0
+        ]
+        entry["average"] = (
+            round(sum(values) / len(values), 2)
+            if values and release["average_released"] is not False else None
+        )
+        entry["grades_count"] = len(values)
+    ordered = sorted(subjects.values(), key=lambda e: (e["subject"] == "", e["subject"].lower()))
+    return {
+        "subjects": ordered,
+        "grading_period_type": payload.get("grading_period_type") if isinstance(payload, dict) else None,
+        "count": total,
+        "shown_count": shown,
+        "truncated": shown < total,
+        **AVERAGE_LABELS,
+        **release,
+    }
+
+
+class GradesOverviewSensor(SchoolBoundEntityMixin, CoordinatorEntity[SchulmanagerDataUpdateCoordinator], SensorEntity):
+    """All grades of the selected period, grouped by subject, for dashboards."""
+
+    _attr_has_entity_name = True
+    _attr_icon = ICON_SCHOOL
+    _attr_name = "Grades Overview"
+    # Large list: live in the state machine, kept out of the recorder database.
+    _unrecorded_attributes = frozenset({"subjects"})
+
+    def __init__(
+        self,
+        coordinator: SchulmanagerDataUpdateCoordinator,
+        student_id: int,
+        student_info: Dict[str, Any],
+    ) -> None:
+        super().__init__(coordinator)
+        self.student_id = student_id
+        self.student_info = student_info
+        self._attr_unique_id = f"schulmanager_grades_overview_{student_id}"
+
+    @property
+    def device_info(self) -> DeviceInfo:
+        student_name = f"{self.student_info.get('firstname', '')} {self.student_info.get('lastname', '')}"
+        return DeviceInfo(
+            identifiers={(DOMAIN, str(self.student_id))},
+            name=f"Schulmanager - {student_name}",
+            manufacturer="Schulmanager Online",
+            model="Student Schedule",
+        )
+
+    def _student_data(self) -> Optional[Dict[str, Any]]:
+        return self.coordinator.get_student_data(self.student_id, self.student_info.get("_institution_id"))
+
+    @property
+    def native_value(self) -> Optional[int]:
+        """Number of single grades (individual and test grades) in the selected period."""
+        student_data = self._student_data()
+        if not student_data:
+            return None
+        return build_grades_overview(student_data)["count"]
+
+    @property
+    def extra_state_attributes(self) -> Dict[str, Any] | None:
+        student_data = self._student_data()
+        if not student_data:
+            return None
+        source = (student_data.get("_sources") or {}).get("grades") or {}
+        return {
+            **build_grades_overview(student_data),
+            "availability": source.get("availability"),
+            "source_status": source,
         }
 
 
