@@ -90,6 +90,10 @@ class Server:
             data = []
             if name == "get-homework":
                 data = [{"date": today.isoformat(), "subject": "Mathe", "homework": "S. 1"}]
+            elif name == "get-active-modules":
+                data = [{"name": "classbook"}]
+            elif name == "get-settings":
+                data = {"classbook": {"homeworkIsVisibleForStudents": True}}
             elif name == "count-new-messages":
                 data = uid - 900
             elif name == "get-unread-letters-for-widget":

@@ -28,6 +28,8 @@ async def call(self,reqs):
         if n=="get-class-hours": d=[{"id":1,"number":"1","from":GRID[i][0],"until":GRID[i][1]}]
         elif n=="get-actual-lessons": d=[{"date":day.isoformat(),"classHour":{"id":1,"number":"1"},"type":"regularLesson","actualLesson":{"subject":{"name":f"Fach{i}","abbreviation":"F"},"room":{"name":"R"},"teachers":[]}} for day in days()]
         elif n=="get-homework": d=[{"date":dt_util.now().date().isoformat(),"subject":"Ma","homework":"S. 1"}]
+        elif n == "get-active-modules": d = [{"name": "classbook"}]
+        elif n == "get-settings": d = {"classbook": {"homeworkIsVisibleForStudents": True}}
         elif n=="get-institution": d={"id":i,"name":f"Schule {i}","city":"X"}
         else: d=[]
         out.append({"status":200,"data":d})

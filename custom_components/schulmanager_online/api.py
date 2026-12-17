@@ -26,6 +26,7 @@ from .grades_utils import (
     request_window,
     tendency_from_settings,
 )
+from .module_status import parse_active_modules
 from .response_utils import extract_items
 
 _LOGGER = logging.getLogger(__name__)
@@ -890,6 +891,56 @@ class SchulmanagerAPI:
             raise SchulmanagerAPIError(
                 f"Failed to get grades ({reason})", reason=reason
             ) from None
+
+    async def get_module_availability(self) -> Dict[str, Any]:
+        """The school's active modules and release settings, as the web client loads them.
+
+        Two independent calls, so a refused settings call never hides the module list:
+
+        * ``main/get-active-modules`` -> ``active_modules`` (frozenset of names, or None)
+        * ``get-settings`` -> ``settings`` (``{module: {setting: value}}``, or None).
+          The module name it is sent under is not significant for the answer
+          (observed identical for ``grades`` and ``classbook``); ``main`` is tried
+          first and ``classbook`` second.
+
+        Each part is None when its call failed or answered something unusable, and
+        ``errors`` names the failure category per part. Never raises for a refused
+        call: unknown availability must not stop the refresh.
+        """
+        result: Dict[str, Any] = {"active_modules": None, "settings": None, "errors": {}}
+        try:
+            response = await self._make_api_call(
+                [{"moduleName": "main", "endpointName": "get-active-modules"}]
+            )
+            result["active_modules"] = parse_active_modules(
+                self._result_data(response, 0, "modules", list)
+            )
+            if result["active_modules"] is None:
+                result["errors"]["active_modules"] = "invalid_response"
+        except SchulmanagerAuthError:
+            raise
+        except Exception as err:  # noqa: BLE001 - classified, never raised
+            result["errors"]["active_modules"] = failure_reason(err)
+            if is_temporary_connection_error(err):
+                # The connection is down: the second call would only add a timeout.
+                result["errors"]["settings"] = failure_reason(err)
+                return result
+        for module in ("main", "classbook"):
+            try:
+                response = await self._make_api_call(
+                    [{"moduleName": module, "endpointName": "get-settings"}]
+                )
+                settings = self._result_data(response, 0, "settings", dict)
+                result["settings"] = settings
+                result["errors"].pop("settings", None)
+                break
+            except SchulmanagerAuthError:
+                raise
+            except Exception as err:  # noqa: BLE001 - classified, never raised
+                result["errors"]["settings"] = failure_reason(err)
+                if is_temporary_connection_error(err):
+                    break
+        return result
 
     @staticmethod
     def _model_request(model: str, action: str, parameters: List[Any]) -> Dict[str, Any]:
