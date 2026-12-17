@@ -70,7 +70,8 @@ def loaded():
             sys.modules[PRIVATE_PACKAGE] = package
             _LOADED = types.SimpleNamespace(**{
                 name: importlib.import_module(f"{PRIVATE_PACKAGE}.{name}")
-                for name in ("grades_utils", "response_utils", "module_status", "api", "coordinator", "sensor")
+                for name in ("grades_utils", "response_utils", "module_status", "homework_sensors",
+                             "api", "coordinator", "sensor")
             })
     return _LOADED
 

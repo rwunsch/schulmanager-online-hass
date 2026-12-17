@@ -545,7 +545,7 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
         """True when the school did not enable a module for this student."""
         source = self._module_source(key, module)
         return self._is_blocked(source) or (
-            isinstance(source, dict) and source.get("availability") == module_status.INACTIVE
+            isinstance(source, dict) and source.get("availability") == module_status.NOT_ACTIVE
         )
 
     def module_loaded(self, key: Any, module: str) -> bool:
