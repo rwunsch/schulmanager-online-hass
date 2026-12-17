@@ -264,8 +264,23 @@ def _in_span(day: Optional[date], span: Tuple[date, date]) -> bool:
     return day is not None and span[0] <= day <= span[1]
 
 
+def _named(entry: Any, *, weighting: Any = None) -> Optional[Dict[str, Any]]:
+    """``{id, name, abbreviation}`` of a grading block or grade type (Notenbereich, Notenart)."""
+    if not isinstance(entry, dict) or _key(entry.get("id")) is None:
+        return None
+    info: Dict[str, Any] = {"id": entry["id"]}
+    for key in ("name", "abbreviation"):
+        value = entry.get(key)
+        info[key] = value if isinstance(value, str) and value.strip() else None
+    if weighting is not None:
+        info["weighting"] = weighting if isinstance(weighting, (int, float)) and not isinstance(weighting, bool) else None
+    return info
+
+
 def _item(kind: str, grade: Dict[str, Any], parsed: Dict[str, Any], subject: Dict[str, str],
-          day: Optional[date], weighting: Any, course_id: Any, topic: Any) -> Dict[str, Any]:
+          day: Optional[date], weighting: Any, course_id: Any, topic: Any,
+          block: Optional[Dict[str, Any]] = None, grade_type: Optional[Dict[str, Any]] = None,
+          ) -> Dict[str, Any]:
     return {
         "id": _key(grade.get("id")),
         "kind": kind,
@@ -278,6 +293,9 @@ def _item(kind: str, grade: Dict[str, Any], parsed: Dict[str, Any], subject: Dic
         "date": day.isoformat() if day else None,
         "weighting": weighting if isinstance(weighting, (int, float)) and not isinstance(weighting, bool) else None,
         "topic": topic if isinstance(topic, str) else None,
+        # Notenbereich (grading block) and Notenart (grade type), when the answer names them.
+        "grading_block": block,
+        "grade_type": grade_type,
     }
 
 
@@ -318,6 +336,33 @@ def build_grades_payload(
                 subject = {"name": name, "abbreviation": name[:4]}
         return subject
 
+    # Grading blocks ("Notenbereiche") and grade types ("Notenarten") of each course, as the
+    # web client combines them. Only names and the block's own weighting are taken over.
+    blocks: Dict[Tuple[Any, Any], Dict[str, Any]] = {}
+    for preset in info.get("blockPresets") if isinstance(info.get("blockPresets"), list) else []:
+        if not isinstance(preset, dict) or not isinstance(preset.get("gradingBlock"), dict):
+            continue
+        named = _named(preset["gradingBlock"], weighting=preset.get("weighting"))
+        course_key = _key(preset.get("courseId"))
+        if named is not None and course_key is not None:
+            blocks[(course_key, _key(named["id"]))] = named
+    grade_types: Dict[Tuple[Any, Any, Any], Dict[str, Any]] = {}
+    for preset in info.get("typePresets") if isinstance(info.get("typePresets"), list) else []:
+        if not isinstance(preset, dict) or not isinstance(preset.get("gradeType"), dict):
+            continue
+        named = _named(preset["gradeType"])
+        course_key = _key(preset.get("courseId"))
+        if named is not None and course_key is not None:
+            grade_types[(course_key, _key(preset.get("gradingBlockId")), _key(named["id"]))] = named
+
+    def block_of(course_id: Any, row: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        return blocks.get((_key(course_id), _key(row.get("gradingBlockId"))))
+
+    def type_of(course_id: Any, row: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        return grade_types.get(
+            (_key(course_id), _key(row.get("gradingBlockId")), _key(row.get("gradeTypeId")))
+        )
+
     def mine(entry: Dict[str, Any]) -> bool:
         return entry.get("studentId") in (None, student_id)
 
@@ -333,6 +378,7 @@ def build_grades_payload(
         return _item(
             "individual", grade, parsed, course_subject(grade.get("courseId")), day,
             grade.get("weighting"), grade.get("courseId"), grade.get("topic"),
+            block_of(grade.get("courseId"), grade), type_of(grade.get("courseId"), grade),
         )
 
     def from_event(event: Any) -> Optional[Dict[str, Any]]:
@@ -353,6 +399,7 @@ def build_grades_payload(
                 parse_date(grade.get("date")) or event_day,
                 grade.get("weighting") or event.get("weighting"),
                 event.get("courseId"), event.get("topic"),
+                block_of(event.get("courseId"), event), type_of(event.get("courseId"), event),
             )
         return None
 

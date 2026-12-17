@@ -59,6 +59,7 @@ from .coordinator import SchulmanagerDataUpdateCoordinator
 from .entity_utils import SchoolBoundEntityMixin
 from .school_day_sensors import get_school_day_bounds
 from .student_utils import student_key
+from . import module_status
 from . import schedule_sensors
 from . import homework_sensors
 from . import exam_sensors
@@ -613,6 +614,31 @@ def _grade_number(grade: Any) -> float | None:
     return _parse_german_grade(grade.get("value"))
 
 
+# Every average of this integration is its own calculation, never Schulmanager's. The
+# web client weights grades, grade types and grading blocks according to course settings;
+# the integration reads the weightings but does not apply them, so these values can differ
+# from the school's. See documentation/Grades_API_Documentation.md.
+AVERAGE_LABELS: Dict[str, Any] = {
+    "average_type": "unweighted",
+    "official_average": False,
+    "grading_system": "grade_1_6",
+}
+
+
+def _average_release(student_data: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """What the school's settings say about showing averages to parents and students.
+
+    The web client shows averages to them only when final grades are released
+    (``finalGradesAreVisibleForParents``). With single grades released alone, the
+    integration does not calculate an average the school does not show. Without
+    release information nothing is withheld.
+    """
+    source = ((student_data or {}).get("_sources") or {}).get("grades") or {}
+    stage = (source.get("release") or {}).get("stage")
+    released = module_status.averages_released(stage) if isinstance(stage, str) else None
+    return {"average_released": released, "release_stage": stage if isinstance(stage, str) else None}
+
+
 class GradeSubjectAverageSensor(SchoolBoundEntityMixin, CoordinatorEntity[SchulmanagerDataUpdateCoordinator], SensorEntity):
     """Average grade for a specific subject."""
 
@@ -653,6 +679,8 @@ class GradeSubjectAverageSensor(SchoolBoundEntityMixin, CoordinatorEntity[Schulm
     def native_value(self) -> Optional[float]:
         student_data = self.coordinator.get_student_data(self.student_id, self.student_info.get("_institution_id"))
         if not student_data:
+            return None
+        if _average_release(student_data)["average_released"] is False:
             return None
         grades_payload = student_data.get("grades", {}) or {}
         if isinstance(grades_payload, dict):
@@ -700,6 +728,8 @@ class GradeSubjectAverageSensor(SchoolBoundEntityMixin, CoordinatorEntity[Schulm
             "subject": self.subject_name_full,
             "subject_abbrev": self.subject_abbrev,
             "grades_count": count,
+            **AVERAGE_LABELS,
+            **_average_release(student_data),
         }
 
 
@@ -737,6 +767,8 @@ class GradesOverallAverageSensor(SchoolBoundEntityMixin, CoordinatorEntity[Schul
         student_data = self.coordinator.get_student_data(self.student_id, self.student_info.get("_institution_id"))
         if not student_data:
             return None
+        if _average_release(student_data)["average_released"] is False:
+            return None
         grades_payload = student_data.get("grades", {}) or {}
         if isinstance(grades_payload, dict):
             items = grades_payload.get("grades", []) or []
@@ -772,8 +804,16 @@ class GradesOverallAverageSensor(SchoolBoundEntityMixin, CoordinatorEntity[Schul
             if v is None or not (1.0 <= v <= 6.0):
                 continue
             subject_values.setdefault(abbr, []).append(v)
+        released = _average_release(student_data)
         subject_averages = {k: round(sum(vs) / len(vs), 2) for k, vs in subject_values.items() if vs}
+        if released["average_released"] is False:
+            subject_averages = {}
+        # Grades left out of every average: points (0-15) and annotations are not grades 1-6.
+        excluded = sum(1 for g in items if isinstance(g, dict) and _grade_number(g) is None)
         return {
             "subjects": subject_averages,
             "total_numeric_grades": sum(len(vs) for vs in subject_values.values()),
+            "excluded_grades": excluded,
+            **AVERAGE_LABELS,
+            **released,
         }
