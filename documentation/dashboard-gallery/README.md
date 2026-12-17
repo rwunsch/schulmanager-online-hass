@@ -1,6 +1,6 @@
 # Dashboard gallery · Dashboard-Galerie
 
-Five copyable Home Assistant dashboard examples for Schulmanager Online.
+Seven copyable Home Assistant dashboard examples for Schulmanager Online.
 The YAML and example labels are in German. **All preview data is fictional.**
 Images are generated from the same YAML templates in an offline renderer,
 with custom preview styling. They do not show a live Home Assistant instance;
@@ -13,6 +13,8 @@ spacing and styling in Lovelace depend on your theme and screen.
 | [03 · Kalenderregeln](#03--kalenderregeln) | Zusatzunterricht, ausgeblendete Stunden und Ersatztermine | Standardkarte, ein Stundenplansensor und ein separater Kalender mit Template-Helfer |
 | [04 · Badges](#04--badges) | Laufende Stunde, Stundenanzahl, Schulende, Änderungen und nächste Prüfung | Standard-Badges und fünf berechnete Template-Sensoren |
 | [05 · Wochentafel](#05--wochentafel) | Mo–Fr als Spalten und Stunden als Zeilen | Standardkarte, ein Wochensensor und optional ein Prüfungssensor |
+| [06 · Noten](#06--noten) | Einzelnoten, Notenbereiche, Endnoten und eigener Durchschnitt je Fach | Standardkarte und der Sensor „Grades Overview“ (Option „Noten einbeziehen“) |
+| [07 · Hausaufgaben](#07--hausaufgaben) | Hausaufgaben nach Datum, optional eine lokale Abhak-Liste | Standardkarte, der Sensor „Homework Overview“ und optional die To-do-Liste |
 
 ## Einbau in Home Assistant
 
@@ -33,6 +35,9 @@ spacing and styling in Lovelace depend on your theme and screen.
 | `sensor.example_lessons_next_school_day` | Unterricht am nächsten Schultag, Attribut `lessons` | 04 |
 | `sensor.example_exams_upcoming` | Kommende Prüfungen, Attribut `exams` | 04, optional |
 | `calendar.example_school_overrides` | Eigener Kalender für lokale Termine | 03 |
+| `sensor.example_grades_overview` | Notenübersicht, Attribut `subjects` | 06 |
+| `sensor.example_homework_overview` | Hausaufgabenübersicht, Attribut `by_date` | 07 |
+| `todo.example_homework` | Hausaufgaben-Liste (lokaler Erledigungsstatus) | 07, optional |
 
 ### 01 · Schnellstart
 
@@ -152,11 +157,36 @@ Die neutrale Vorschau verwendet farbige Flächen zusätzlich zu den
 Statusmarkierungen. Die native Karte übernimmt die Tabellenstruktur, Symbole
 und Texte; die Zellgestaltung oben ist Teil der Offline-Vorschau.
 
+### 06 · Noten
+
+![Noten nach Fach mit Notenbereichen, Endnoten und gekennzeichnetem Durchschnitt – Pseudodaten](screenshots/06-noten.png)
+
+**[Dashboard-YAML: 06-grades.yaml](examples/06-grades.yaml)**
+
+Die Karte gruppiert nach Fach und zeigt Einzelnoten mit Notenbereich und Gewichtung, Endnoten mit
+Bewertungszeitraum und den Durchschnitt. **Der Durchschnitt ist eine eigene, ungewichtete Berechnung
+der Integration** aus den Noten 1–6, nicht der offizielle Schulmanager-Durchschnitt; die Gewichtungen
+der Schule sind nicht berücksichtigt. Notenpunkte (0–15) erhalten keinen Durchschnitt und sind mit „P.“
+markiert. Gibt die Schule keine Durchschnitte frei, erscheint stattdessen ein Hinweis. Eigene Texte gibt
+es außerdem für „Modul nicht aktiv“, „nicht freigegeben“, „keine Noten“, „keine Daten“ und veraltete Daten.
+
+### 07 · Hausaufgaben
+
+![Hausaufgaben nach Datum gruppiert – Pseudodaten](screenshots/07-hausaufgaben.png)
+
+**[Dashboard-YAML: 07-homework.yaml](examples/07-homework.yaml)**
+
+Das Datum ist der Tag der Unterrichtsstunde, zu der die Hausaufgabe eingetragen wurde. Schulmanager
+liefert weder ein Fälligkeitsdatum noch einen Erledigungsstatus; die Karte behauptet deshalb nichts
+davon. Die zweite Karte (To-do-Liste) ist optional und dient nur als **lokale** Abhak-Liste: Der Status wird
+lokal gespeichert und bleibt bei einem Neustart von Home Assistant erhalten. In der
+Offline-Vorschau erscheint nur die Markdown-Karte.
+
 ## Ausschließlich mit Pseudodaten ausprobieren
 
 In einer **separaten Testinstanz** kannst du
 [`00-demo-sensors.yaml`](examples/00-demo-sensors.yaml) als Package einbinden
-und die Dashboard-Dateien 01, 02 und 05 unverändert einfügen. Für 04 kommt das Package mit den Badge-Sensoren hinzu; die IDs in der Badge-Datei passen dann zu diesem Beispiel. Die Beispielsensoren
+und die Dashboard-Dateien 01, 02, 05, 06 und 07 unverändert einfügen (die optionale To-do-Karte in 07 hat dort keine Entität und entfällt). Für 04 kommt das Package mit den Badge-Sensoren hinzu; die IDs in der Badge-Datei passen dann zu diesem Beispiel. Die Beispielsensoren
 ziehen die gespeicherten Pseudodaten auf den aktuellen Tag bzw. die aktuelle
 Woche. Für 03 legst du zusätzlich den Kalender und die drei Termine von oben
 an. Die Vorschau zeigt als festes Beispiel Montag, den 03.02.2031. Das

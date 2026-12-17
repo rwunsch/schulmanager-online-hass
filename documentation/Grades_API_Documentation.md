@@ -2,7 +2,20 @@
 
 This page records what the public Schulmanager web application does for grades and homework, and how the integration follows it. It is based on the JavaScript the web application serves to everybody (the same files that supply the `bundleVersion`) and on the model catalogue the application loads before login (`POST /api/models`). It contains no account data and no response from a real account.
 
-Everything below was read statically from that code. Nothing here was verified against a logged-in account; the open questions at the end say what that would take.
+Everything below was read statically from that code unless a row says otherwise. Nothing here was verified against an account that has grades released; the open questions at the end say what that would take.
+
+## Evidence classes
+
+| Class | Meaning |
+|---|---|
+| **A** Vendor documentation | Official help pages of Schulmanager Online (read December 2026) |
+| **B** Vendor screenshot | Official screenshot on a help page; shows the user interface, not field names |
+| **C** Static web-client analysis | Read from the public JavaScript the web application serves to everybody (no login) |
+| **D** Authenticated API test | Observed with a real account, status codes and counts only |
+| **E** Synthetic test data | Invented fixtures of this repository's tests; they test our code, not the API |
+| **F** Unconfirmed assumption | Plausible, but without evidence |
+
+Sections without a class were established as C (static analysis of the client), except the observation table, which is D.
 
 ## Grades
 
@@ -66,13 +79,52 @@ The integration keeps entity IDs, attribute names and options and fills the exis
 * `final_grades`: final grades of the relevant period types. They are not part of any average, as in the web client.
 * `grading_period_type`: the type that was requested.
 
-The overall and per-subject sensors average only grades of system `0` with a numeric value: an unweighted mean, as before. The web client weights grades and grading blocks according to course settings. The integration passes `weighting` on as delivered but does not apply or invent weights, so its averages can differ from the school's. Points and annotations are left out.
+The overall and per-subject sensors average only grades of system `0` with a numeric value: an **unweighted** mean. They are labelled with `average_type: unweighted`, `official_average: false` and `grading_system: grade_1_6`. The web client weights grades and grading blocks according to course settings (see “How Schulmanager calculates” below). The integration passes `weighting` on as delivered but does not apply or invent weights, so its averages can differ from the school's. Points, annotations and final grades are left out; `excluded_grades` counts them.
 
-The web client shows averages to parents only when the school enables `finalGradesAreVisibleForParents`. The integration does not read that setting; what the server returns for the account decides.
+The web client shows averages to parents only when the school enables `finalGradesAreVisibleForParents`. Since this release the integration reads that setting (see “Release stages” below) and withholds its own averages in the same case.
 
 ### Menu item and visibility
 
 For parents the web client shows the menu item "Noten" only if the settings `gradesAreVisibleForParents` or `finalGradesAreVisibleForParents` of the grades module are true. A missing menu item therefore means that the school has released neither for parents, or that the settings could not be read. It does not tell what the API answers for that account, and it does not tell whether the school offers grades to others. The integration does not turn grades off for it.
+
+## Release stages and module availability
+
+### Release stages
+
+The settings page of the grades module offers four options for “Sichtbarkeit von Noten für Eltern und Schüler” (A: help page “Was sehen Schüler:innen und Eltern im Modul Noten?”, B: its three screenshots, C: the option names in the client). The client stores them in two booleans:
+
+| Option | `gradesAreVisibleForParents` | `finalGradesAreVisibleForParents` | `release.stage` |
+|---|---|---|---|
+| Keine Noten | false | false | `none` |
+| Einzelnoten | true | false | `grades` |
+| Endnoten | false | true | `final_grades` |
+| Einzelnoten und Endnoten | true | true | `all` |
+
+* `parentVisibilityDelay` is the number of days after which a single grade becomes visible to parents (A: “nach wie vielen Tagen”, C). Final grades have no delay: they appear when the grading period has ended and the teacher has set them (A, C). The server applies the delay; the integration only reports `release.delay_days` and never reconstructs a withheld grade.
+* The client shows averages to parents and students only when `finalGradesAreVisibleForParents` is true (C: `canSeeAverageGrade`). The vendor page says the option “Einzelnoten” also shows the Notenbereich average (A). The two statements disagree; the integration follows the stricter one and withholds its averages when only single grades are released (stage `grades`).
+* A setting that is missing or not a real boolean leaves the stage `unknown`. Unknown never blocks a request and never hides an average.
+
+### Active modules
+
+`main/get-active-modules` returns the school's active modules, a list of objects with a `name` (C; seen once with a real account, D). The module `grades` is called `grades`, homework belongs to `classbook`. The web client hides modules that are not in the list. The integration does not request grades from a school whose list is readable and does not contain `grades`.
+
+`get-settings` returns a map `{module: {setting: value}}` with global values under the key `""`. The client looks a setting up in its own module first and then in the global map (C). It answered identically when called as module `grades` and as module `classbook` (D); the integration asks as `main` first and as `classbook` if `main` is refused.
+
+### What the integration does
+
+The two answers are read once per school and hour (a released setting is picked up within the hour; a failed read keeps the last valid answer). `source_status.grades` then carries:
+
+| `availability` | Meaning | Request sent |
+|---|---|---|
+| `available` | Active, answer with grades | yes |
+| `empty` | Active, valid answer without grades | yes |
+| `not_active` | The school's active modules do not list `grades` | no |
+| `not_released` | Stage `none` (both release settings explicitly false) | no |
+| `access_denied` | The request was refused (401/403) although nothing above says why | yes |
+| `api_error` | Timeout, `5xx`, invalid answer | yes |
+| `unknown` | Nothing established | — |
+
+`status` is `unavailable` for `not_active` and `not_released`: neither a success nor a failure. The same fields exist for `source_status.homework`. No HTTP status alone is turned into “not booked” or “not released”.
 
 ## Homework
 
@@ -94,6 +146,20 @@ The menu item "Hausaufgaben" for parents and students is shown when the classboo
 * The setting hides the menu entry. It was not established that the server refuses `get-homework` when it is off, or what it answers then (an empty list, a `403`, a `404` or an error).
 
 So a nested `500` from `classbook/get-homework` is a server-side module error. It does not show that homework is not released, that the request is wrong or that the account lacks access. The integration reports it as `module_error` with `last_api_status: 500`, keeps the last valid homework, and keeps asking on every refresh.
+
+## How Schulmanager calculates (C, not verified against any account)
+
+Read from the web client's grading code. It is recorded here so a later, verified implementation can start from it. **The integration does not apply it.**
+
+* A course has **grading blocks** (“Notenbereiche”, for example written and oral) with a weighting each (`blockPresets`), and **grade types** inside a block (“Notenarten”, for example Schulaufgabe, Abfrage; `typePresets`). Individual grades and grading events carry `gradingBlockId` and `gradeTypeId`. The integration passes the names on as `grading_block` and `grade_type` (with the block's own `weighting`) when the answer lists them.
+* **Block average:** the sum of `value × weighting` over the block's individual grades, plus, for each grading event with a grade, the grade's own weighting or else the event's weighting, divided by the sum of the weightings.
+* **Course average:** with the school's setting “keine Zwischennoten” (`skipIntermediateGrades`) all grades of all blocks are combined by their own weightings. Otherwise the block averages are combined, each multiplied by its block weighting (blocks without a valid average are skipped).
+* **Subject average:** a subject with grades in more than one course is flagged invalid by the client.
+* **Display:** averages are shown with two decimals, **truncated, not rounded** (the client cuts the digits).
+* **Final grades** are entered by teachers; they are not part of the averages.
+* Grading systems must not be mixed inside a block (the client throws).
+
+Consequences for this integration: its unweighted mean can differ from the school's average whenever weightings differ, whenever blocks are weighted, and in the second decimal because the integration rounds. How `skipIntermediateGrades` is read could not be established from the client code, so a faithful calculation is not possible yet. Rounding grades, tendencies (a plus lowers and a minus raises the value by the school's tendency value, C) and the 1–6 versus points scales are treated as above; “Notenpunkte 0 bis 15” are never mixed with grades 1–6.
 
 ## Observed with one parent account (read-only, status numbers only)
 
@@ -125,6 +191,10 @@ What follows:
 
 * What `classbook/get-homework` and the grade call answer for an account whose school has booked and released them. Only such an account can show that the sequence returns real grades and homework.
 * Whether a school with `gradesAreVisibleForParents` off but `finalGradesAreVisibleForParents` on returns only final grades. The integration handles both lists independently.
+* The exact answer of `main/get-active-modules` and `get-settings` for each release stage, and whether `get-settings` answers when sent as module `main`. The reading code tolerates every other outcome (the part stays unknown).
+* Whether the field names `blockPresets`, `typePresets`, `gradingBlockId` and `gradeTypeId` are present in the answer for parents; they are read statically from the client and optional in the integration.
+* How the client obtains `skipIntermediateGrades`, and therefore whether the school's average can be reproduced.
+* Whether the vendor's “Einzelnoten show Notenbereich average” (A) or the client's rule (C) is right for parents.
 
 ## Smallest read-only acceptance test with a real account
 

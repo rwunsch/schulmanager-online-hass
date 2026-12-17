@@ -99,7 +99,7 @@ def capture(cards, index, title, subtitle, path):
     text(50, 44, "SCHULMANAGER ONLINE  /  DEMO", "fine", "#a9e7d8")
     draw.rounded_rectangle((814, 36, 949, 64), radius=14, fill="#c8f5e1")
     text(830, 44, "PSEUDODATEN", "fine", "#175445")
-    text(50, 76, f"BEISPIEL {index} / 05", "fine", "#a9e7d8")
+    text(50, 76, f"BEISPIEL {index} / 07", "fine", "#a9e7d8")
     text(49, 97, title, "hero", "#ffffff")
     text(51, 148, subtitle, "body", "#e5f1f8")
     text(51, 177, "Demo-Schüler 01  ·  Fiktive Demo-Schule", "fine", "#c5e1ed")

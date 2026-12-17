@@ -248,6 +248,9 @@ def _generate_salted_hash(self, password: str, salt: str) -> str:
 ```
 
 ### Homework Response
+
+> **Unconfirmed example.** Only `date`, `subject` and `homework` are confirmed fields; `id`, `teacher`, `completed` and `createdAt` below are not confirmed and the integration does not rely on them. `date` is the lesson date, not a due date. See [Homework](Homework_API_Documentation.md).
+
 ```json
 {
   "results": [

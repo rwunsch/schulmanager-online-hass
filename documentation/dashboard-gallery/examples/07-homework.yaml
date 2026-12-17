@@ -1,0 +1,56 @@
+# Paste into a fresh dashboard's raw configuration editor.
+# Replace sensor.example_homework_overview with the "Homework Overview" sensor of your student
+# and todo.example_homework with its homework list.
+title: Schule – Hausaufgaben
+views:
+  - title: Hausaufgaben
+    path: schule-hausaufgaben
+    cards:
+      - type: markdown
+        title: Hausaufgaben nach Datum
+        content: |-
+          {% set source = 'sensor.example_homework_overview' %}
+          {% set groups = state_attr(source, 'by_date') %}
+          {% set availability = state_attr(source, 'availability') %}
+          {% set status = (state_attr(source, 'source_status') or {}).get('status', '') %}
+          {% set weekdays = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'] %}
+          {% if availability == 'not_active' %}
+          Das Modul Klassenbuch ist an dieser Schule nicht aktiv.
+          {% elif availability == 'not_released' %}
+          Die Schule hat Hausaufgaben für Eltern und Schüler nicht freigegeben.
+          {% elif not has_value(source) or groups is none %}
+          Keine Hausaufgabendaten verfügbar.
+          {% elif groups | length == 0 %}
+          Es sind keine Hausaufgaben eingetragen.
+          {% else %}
+          {% if status == 'stale' %}**Hinweis:** Anzeige der zuletzt geladenen Daten.
+
+          {% endif %}
+          {% filter replace('\n', ' ') %}<table>
+          <thead><tr><th>Datum</th><th>Fach</th><th>Aufgabe</th></tr></thead>
+          <tbody>
+          {% for group in groups %}
+          {% set day = group.date | default('', true) %}
+          {% for item in group['items'] %}
+          <tr>
+          <td>{% if loop.first %}{% if day %}<strong>{{ weekdays[as_datetime(day).weekday()] }} {{ day[8:10] }}.{{ day[5:7] }}.</strong>{% else %}Ohne Datum{% endif %}{% endif %}</td>
+          <td>{{ item.subject | default('–', true) | e }}</td>
+          <td>{{ item.homework | default('–', true) | e }}</td>
+          </tr>
+          {% endfor %}
+          {% endfor %}
+          </tbody>
+          </table>{% endfilter %}
+
+          Datum = Tag der Unterrichtsstunde, zu der die Aufgabe eingetragen wurde.
+
+          Schulmanager liefert kein Fälligkeitsdatum und keinen Erledigungsstatus.
+          {% if state_attr(source, 'truncated') == true %}
+
+          Die Liste zeigt die letzten {{ state_attr(source, 'window_days_back') }} Tage und alles Kommende ({{ state_attr(source, 'shown_count') }} von {{ state_attr(source, 'count') }} Einträgen).
+          {% endif %}
+          {% endif %}
+      # Optional: Home Assistant stores checked items locally across restarts.
+      - type: todo-list
+        title: Abhaken (nur lokal in Home Assistant)
+        entity: todo.example_homework
