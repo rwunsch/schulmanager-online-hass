@@ -21,16 +21,33 @@
           "schedule_highlight": "Evidenzia modifiche orario (usa emoji)",
           "schedule_hide_cancelled_no_highlight": "Nascondi cancellazioni quando evidenziazione disattivata"
         }
+      },
+      "reauth_confirm": {
+        "title": "New password",
+        "description": "Enter the current Schulmanager Online password for {email}. Your entities and settings are kept.",
+        "data": {
+          "password": "Password"
+        }
+      },
+      "reconfigure": {
+        "title": "New password",
+        "description": "Enter the current Schulmanager Online password for {email}. Your entities and settings are kept.",
+        "data": {
+          "password": "Password"
+        }
       }
     },
     "error": {
       "cannot_connect": "Impossibile connettersi a Schulmanager Online",
       "invalid_auth": "Email o password non validi",
       "no_students": "Nessuno studente trovato per questo account",
-      "unknown": "Errore imprevisto"
+      "unknown": "Errore imprevisto",
+      "two_factor": "This account uses two-factor login, which is not supported yet"
     },
     "abort": {
-      "already_configured": "Account già configurato"
+      "already_configured": "Account già configurato",
+      "reauth_successful": "The password was updated",
+      "reconfigure_successful": "The password was updated"
     }
   },
   "options": {
@@ -49,8 +66,7 @@
         }
       }
     }
-  }
-  ,
+  },
   "services": {
     "clear_cache": {
       "name": "Svuota cache di autenticazione",

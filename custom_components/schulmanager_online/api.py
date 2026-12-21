@@ -19,6 +19,14 @@ class SchulmanagerAPIError(Exception):
     """Exception raised for API errors."""
 
 
+class SchulmanagerAuthError(SchulmanagerAPIError):
+    """Raised when Schulmanager rejects the login itself."""
+
+
+class SchulmanagerTwoFactorError(SchulmanagerAPIError):
+    """Raised when the account requires a two-factor code, which is not supported."""
+
+
 class SchulmanagerModuleUnavailableError(SchulmanagerAPIError):
     """Raised when the API answers a module request with status 403.
 
@@ -43,17 +51,45 @@ class SchulmanagerAPI:
         # Multi-school support
         self.institution_id: Optional[int] = None
         self.multiple_accounts: Optional[List[Dict[str, Any]]] = None
+        # User ID of the selected school account; None for single-school logins
+        self.user_id: Optional[int] = None
+        # True after Schulmanager rejected the login; stops further attempts
+        self.auth_failed = False
 
-    async def authenticate(self, *, institution_id: Optional[int] = None) -> None:
-        """Authenticate with the API. Pass institution_id to select a school when required."""
+    async def authenticate(
+        self, *, institution_id: Optional[int] = None, user_id: Optional[int] = None
+    ) -> None:
+        """Authenticate with the API.
+
+        For accounts with several schools the first login returns
+        multipleAccounts. Its ids are user ids, so select a school with user_id.
+        """
         try:
-            await self._login(institution_id=institution_id)
+            await self._login(institution_id=institution_id, user_id=user_id)
 
+        except SchulmanagerAuthError as e:
+            self.token = None
+            self.auth_failed = True
+            _LOGGER.error("Authentication failed: %s", e)
+            raise
+        except SchulmanagerTwoFactorError:
+            raise
         except Exception as e:
             _LOGGER.error("Authentication failed: %s", e)
             raise SchulmanagerAPIError(f"Authentication failed: {e}") from e
 
-    async def _login(self, *, institution_id: Optional[int] = None) -> None:
+    async def _reauthenticate(self) -> None:
+        """Log in again as the same school account."""
+        if self.auth_failed:
+            raise SchulmanagerAuthError("Login was rejected")
+        if self.user_id is not None:
+            await self.authenticate(user_id=self.user_id)
+        else:
+            await self.authenticate(institution_id=self.institution_id)
+
+    async def _login(
+        self, *, institution_id: Optional[int] = None, user_id: Optional[int] = None
+    ) -> None:
         """Login with the configured password over HTTPS."""
         payload = {
             "emailOrUsername": self.email,
@@ -61,8 +97,12 @@ class SchulmanagerAPI:
             "mobileApp": False,
             "institutionId": institution_id,
         }
+        if user_id is not None:
+            payload["userId"] = user_id
         
         async with self.session.post(LOGIN_URL, json=payload) as response:
+            if response.status in (401, 403):
+                raise SchulmanagerAuthError(f"Login failed: {response.status}")
             if response.status != 200:
                 raise SchulmanagerAPIError(f"Login failed: {response.status}")
             
@@ -71,6 +111,8 @@ class SchulmanagerAPI:
             if isinstance(data, dict) and "multipleAccounts" in data:
                 accounts = data.get("multipleAccounts") or []
                 if isinstance(accounts, list) and accounts:
+                    if user_id is not None or institution_id is not None:
+                        raise SchulmanagerAPIError("School selection was not accepted")
                     self.multiple_accounts = accounts  # [{ id, label }, ...]
                     self.token = None
                     self.user_data = {}
@@ -80,10 +122,15 @@ class SchulmanagerAPI:
             self.token = data.get("jwt") or data.get("token")  # Try both jwt and token
             
             if not self.token:
+                if data.get("requireTOTP") or data.get("requireTwoFactorEmailCode"):
+                    raise SchulmanagerTwoFactorError("Two-factor login is not supported")
                 raise SchulmanagerAPIError("No token received (and no multipleAccounts)")
             
             # Store user data for later use
             self.user_data = data.get("user", {})
+            
+            self.user_id = user_id
+            self.auth_failed = False
             
             # Set token expiration (1 hour from now)
             self.token_expires = datetime.now() + timedelta(hours=1)
@@ -106,13 +153,13 @@ class SchulmanagerAPI:
     async def _ensure_authenticated(self) -> None:
         """Ensure we have a valid token."""
         if not self.token or not self.token_expires:
-            await self.authenticate(institution_id=self.institution_id)
+            await self._reauthenticate()
             return
         
         # Check if token is about to expire (refresh 5 minutes early)
         if datetime.now() >= (self.token_expires - timedelta(minutes=5)):
             _LOGGER.debug("Token expiring soon, refreshing...")
-            await self.authenticate(institution_id=self.institution_id)
+            await self._reauthenticate()
 
     async def _detect_bundle_version(self) -> str:
         """
@@ -308,6 +355,20 @@ class SchulmanagerAPI:
         return self.bundle_version
 
     async def _make_api_call(self, requests: List[Dict[str, Any]]) -> Dict[str, Any]:
+        """Make an API call and log in again once if the session was dropped.
+
+        A dropped session can be reported inside an HTTP 200 answer as status
+        401 of the individual results.
+        """
+        response = await self._send_api_call(requests)
+        results = response.get("results") if isinstance(response, dict) else None
+        if any(isinstance(r, dict) and r.get("status") == 401 for r in results or []):
+            _LOGGER.debug("Session rejected (result status 401), logging in again")
+            await self._reauthenticate()
+            response = await self._send_api_call(requests)
+        return response
+
+    async def _send_api_call(self, requests: List[Dict[str, Any]]) -> Dict[str, Any]:
         """Make an authenticated API call with detailed logging."""
         await self._ensure_authenticated()
         
@@ -336,7 +397,7 @@ class SchulmanagerAPI:
             if response.status == 401:
                 # Token might be invalid, try to re-authenticate once
                 _LOGGER.debug("🔄 Got 401, trying to re-authenticate...")
-                await self.authenticate()
+                await self._reauthenticate()
                 headers = {"Authorization": f"Bearer {self.token}"}
                 
                 _LOGGER.debug("🔄 Retrying API call with new token...")
@@ -417,7 +478,7 @@ class SchulmanagerAPI:
             students = []
             
             # Check for associated parents (parent account)
-            associated_parents = self.user_data.get("associatedParents", [])
+            associated_parents = self.user_data.get("associatedParents") or []
             for parent in associated_parents:
                 student = parent.get("student")
                 if student:
@@ -837,4 +898,4 @@ class SchulmanagerAPI:
 
     async def refresh_token(self) -> None:
         """Refresh the authentication token."""
-        await self.authenticate(institution_id=self.institution_id)
+        await self._reauthenticate()

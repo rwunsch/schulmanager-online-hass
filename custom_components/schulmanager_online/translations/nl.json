@@ -21,16 +21,33 @@
           "schedule_highlight": "Roosterwijzigingen markeren (emoji's gebruiken)",
           "schedule_hide_cancelled_no_highlight": "Geannuleerde lessen verbergen wanneer markering uit staat"
         }
+      },
+      "reauth_confirm": {
+        "title": "New password",
+        "description": "Enter the current Schulmanager Online password for {email}. Your entities and settings are kept.",
+        "data": {
+          "password": "Wachtwoord"
+        }
+      },
+      "reconfigure": {
+        "title": "New password",
+        "description": "Enter the current Schulmanager Online password for {email}. Your entities and settings are kept.",
+        "data": {
+          "password": "Wachtwoord"
+        }
       }
     },
     "error": {
       "cannot_connect": "Kan geen verbinding maken met Schulmanager Online",
       "invalid_auth": "Ongeldig e-mail of wachtwoord",
       "no_students": "Geen studenten gevonden voor dit account",
-      "unknown": "Onverwachte fout opgetreden"
+      "unknown": "Onverwachte fout opgetreden",
+      "two_factor": "This account uses two-factor login, which is not supported yet"
     },
     "abort": {
-      "already_configured": "Account is al geconfigureerd"
+      "already_configured": "Account is al geconfigureerd",
+      "reauth_successful": "The password was updated",
+      "reconfigure_successful": "The password was updated"
     }
   },
   "options": {
@@ -49,8 +66,7 @@
         }
       }
     }
-  }
-  ,
+  },
   "services": {
     "clear_cache": {
       "name": "Authenticatiecache wissen",

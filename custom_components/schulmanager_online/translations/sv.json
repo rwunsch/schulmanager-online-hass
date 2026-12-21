@@ -21,16 +21,33 @@
           "schedule_highlight": "Markera schemaändringar (använd emojis)",
           "schedule_hide_cancelled_no_highlight": "Dölj inställda lektioner när markering är av"
         }
+      },
+      "reauth_confirm": {
+        "title": "New password",
+        "description": "Enter the current Schulmanager Online password for {email}. Your entities and settings are kept.",
+        "data": {
+          "password": "Lösenord"
+        }
+      },
+      "reconfigure": {
+        "title": "New password",
+        "description": "Enter the current Schulmanager Online password for {email}. Your entities and settings are kept.",
+        "data": {
+          "password": "Lösenord"
+        }
       }
     },
     "error": {
       "cannot_connect": "Kunde inte ansluta till Schulmanager Online",
       "invalid_auth": "Ogiltig e-post eller lösenord",
       "no_students": "Inga studenter hittades för detta konto",
-      "unknown": "Oväntat fel inträffade"
+      "unknown": "Oväntat fel inträffade",
+      "two_factor": "This account uses two-factor login, which is not supported yet"
     },
     "abort": {
-      "already_configured": "Kontot är redan konfigurerat"
+      "already_configured": "Kontot är redan konfigurerat",
+      "reauth_successful": "The password was updated",
+      "reconfigure_successful": "The password was updated"
     }
   },
   "options": {
@@ -49,8 +66,7 @@
         }
       }
     }
-  }
-  ,
+  },
   "services": {
     "clear_cache": {
       "name": "Rensa autentiseringscache",

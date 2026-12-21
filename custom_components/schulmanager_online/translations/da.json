@@ -21,16 +21,33 @@
           "schedule_highlight": "Fremhæv planændringer (brug emojis)",
           "schedule_hide_cancelled_no_highlight": "Skjul aflysninger når fremhævning er slået fra"
         }
+      },
+      "reauth_confirm": {
+        "title": "New password",
+        "description": "Enter the current Schulmanager Online password for {email}. Your entities and settings are kept.",
+        "data": {
+          "password": "Adgangskode"
+        }
+      },
+      "reconfigure": {
+        "title": "New password",
+        "description": "Enter the current Schulmanager Online password for {email}. Your entities and settings are kept.",
+        "data": {
+          "password": "Adgangskode"
+        }
       }
     },
     "error": {
       "cannot_connect": "Kunne ikke forbinde til Schulmanager Online",
       "invalid_auth": "Ugyldig e-mail eller adgangskode",
       "no_students": "Ingen studerende fundet for denne konto",
-      "unknown": "Uventet fejl opstod"
+      "unknown": "Uventet fejl opstod",
+      "two_factor": "This account uses two-factor login, which is not supported yet"
     },
     "abort": {
-      "already_configured": "Kontoen er allerede konfigureret"
+      "already_configured": "Kontoen er allerede konfigureret",
+      "reauth_successful": "The password was updated",
+      "reconfigure_successful": "The password was updated"
     }
   },
   "options": {
@@ -49,8 +66,7 @@
         }
       }
     }
-  }
-  ,
+  },
   "services": {
     "clear_cache": {
       "name": "Ryd godkendelsescache",

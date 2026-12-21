@@ -8,6 +8,14 @@ from typing import Any, Dict, List, Optional, Set
 _LOGGER = logging.getLogger(__name__)
 
 
+def _period_sort_number(value: Any) -> int:
+    """Return a sortable period number; lessons without one sort first."""
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return 0
+
+
 def is_free_hour(lesson: Dict[str, Any]) -> bool:
     """Check if a lesson is a free hour."""
     return (
@@ -161,8 +169,9 @@ def add_free_hours_to_schedule(
     
     # Sort all lessons (including free hours) by date and time
     all_lessons_with_free.sort(key=lambda x: (
-        x.get("date", ""), 
-        int(x.get("class_hour_number", 0))
+        x.get("date") or "",
+        _period_sort_number(x.get("class_hour_number")),
+        x.get("start_time") or "",
     ))
     
     _LOGGER.debug(f"Total lessons with free hours: {len(all_lessons_with_free)}")
