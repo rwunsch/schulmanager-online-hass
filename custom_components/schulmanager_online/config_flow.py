@@ -9,9 +9,10 @@ import voluptuous as vol
 from homeassistant import config_entries
 from homeassistant.const import CONF_EMAIL, CONF_PASSWORD
 from homeassistant.data_entry_flow import FlowResult
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
-from .accounts import AccountLogin
+from .accounts import AccountLogin, async_update_school, login_issue_id
 from .api import SchulmanagerTwoFactorError, failure_reason
 from .const import (
     CONF_LOOKAHEAD_WEEKS, 
@@ -137,6 +138,10 @@ class SchulmanagerOnlineConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     ) -> Optional[FlowResult]:
         """Log in to all schools; None if the form must be shown again."""
         known = entry.data if entry else {}
+
+        def store_device(school_id: Any, device: Optional[Dict[str, Any]]) -> None:
+            async_update_school(self.hass, entry, school_id, device=device)
+
         self._login = AccountLogin(
             async_get_clientsession(self.hass),
             self._data[CONF_EMAIL],
@@ -145,6 +150,7 @@ class SchulmanagerOnlineConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             # A remembered device logs in without the password, so it must not
             # be used to check a new one.
             use_known_devices=self._data[CONF_PASSWORD] == known.get(CONF_PASSWORD),
+            on_device_update=store_device if entry else None,
         )
         try:
             await self._login.async_advance()
@@ -161,9 +167,9 @@ class SchulmanagerOnlineConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             return self._show_code_form()
         self._data["schools"] = self._login.schools
         if self.source == config_entries.SOURCE_REAUTH:
-            return self._update_entry(self._get_reauth_entry(), "reauth_successful")
+            return await self._async_update_entry(self._get_reauth_entry(), "reauth_successful")
         if self.source == config_entries.SOURCE_RECONFIGURE:
-            return self._update_entry(self._get_reconfigure_entry(), "reconfigure_successful")
+            return await self._async_update_entry(self._get_reconfigure_entry(), "reconfigure_successful")
         return await self.async_step_options()
 
     def _show_code_form(self, errors: Optional[Dict[str, str]] = None) -> FlowResult:
@@ -196,14 +202,26 @@ class SchulmanagerOnlineConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             return self.async_abort(reason=_error_key(err))
         return await self._async_continue()
 
-    def _update_entry(self, entry: config_entries.ConfigEntry, reason: str) -> FlowResult:
+    async def _async_update_entry(
+        self, entry: config_entries.ConfigEntry, reason: str
+    ) -> FlowResult:
         """Store password, schools and devices; entities and options stay."""
         password_changed = entry.data.get(CONF_PASSWORD) != self._data[CONF_PASSWORD]
+        assert self._login is not None
+        stored = {school.get("id"): school for school in entry.data.get("schools") or []}
+        for school in self._data["schools"]:
+            # A device can be renewed while the dialog is open: the stored one is newer.
+            device = stored.pop(school["id"], {}).get("device")
+            if device and school["id"] not in self._login.new_device_ids:
+                school["device"] = device
+        for school_id in stored:
+            ir.async_delete_issue(self.hass, DOMAIN, login_issue_id(entry, school_id))
         loaded = bool(getattr(entry, "update_listeners", None))
         self.hass.config_entries.async_update_entry(entry, data={**entry.data, **self._data})
         # A loaded entry reloads through its update listener when the password changed.
         if not (loaded and password_changed):
             self.hass.config_entries.async_schedule_reload(entry.entry_id)
+        await self._login.async_delete_replaced_devices()
         return self.async_abort(reason=reason)
 
     async def async_step_options(

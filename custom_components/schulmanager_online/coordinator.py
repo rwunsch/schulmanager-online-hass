@@ -110,6 +110,7 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
 
     def _raise_if_auth_rejected(self) -> None:
         if self._auth_rejected_everywhere():
+            self._report_login_problems()
             # HA starts one reauth flow for this entry and stops polling until
             # the reload after reauth; no login is sent in the meantime.
             raise ConfigEntryAuthFailed("Schulmanager rejected the stored credentials")

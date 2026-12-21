@@ -16,7 +16,12 @@ from homeassistant.helpers.device_registry import (
 from homeassistant.helpers import entity_registry as er, issue_registry as ir
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
-from .accounts import async_load_school, login_arguments
+from .accounts import (
+    async_load_school,
+    async_update_school,
+    login_arguments,
+    login_issue_id,
+)
 from .api import (
     SchulmanagerAPI,
     SchulmanagerAuthError,
@@ -93,8 +98,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     failure = "no_students"
 
     for school in schools:
-        if not school.get("id") and not school.get("_legacy"):
+        if school.get("id") is None and not school.get("_legacy"):
             _LOGGER.warning("Skipping school without an ID")
+            continue
+        if school.get("needs_code"):
+            # Another login would only send another e-mail. The dialog clears this.
+            login_problems[school["id"]] = "two_factor"
             continue
         api = _create_api(hass, entry, session, school)
         try:
@@ -115,6 +124,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             reason = failure = failure_reason(err)
             if isinstance(err, SchulmanagerTwoFactorError):
                 login_problems[school["id"]] = "two_factor"
+                async_update_school(hass, entry, school["id"], needs_code=True)
             elif isinstance(err, SchulmanagerAuthError):
                 login_problems[school["id"]] = "password"
             elif is_temporary_connection_error(err):
@@ -125,22 +135,23 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         all_students.extend(students)
         api_instances[school["id"]] = api
 
+    names = {school["id"]: school.get("name") or "Schulmanager" for school in schools}
     if not all_students:
+        # Ask the user before retrying: each retry would repeat the rejected login.
+        # If a school accepted the password, a new password would not help.
+        if "two_factor" in login_problems.values() or (login_problems and not accepted_logins):
+            raise ConfigEntryAuthFailed("Schulmanager rejected the stored credentials")
+        _async_report_login_problems(hass, entry, names, login_problems)
         if retry_reason is not None:
             raise ConfigEntryNotReady(f"Temporary Schulmanager setup failure ({retry_reason})")
-        if login_problems and not accepted_logins:
-            # Every school rejected the login and none was merely unreachable. If any
-            # school accepted it, the account is fine and reauth would not help.
-            raise ConfigEntryAuthFailed("Schulmanager rejected the stored credentials")
         _LOGGER.error("Failed to sign in or load students (%s)", failure)
         return False
     _LOGGER.info("Found %d students at %d schools", len(all_students), len(api_instances))
 
-    incomplete = any(
-        school["id"] not in api_instances for school in schools if school.get("id")
-    )
     _async_update_legacy_unique_ids(hass, entry, all_students)
-    all_students = _resolve_student_owners(hass, entry, all_students, incomplete)
+    all_students = _resolve_student_owners(
+        hass, entry, all_students, bool(pending_school_ids)
+    )
 
     # Create coordinator with API instances
     coordinator = SchulmanagerDataUpdateCoordinator(
@@ -148,7 +159,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     )
     coordinator.set_students(all_students)
     coordinator.login_problems = login_problems
-    names = {school["id"]: school.get("name") or "Schulmanager" for school in schools}
     coordinator.report_login_problems = lambda problems: _async_report_login_problems(
         hass, entry, names, problems
     )
@@ -198,13 +208,7 @@ def _create_api(
 
     @callback
     def store_device(device: dict[str, Any] | None) -> None:
-        stored = [dict(item) for item in entry.data.get("schools") or []]
-        for item in stored:
-            if item.get("id") == school["id"]:
-                item.pop("device", None)
-                if device:
-                    item["device"] = device
-        hass.config_entries.async_update_entry(entry, data={**entry.data, "schools": stored})
+        async_update_school(hass, entry, school["id"], device=device)
 
     return SchulmanagerAPI(
         entry.data[CONF_EMAIL],
@@ -213,10 +217,6 @@ def _create_api(
         user_device=school.get("device"),
         on_device_update=store_device,
     )
-
-
-def _login_issue_id(entry: ConfigEntry, school_id: Any) -> str:
-    return f"school_login_{entry.entry_id}_{school_id}"
 
 
 @callback
@@ -231,18 +231,20 @@ def _async_report_login_problems(
     if "two_factor" in problems.values():
         entry.async_start_reauth(hass)
     for school_id, name in names.items():
+        if problems.get(school_id) == "two_factor":
+            async_update_school(hass, entry, school_id, needs_code=True)
         if problems.get(school_id) == "password":
             ir.async_create_issue(
                 hass,
                 DOMAIN,
-                _login_issue_id(entry, school_id),
+                login_issue_id(entry, school_id),
                 is_fixable=False,
                 severity=ir.IssueSeverity.WARNING,
                 translation_key="school_login_failed",
                 translation_placeholders={"school": name},
             )
         else:
-            ir.async_delete_issue(hass, DOMAIN, _login_issue_id(entry, school_id))
+            ir.async_delete_issue(hass, DOMAIN, login_issue_id(entry, school_id))
 
 
 @callback
@@ -385,7 +387,7 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Remove stored data and the devices remembered for two-factor logins."""
     await homework_store(hass, entry.entry_id).async_remove()
     for school in entry.data.get("schools") or []:
-        ir.async_delete_issue(hass, DOMAIN, _login_issue_id(entry, school.get("id")))
+        ir.async_delete_issue(hass, DOMAIN, login_issue_id(entry, school.get("id")))
         if not (device := school.get("device")):
             continue
         api = SchulmanagerAPI(

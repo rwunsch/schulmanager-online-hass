@@ -280,7 +280,8 @@ class SchulmanagerAPI:
         """Log in with the remembered device; False if it was revoked."""
         payload = {"device": self.user_device, "reason": "detected-logged-out"}
         async with self.session.post(DEVICE_LOGIN_URL, json=payload) as response:
-            if response.status == 401:
+            if 400 <= response.status < 500 and response.status not in RETRYABLE_LOGIN_STATUSES:
+                # 401 means revoked. Any other refusal must not become a dead end either.
                 _LOGGER.warning("Schulmanager no longer accepts the remembered device")
                 self._set_user_device(None)
                 return False

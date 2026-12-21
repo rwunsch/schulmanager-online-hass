@@ -7,9 +7,11 @@ own and one failing school does not hide the others.
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 import aiohttp
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import HomeAssistant, callback
 
 from .api import (
     SchulmanagerAPI,
@@ -27,7 +29,29 @@ def login_arguments(school: Dict[str, Any]) -> Dict[str, Any]:
     """Arguments of ``authenticate`` that select the account of a stored school."""
     if school.get("user_id") is not None:
         return {"user_id": school["user_id"]}
-    return {"institution_id": school.get("id")}
+    return {"institution_id": school.get("id") or None}
+
+
+def login_issue_id(entry: ConfigEntry, school_id: Any) -> str:
+    """ID of the repair notice for a school that rejects the password."""
+    return f"school_login_{entry.entry_id}_{school_id}"
+
+
+@callback
+def async_update_school(
+    hass: HomeAssistant, entry: ConfigEntry, school_id: Any, **values: Any
+) -> None:
+    """Change values of one stored school; None removes a value."""
+    schools = [dict(school) for school in entry.data.get("schools") or []]
+    for school in schools:
+        if school.get("id") == school_id:
+            for key, value in values.items():
+                if value is None:
+                    school.pop(key, None)
+                else:
+                    school[key] = value
+    if schools != (entry.data.get("schools") or []):
+        hass.config_entries.async_update_entry(entry, data={**entry.data, "schools": schools})
 
 
 async def async_load_school(api: SchulmanagerAPI, school: Dict[str, Any]) -> List[Dict[str, Any]]:
@@ -79,6 +103,7 @@ class AccountLogin:
         *,
         known_schools: Optional[List[Dict[str, Any]]] = None,
         use_known_devices: bool = False,
+        on_device_update: Optional[Callable[[Any, Optional[Dict[str, Any]]], None]] = None,
     ) -> None:
         self._session = session
         self._email = email
@@ -87,6 +112,11 @@ class AccountLogin:
         self._use_known_devices = use_known_devices
         self._queue: Optional[List[Dict[str, Any]]] = None
         self._errors: List[Exception] = []
+        self._on_device_update = on_device_update
+        self._unidentified: Optional[Exception] = None
+        self._replaced_devices: List[tuple[SchulmanagerAPI, Dict[str, Any]]] = []
+        # Schools with a device from a code entered in this dialog
+        self.new_device_ids: set = set()
         self.schools: List[Dict[str, Any]] = []
         self.students: List[Dict[str, Any]] = []
         # The account waiting for a code: {"user_id", "name", "method"}
@@ -106,21 +136,31 @@ class AccountLogin:
         return {}
 
     def _api(self, user_id: Optional[int], *, with_device: bool = True) -> SchulmanagerAPI:
-        device = None
-        if with_device and self._use_known_devices:
-            device = self._known_school(user_id).get("device")
-        return SchulmanagerAPI(self._email, self._password, self._session, user_device=device)
+        known = self._known_school(user_id) if with_device and self._use_known_devices else {}
+
+        def store_device(device: Optional[Dict[str, Any]]) -> None:
+            # At once: the dialog may be closed before the other schools are done.
+            if known and self._on_device_update is not None:
+                self._on_device_update(known["id"], device)
+
+        return SchulmanagerAPI(
+            self._email, self._password, self._session,
+            user_device=known.get("device"), on_device_update=store_device,
+        )
 
     async def async_advance(self) -> None:
         """Log in to the remaining schools until done or a code is needed."""
         if self._queue is None:
-            api = self._api(None)
+            # Only a password login tells whether schools were added to the account.
+            api = self._api(None, with_device=False)
             try:
                 await api.authenticate()
             except SchulmanagerTwoFactorError as err:
                 self._queue = []
-                self.pending = {"user_id": None, "name": "", "method": err.method}
-                return
+                api = self._api(None)
+                if not await self._async_device_works(api):
+                    self.pending = {"user_id": None, "name": "", "method": err.method}
+                    return
             accounts = api.get_multiple_accounts()
             if not accounts:
                 self._queue = []
@@ -144,6 +184,16 @@ class AccountLogin:
             except Exception as err:
                 self._keep_failed_school(api, account, err)
 
+        if self._unidentified is not None:
+            stored = {school["id"] for school in self.schools}
+            if any(
+                school.get("user_id") is None and school.get("id") not in stored
+                for school in self._known
+            ):
+                # The failed account may be this stored school. Saving it under
+                # another ID would create new entities, so change nothing.
+                raise self._unidentified
+
         if not self.students:
             for err in self._errors:
                 if isinstance(err, SchulmanagerAuthError):
@@ -151,6 +201,23 @@ class AccountLogin:
             if self._errors:
                 raise self._errors[0]
             raise SchulmanagerAPIError("No students found for this account", reason="no_students")
+
+    @staticmethod
+    async def _async_device_works(api: SchulmanagerAPI) -> bool:
+        try:
+            return await api.login_with_device()
+        except Exception as err:
+            _LOGGER.debug("Login with the remembered device failed (%s)", failure_reason(err))
+            return False
+
+    async def async_delete_replaced_devices(self) -> None:
+        """Remove replaced devices from the account, after the new ones are stored."""
+        for api, device in self._replaced_devices:
+            try:
+                await api.delete_user_device(device)
+            except Exception as err:
+                _LOGGER.debug("Could not remove a replaced device (%s)", failure_reason(err))
+        self._replaced_devices.clear()
 
     async def async_submit_code(self, code: str) -> None:
         """Log in to the waiting school with a code and continue.
@@ -168,14 +235,13 @@ class AccountLogin:
         self.pending = None
         old_device = self._known_school(account["user_id"], api.institution_id).get("device")
         if old_device and api.user_device and old_device != api.user_device:
-            try:
-                await api.delete_user_device(old_device)
-            except Exception as err:
-                _LOGGER.debug("Could not remove the previous device (%s)", failure_reason(err))
+            self._replaced_devices.append((api, old_device))
         try:
             await self._async_collect(api, account["user_id"], account["name"])
         except Exception as err:
             self._keep_failed_school(api, account, err)
+        if api.user_device and self.schools:
+            self.new_device_ids.add(self.schools[-1]["id"])
         await self.async_advance()
 
     def _keep_failed_school(
@@ -186,14 +252,17 @@ class AccountLogin:
         self._errors.append(err)
         user_id = account["user_id"]
         known = self._known_school(user_id, api.institution_id)
+        if not known and api.institution_id is None:
+            self._unidentified = err
         school = {
             "id": self._school_id(known, api.institution_id, user_id),
             "name": known.get("name") or account["name"] or "Schulmanager",
         }
         if user_id is not None:
             school["user_id"] = user_id
-        if api.user_device:
-            school["device"] = api.user_device
+        # A remembered device may still work although the password does not.
+        if device := api.user_device or known.get("device"):
+            school["device"] = device
         self.schools.append(school)
 
     def _school_id(
@@ -202,7 +271,7 @@ class AccountLogin:
         """A stored school keeps its ID; entities and data owners refer to it."""
         taken = {school["id"] for school in self.schools}
         for candidate in (known.get("id"), institution_id):
-            if candidate and candidate not in taken:
+            if candidate is not None and candidate not in taken:
                 return candidate
         return user_id if user_id is not None else 0
 

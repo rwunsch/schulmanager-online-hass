@@ -283,6 +283,7 @@ class SetupRetryTests(unittest.IsolatedAsyncioTestCase):
             async_get_device_registry=Mock(),
             async_register_devices=Mock(),
             er=Mock(async_entries_for_config_entry=Mock(return_value=[])),
+            ir=Mock(),
         )
         return hass, entry, session, patches
 
@@ -361,23 +362,19 @@ class SetupRetryTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn(self.private, "".join(logs.output))
         hass.config_entries.async_forward_entry_setups.assert_awaited_once()
 
-    async def test_multi_school_setup_retries_when_no_school_loads_and_one_failure_is_temporary(self):
+    async def test_multi_school_setup_retries_when_all_schools_are_unreachable(self):
         schools = [{"id": 11, "name_short": "School One"}, {"id": 22, "name_short": "School Two"}]
-        for first_reply, retry_expected in ((TimeoutError(self.private), True),
-                                            (Response(status=403), False)):
-            with self.subTest(retry_expected=retry_expected):
-                hass, entry, session, patches = self.prepare_setup(
-                    [first_reply, Response(status=401)], schools=schools,
-                )
+        for replies, expected in (
+            ([TimeoutError(self.private), Response(status=503)], "ConfigEntryNotReady"),
+            # A rejected login is not repeated with every retry: ask the user.
+            ([TimeoutError(self.private), Response(status=401)], "ConfigEntryAuthFailed"),
+            ([Response(status=403), Response(status=401)], "ConfigEntryAuthFailed"),
+        ):
+            with self.subTest(expected=expected):
+                hass, entry, session, patches = self.prepare_setup(replies, schools=schools)
                 with patches, self.assertLogs(level="WARNING") as logs:
-                    if retry_expected:
-                        with self.assertRaisesRegex(integration.ConfigEntryNotReady, "timeout"):
-                            await integration.async_setup_entry(hass, entry)
-                    else:
-                        # Every school rejected the login and none was merely
-                        # unreachable: confirmed rejection, reauth instead of retry.
-                        with self.assertRaises(integration.ConfigEntryAuthFailed):
-                            await integration.async_setup_entry(hass, entry)
+                    with self.assertRaises(getattr(integration, expected)):
+                        await integration.async_setup_entry(hass, entry)
                 self.assertEqual(len(session.posts), 2)
                 self.assertNotIn(self.private, "".join(logs.output))
                 self.assertFalse(hass.data)
@@ -700,14 +697,14 @@ class ReauthTests(unittest.IsolatedAsyncioTestCase):
         runtime = hass.data[integration.DOMAIN][entry.entry_id]
         self.assertEqual(list(runtime["api_instances"]), [22])
 
-    async def test_multi_school_setup_prefers_retry_over_reauth_when_a_school_is_unreachable(self):
+    async def test_rejected_login_asks_the_user_even_when_another_school_is_unreachable(self):
         schools = [{"id": 11, "name_short": "One"}, {"id": 22, "name_short": "Two"}]
         helper = SetupRetryTests()
         hass, entry, _, patches = helper.prepare_setup(
             [Response(status=403), Response(status=503)], schools=schools,
         )
         with patches, self.assertLogs(level="WARNING"):
-            with self.assertRaises(integration.ConfigEntryNotReady):
+            with self.assertRaises(integration.ConfigEntryAuthFailed):
                 await integration.async_setup_entry(hass, entry)
 
     async def test_multi_school_accepted_login_with_empty_roster_is_not_a_credential_rejection(self):

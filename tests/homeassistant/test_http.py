@@ -26,6 +26,7 @@ class Server:
         self.users, self.password, self.logins = users, "old", []
         self.expired, self.down, self.odd_lesson = set(), False, False
         self.down_users, self.two_factor, self.passwords = set(), {}, {}
+        self.no_institution, self.rotate, self.device_status = False, False, 401
         self.devices, self.device_logins, self.deleted, self.blocked = {}, [], [], set()
         self.students = {uid: dict(ACCOUNTS[uid][1]) for uid in ACCOUNTS}
 
@@ -62,12 +63,16 @@ class Server:
         if self.down or uid in self.down_users:
             return 503, {}
         if uid is None:
-            return 401, {}
+            return self.device_status, {}
+        if self.rotate:
+            del self.devices[body["device"]["id"]]
+            device = {"id": body["device"]["id"] + "x"}; self.devices[device["id"]] = uid
+            return 200, {**self.session(uid), "userDevice": device}
         return 200, self.session(uid)
 
     def session(self, uid):
         self.expired.discard(uid)
-        return {"jwt": f"tok{uid}", "user": {"id": uid, "institutionId": ACCOUNTS[uid][0],
+        return {"jwt": f"tok{uid}", "user": {"id": uid, "institutionId": None if self.no_institution else ACCOUNTS[uid][0],
                      "associatedParents": [{"student": dict(self.students[uid])}] if self.students[uid] else [], "associatedStudent": None}}
 
     def call(self, uid, body):
