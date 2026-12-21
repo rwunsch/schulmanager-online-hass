@@ -7,6 +7,7 @@ from typing import Any, Dict, List, Optional
 from homeassistant.components.sensor import SensorEntity, SensorEntityDescription
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.util import dt as dt_util
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -51,9 +52,12 @@ from .const import (
     SENSOR_TODAY_LESSONS,
     SENSOR_TOMORROW_LESSONS,
     SENSOR_NEXT_SCHOOL_DAY,
+    SENSOR_SCHOOL_START,
+    SENSOR_SCHOOL_END,
 )
 from .coordinator import SchulmanagerDataUpdateCoordinator
 from . import schedule_sensors
+from .school_day_sensors import get_school_day_bounds
 from . import homework_sensors
 from . import exam_sensors
 
@@ -61,6 +65,12 @@ _LOGGER = logging.getLogger(__name__)
 
 
 SENSOR_DESCRIPTIONS = [
+    SensorEntityDescription(
+        key=SENSOR_SCHOOL_START, name="School Start", icon=ICON_CLOCK,
+    ),
+    SensorEntityDescription(
+        key=SENSOR_SCHOOL_END, name="School End", icon=ICON_CLOCK,
+    ),
     SensorEntityDescription(
         key=SENSOR_CURRENT_LESSON,
         name="Current Lesson",
@@ -309,6 +319,13 @@ class SchulmanagerOnlineSensor(CoordinatorEntity, SensorEntity):
         if not student_data:
             return None
 
+        if self.entity_description.key in (SENSOR_SCHOOL_START, SENSOR_SCHOOL_END):
+            bounds = get_school_day_bounds(student_data, dt_util.now())
+            if not bounds["lesson_count"]:
+                return "No lessons"
+            field = "start_time" if self.entity_description.key == SENSOR_SCHOOL_START else "end_time"
+            return bounds[field]
+
         # Schedule sensors
         if self.entity_description.key == SENSOR_CURRENT_LESSON:
             return schedule_sensors.get_current_lesson_state(student_data)
@@ -381,6 +398,14 @@ class SchulmanagerOnlineSensor(CoordinatorEntity, SensorEntity):
         if "info" in student_data:
             student_info = student_data["info"]
             attributes[ATTR_CLASS_NAME] = student_info.get("classId", "")
+
+        if self.entity_description.key in (SENSOR_SCHOOL_START, SENSOR_SCHOOL_END):
+            bounds = get_school_day_bounds(student_data, dt_util.now())
+            attributes.update({
+                "school_date": bounds["school_date"],
+                "schedule_source": bounds["schedule_source"],
+                "lesson_count": bounds["lesson_count"],
+            })
 
         # Schedule sensors
         if self.entity_description.key == SENSOR_CURRENT_LESSON:
