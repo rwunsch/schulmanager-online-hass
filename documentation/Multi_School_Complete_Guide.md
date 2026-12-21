@@ -14,7 +14,7 @@
 
 ## Executive Summary
 
-**Account Tested**: `wunsch@gmx.de`  
+**Account Tested**: `parent@example.com`  
 **Institution ID**: `13309`  
 **Student ID**: `4333047` (Marc Cedric Wunsch)  
 **Multi-School Status**: ❌ **Single school account** (no `multipleAccounts` response)
@@ -29,7 +29,7 @@
 ```bash
 POST /api/login
 {
-  "emailOrUsername": "wunsch@gmx.de",
+  "emailOrUsername": "parent@example.com",
   "hash": "...",
   "institutionId": null
 }
@@ -69,7 +69,7 @@ POST /api/login
 ```bash
 POST /api/login
 {
-  "emailOrUsername": "wunsch@gmx.de",
+  "emailOrUsername": "parent@example.com",
   "hash": "...",
   "institutionId": 13309
 }
@@ -91,7 +91,7 @@ POST /api/login
 **Storage Level**: Config Entry (Account Level) with Multiple Schools
 ```python
 entry.data = {
-    "email": "wunsch@gmx.de",
+    "email": "parent@example.com",
     "password": "***",
     "schools": [
         {"id": 13309, "name": "Gymnasium München"},
@@ -500,7 +500,7 @@ Our implementation:
 
 | Item | Value |
 |------|-------|
-| Email | wunsch@gmx.de |
+| Email | parent@example.com |
 | User ID | 2385948 |
 | Institution ID | 13309 |
 | Student ID | 4333047 |
