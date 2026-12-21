@@ -1,5 +1,7 @@
 # Development Environment - Setup Guide
 
+> **Outdated in parts:** the login with a salt described here no longer exists. See the [authentication guide](Authentication_Guide.md) for the current login.
+
 ## 🎯 Overview
 
 This guide describes the complete setup of a development environment for the Schulmanager Online integration, including Docker setup, test scripts, and debugging tools.

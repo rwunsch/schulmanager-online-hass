@@ -1,5 +1,7 @@
 # API Implementation - Python Client
 
+> **Outdated in parts:** the login with a salt described here no longer exists. See the [authentication guide](Authentication_Guide.md) for the current login.
+
 ## 🎯 Overview
 
 The `SchulmanagerAPI` class is the central Python client for communication with the Schulmanager Online API. It implements all necessary functions for authentication, data retrieval, and session management.

@@ -31,7 +31,7 @@ behavior.
 | Schedule and periods | [Schedule API](Schedules_API_Documentation.md), [Free periods](free-hours-implementation.md), [Schedule troubleshooting](Schedule_API_Troubleshooting.md) |
 | Homework, exams, letters | [Homework API](Homework_API_Documentation.md), [Exams API](Exams_API_Documentation.md), [Letters API](Letters_API_Documentation.md) |
 | Authentication and API | [Authentication](Authentication_Guide.md), [API analysis](API_Analysis.md), [Implementation](API_Implementation.md), [Token scoping](API_Token_Scope_Review.md) |
-| Schools | [Multi-school guide](Multi_School_Complete_Guide.md), [Automatic setup](Automatic_Multi_School_Implementation.md), [Institution API](Institution_API_Documentation.md), [Institution display](Institution_Info_Implementation.md), [Debug script](Multi_School_Debug_Script_Guide.md) |
+| Schools | [Automatic setup](Automatic_Multi_School_Implementation.md), [Institution API](Institution_API_Documentation.md), [Institution display](Institution_Info_Implementation.md), [Debug script](Multi_School_Debug_Script_Guide.md) |
 | Development | [Development setup](Development_Setup.md), [Architecture](Integration_Architecture.md), [Docker](Docker_Guide.md), [Debug information](Debug_Information_Collection.md), [Sensor refactoring](Sensor_Refactoring_2025.md) |
 
 [Releases](https://github.com/rwunsch/schulmanager-online-hass/releases) ·

@@ -24,7 +24,7 @@ Content-Type: application/json
       "moduleName": "exams",
       "endpointName": "get-exams",
       "parameters": {
-        "student": {"id": 4333047},
+        "student": {"id": 1234567},
         "start": "2025-09-14",
         "end": "2025-10-25"
       }
@@ -424,7 +424,7 @@ curl 'https://login.schulmanager-online.de/api/calls' \
       "moduleName":"exams",
       "endpointName":"get-exams",
       "parameters":{
-        "student":{"id":4333047},
+        "student":{"id":1234567},
         "start":"2025-09-14",
         "end":"2025-10-25"
       }
@@ -469,7 +469,7 @@ def validate_date_range(start_date: datetime.date, end_date: datetime.date) -> N
 ```yaml
 # Exam Overview
 type: entities
-title: "Exams - Marc Cedric"
+title: "Exams - Max"
 entities:
   - entity: sensor.name_of_child_exams_today
     name: "Today"

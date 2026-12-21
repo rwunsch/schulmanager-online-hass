@@ -47,23 +47,23 @@ await api.authenticate(institution_id=institution_id)
 ```
 
 **What happens:**
-1. API sends `institutionId=13309` to login endpoint
+1. API sends `institutionId=10001` to login endpoint
 2. Server responds with:
    ```json
    {
-     "jwt": "token_for_school_13309",
+     "jwt": "token_for_school_10001",
      "user": {
-       "institutionId": 13309,
+       "institutionId": 10001,
        "associatedParents": [
-         {"student": {"id": 1001, ...}},  // Only students from School 13309
-         {"student": {"id": 1002, ...}}   // Only students from School 13309
+         {"student": {"id": 1001, ...}},  // Only students from School 10001
+         {"student": {"id": 1002, ...}}   // Only students from School 10001
        ]
      }
    }
    ```
-3. `api.token` = "token_for_school_13309"
-4. `api.institution_id` = 13309
-5. `api.user_data` = {...students from School 13309 only...}
+3. `api.token` = "token_for_school_10001"
+4. `api.institution_id` = 10001
+5. `api.user_data` = {...students from School 10001 only...}
 
 **Critical Insight:** The server filters students by institution during authentication.
 
@@ -97,7 +97,7 @@ async def get_students(self) -> List[Dict[str, Any]]:
 
 **Example:**
 ```
-Config Entry 1: Login with institutionId=13309
+Config Entry 1: Login with institutionId=10001
   → user_data contains Alice & Bob (School A only)
   → get_students() returns [Alice, Bob]
 
@@ -125,7 +125,7 @@ for student in self.students:
 
 | Step | Action | Token Used | Student |Valid? |
 |------|--------|-----------|---------|-------|
-| 1 | Config Entry authenticates with institutionId=13309 | Token A | - | ✅ |
+| 1 | Config Entry authenticates with institutionId=10001 | Token A | - | ✅ |
 | 2 | `get_students()` returns [Alice, Bob] | Token A | Alice, Bob | ✅ |
 | 3 | Loop: `get_schedule(Alice.id)` | Token A | Alice (School A) | ✅ |
 | 4 | Loop: `get_schedule(Bob.id)` | Token A | Bob (School A) | ✅ |
@@ -252,16 +252,16 @@ async def get_letters(self):
 When you authenticate with `institutionId=X`:
 
 ```
-Client: POST /api/login {"institutionId": 13309}
+Client: POST /api/login {"institutionId": 10001}
         ↓
-Server: "User is authenticated for School 13309"
+Server: "User is authenticated for School 10001"
         ↓
-Server: "Filter user_data to only include School 13309 students"
+Server: "Filter user_data to only include School 10001 students"
         ↓
 Client: Receives {
-          "jwt": "token_for_school_13309",
+          "jwt": "token_for_school_10001",
           "user": {
-            "associatedParents": [/* Only School 13309 students */]
+            "associatedParents": [/* Only School 10001 students */]
           }
         }
 ```
@@ -280,7 +280,7 @@ Client: Receives {
 ```python
 # What if someone does this?
 api = SchulmanagerAPI(email, password, session)
-await api.authenticate(institution_id=13309)  # School A token
+await api.authenticate(institution_id=10001)  # School A token
 
 # Try to get data for Carol (School B student)
 carol_id = 2001  # Carol is from School B
@@ -334,12 +334,12 @@ for student in api.students:
 
 ```
 Parent Account
-├── Alice (School A, ID: 13309)
-└── Bob (School A, ID: 13309)
+├── Alice (School A, ID: 10001)
+└── Bob (School A, ID: 10001)
 
 Setup:
   - One config entry
-  - Login with institutionId=13309
+  - Login with institutionId=10001
   - Token for School A
   - get_students() returns [Alice, Bob]
   - All API calls work ✅
@@ -351,13 +351,13 @@ Setup:
 
 ```
 Parent Account
-├── Alice (School A, ID: 13309)
-├── Bob (School A, ID: 13309)
+├── Alice (School A, ID: 10001)
+├── Bob (School A, ID: 10001)
 └── Carol (School B, ID: 14520)
 
 Current Implementation:
   Config Entry 1:
-    - Login with institutionId=13309
+    - Login with institutionId=10001
     - Token for School A
     - get_students() returns [Alice, Bob] ✅
     - Carol is NOT returned ❌

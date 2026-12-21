@@ -55,11 +55,11 @@ Content-Type: application/json
     "associatedParents": [
       {
         "student": {
-          "id": 4333047,
-          "firstname": "Marc Cedric",
-          "lastname": "Wunsch",
+          "id": 1234567,
+          "firstname": "Max",
+          "lastname": "Mustermann",
           "sex": "Male",
-          "classId": 444612
+          "classId": 100001
         }
       }
     ]
@@ -85,11 +85,11 @@ Content-Type: application/json
       "endpointName": "get-actual-lessons",
       "parameters": {
         "student": {
-          "id": 4333047,
-          "firstname": "Marc Cedric",
-          "lastname": "Wunsch",
+          "id": 1234567,
+          "firstname": "Max",
+          "lastname": "Mustermann",
           "sex": "Male",
-          "classId": 444612
+          "classId": 100001
         },
         "start": "2025-09-08",
         "end": "2025-09-14"
@@ -112,7 +112,7 @@ Content-Type: application/json
       "moduleName": "classbook",
       "endpointName": "get-homework",
       "parameters": {
-        "student": {"id": 4333047}
+        "student": {"id": 1234567}
       }
     }
   ]
@@ -132,7 +132,7 @@ Content-Type: application/json
       "moduleName": "exams",
       "endpointName": "get-exams",
       "parameters": {
-        "student": {"id": 4333047},
+        "student": {"id": 1234567},
         "start": "2025-09-14",
         "end": "2025-10-25"
       }

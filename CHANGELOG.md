@@ -1,5 +1,21 @@
 # Changelog
 
+## 2.0.0-beta.1
+
+This version merges [tkarle's fork](https://github.com/tkarle/schulmanager-online-hass) (v1.4.4) and continues from there. It needs Home Assistant 2026.10 or newer. Existing entities, history and settings are kept when you update from v1.0.x or from the fork.
+
+- **Two-factor login.** Setup asks for the code and remembers Home Assistant as a device. If the device is no longer accepted, Home Assistant asks for a new code. (Tested with a simulated server only.)
+- **Several schools under one e-mail address.** The login now uses the right account of each school. One failing school no longer stops the others: Home Assistant names it, and adds it when it answers again. (Tested with a simulated server only.)
+- **Reconfigure** also finds schools that were added to the account. The password can stay empty to keep the saved one.
+- Updating no longer stops at names with an apostrophe, children with the same name, or entities of a child that left the school.
+- Students with the same ID at two schools are both supported.
+- New homework to-do list per student, and sensors for unread letters and messages.
+- Lesson times that a school set for single weekdays are used.
+- Entities of a module that never delivered data are unavailable instead of showing 0. Modules the school did not enable get no entities.
+- From v1.0.10: sensors for school start and end.
+
+The entries below are the releases of that fork.
+
 ## 1.4.4
 
 - Fetch grades the way the Schulmanager web client does. The integration called `grades/get-grades`, which the web client does not have, so grades never loaded. It now asks for the school's current term and grading periods, selects the period for the student by grade level and branch, and requests the grading information for that student. Individual grades, grades from tests and exams, and final grades are mapped to their courses and subjects. Only grades within the selected period are kept, and a malformed course, grade or test row is skipped on its own instead of discarding the valid grades. (#20)

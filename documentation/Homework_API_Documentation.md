@@ -24,7 +24,7 @@ Content-Type: application/json
       "moduleName": "classbook",
       "endpointName": "get-homework",
       "parameters": {
-        "student": {"id": 4333047}
+        "student": {"id": 1234567}
       }
     }
   ]
@@ -320,7 +320,7 @@ curl 'https://login.schulmanager-online.de/api/calls' \
     "requests":[{
       "moduleName":"classbook",
       "endpointName":"get-homework",
-      "parameters":{"student":{"id":4333047}}
+      "parameters":{"student":{"id":1234567}}
     }]
   }'
 ```
@@ -367,7 +367,7 @@ async def get_homework_with_retry(self, student_id: int, max_retries: int = 3) -
 ```yaml
 # Homework Overview
 type: entities
-title: "Homework - Marc Cedric"
+title: "Homework - Max"
 entities:
   - entity: sensor.name_of_child_homework_due_today
     name: "Due Today"

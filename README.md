@@ -8,7 +8,7 @@ A custom Home Assistant integration for [Schulmanager Online](https://login.schu
 
 The extended school dashboard also supports **additional lessons (Zusatzunterricht), hiding individual periods, and replacing lessons with school events through a separate calendar**. These features use separately configured HA templates and dashboard cards. They are documented in the [dashboard extensions guide](documentation/Dashboard_Extensions.md); installing the integration alone does not install that dashboard.
 
-In v1.4.1, the timetable and calendar use each school's own lesson times from the first refresh. The update also completes the German setup label for letters and messages and adds nine reauthentication translations. See the [changelog](CHANGELOG.md#141) for details.
+New in v2.0: **two-factor login**, a working login for **several schools** under one e-mail address, homework lists you can tick off, and sensors for unread letters and messages. See the [changelog](CHANGELOG.md).
 
 Home Assistant **2026.10.0 or newer** is required for entry-scoped device registry APIs. Existing device/entity identifiers and calendar behavior are retained. See the [maintenance notes](documentation/Maintenance_2026-10.md) for bundle discovery, fallback policy and migration details.
 
@@ -23,8 +23,9 @@ Home Assistant **2026.10.0 or newer** is required for entry-scoped device regist
 | Feature | Provided by | Details |
 | --- | --- | --- |
 | Multiple accounts and schools | Integration | Add one integration entry per email address. A single login can also cover several schools. |
-| Localized setup and reauthentication | Integration | 11 languages, including the prompt to re-enter the current password |
-| Nine timetable sensors per student | Integration | Current/next lesson, today, tomorrow, next school day, both weeks, changes today, detected changes |
+| Two-factor login | Integration | Enter the code once; Home Assistant is then remembered as a device |
+| Localized setup and reauthentication | Integration | 11 languages. Newer texts, such as the two-factor step, are available in German and English only |
+| Eleven timetable sensors per student | Integration | School start/end, current/next lesson, today, tomorrow, next school day, both weeks, changes today, detected changes |
 | AGs and lessons without a period number | Integration | Actual start/end times are retained in calendar events |
 | Substitutions and original values | Integration | Subject, room, teacher and comment before/after values where supplied by the API |
 | Cancellations and school events | Integration | Explicit lesson types, calendar cancellation controls, next-week event and occupied-period totals |
@@ -66,6 +67,8 @@ Its attributes include `total_lessons`, `scheduled_periods`, `event_periods`, `c
 - Optional homework sensors: due today, due tomorrow, overdue, and upcoming in the next seven days.
 - Optional exam sensors: today, this week, next week, and the next 30 days.
 - Optional experimental grade sensors: an overall average and one average per subject, when grade data is available.
+- A homework to-do list per student. Items you tick off are remembered in Home Assistant only; nothing is sent to the school.
+- Sensors for the number of unread letters and messages per school.
 - A schedule calendar is created for each student. Homework and exam calendars can be enabled in the integration options.
 
 ### Timetable calendars, AGs, and cancellations
@@ -122,7 +125,9 @@ Copy `custom_components/schulmanager_online` from a release into `<config>/custo
 
 Sign in with the email address and password for your Schulmanager Online account. To connect another account with a different email address, use **Add integration** again. If one login already gives you access to several schools, setup discovers the schools and their students in a single entry.
 
-If two schools under one login return the same student ID and Home Assistant cannot determine which school owns it, the affected entities become unavailable. See [troubleshooting duplicate student IDs](documentation/Troubleshooting_Guide.md#entities-of-one-student-are-unavailable-same-student-id-at-two-schools).
+If your account uses two-factor login, setup asks for the code from the e-mail or your authenticator app, one school at a time. You normally need it only once.
+
+To change the password, enter a new code or add a new school later, open the integration and choose **Reconfigure**. Entities and history are kept. See [troubleshooting](documentation/Troubleshooting_Guide.md#one-school-is-missing) if one school is missing.
 
 The setup, options and reauthentication dialogs are available in Danish, Dutch, English, French, German, Italian, Polish, Portuguese, Russian, Spanish and Swedish. The German setup labels the letters and messages option **Briefe/Nachrichten einbeziehen**.
 
@@ -131,9 +136,10 @@ In the integration's **Configure** dialog, you can set:
 | Option | Description | Default |
 | --- | --- | --- |
 | Weeks to look ahead | Timetable range, from 1 to 4 weeks | 2 |
-| Include homework | Create homework sensors and calendar | On |
+| Include homework | Create homework sensors, calendar and to-do list | On |
 | Include exams/tests | Create exam sensors and calendar | On |
-| Include letters/messages | Fetch letter data | On |
+| Include letters/messages | Fetch letters and count unread ones | On |
+| Include unread messages | Count unread messages; their content is not read | On |
 | Include grades | Fetch grades and create average sensors | Off |
 | Highlight schedule changes | Use emoji markers for substitutions and cancellations in the timetable calendar | On |
 | Hide cancellations when highlight is off | Hide cancellation-only calendar entries while highlighting is disabled | Off |
@@ -264,12 +270,9 @@ This project is not affiliated with Schulmanager Online. Licensed under the [Apa
 
 ## Authors and acknowledgements
 
-This fork builds on [rwunsch/schulmanager-online-hass](https://github.com/rwunsch/schulmanager-online-hass), originally created by **Robert Wunsch ([@rwunsch](https://github.com/rwunsch))**.
-
-- **Robert Wunsch / @rwunsch** — the original integration and the foundation for its Schulmanager API access, sensors, calendars and documentation.
+- **Robert Wunsch ([@rwunsch](https://github.com/rwunsch))** — the original integration.
+- **[@tkarle](https://github.com/tkarle)** — the fork merged in v2.0: independent updates per school and module, original lesson values, grades, calendar fixes, dashboard gallery, tests and much of the documentation.
 - **[@cpetry](https://github.com/cpetry)** — asynchronous-operation and logging improvements, additional checks, and the correction to the tomorrow lesson count.
-- **[@tkarle](https://github.com/tkarle)** — further development and maintenance of this fork, including original lesson values, calendar fixes, Home Assistant compatibility updates, dashboard extensions and their documentation.
+- **[MrIcemanLE/Schulmanager-homeassistant](https://github.com/MrIcemanLE/Schulmanager-homeassistant)** — an independent integration that worked out the two-factor login and the login by user ID. The code here was written separately.
 
-Thank you to Robert Wunsch and the upstream contributors for sharing the original project and providing the foundation on which these extensions could be built. We also thank everyone who contributes code, reports issues, tests changes or improves the documentation.
-
-The complete contribution history is available in the [upstream contributors](https://github.com/rwunsch/schulmanager-online-hass/graphs/contributors) and [fork contributors](https://github.com/tkarle/schulmanager-online-hass/graphs/contributors) pages and the Git history.
+Thank you to everyone who contributes code, reports issues, tests changes or improves the documentation. The complete history is on the [contributors page](https://github.com/rwunsch/schulmanager-online-hass/graphs/contributors) and in the Git history.

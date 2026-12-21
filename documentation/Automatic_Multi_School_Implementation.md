@@ -254,7 +254,7 @@ entry.data = {
     "email": "parent@example.com",
     "password": "***",
     "schools": [
-        {"id": 13309, "name": "Gymnasium München"},
+        {"id": 10001, "name": "Gymnasium München"},
         {"id": 14520, "name": "Realschule Berlin"}
     ]
 }
@@ -267,9 +267,9 @@ student = {
     "id": 12345,
     "firstname": "Alice",
     "lastname": "Johnson",
-    "classId": 444612,
+    "classId": 100001,
     # Added by integration:
-    "_institution_id": 13309,
+    "_institution_id": 10001,
     "_institution_name": "Gymnasium München"
 }
 ```
@@ -280,16 +280,16 @@ student = {
 hass.data[DOMAIN][entry_id] = {
     "coordinator": SchulmanagerDataUpdateCoordinator,
     "api_instances": {
-        13309: SchulmanagerAPI,  # Gymnasium München
+        10001: SchulmanagerAPI,  # Gymnasium München
         14520: SchulmanagerAPI   # Realschule Berlin
     },
     "students": [
-        {id: 1001, _institution_id: 13309, ...},  # Alice
-        {id: 1002, _institution_id: 13309, ...},  # Bob
+        {id: 1001, _institution_id: 10001, ...},  # Alice
+        {id: 1002, _institution_id: 10001, ...},  # Bob
         {id: 2001, _institution_id: 14520, ...}   # Carol
     ],
     "schools": [
-        {"id": 13309, "name": "Gymnasium München"},
+        {"id": 10001, "name": "Gymnasium München"},
         {"id": 14520, "name": "Realschule Berlin"}
     ]
 }
@@ -344,7 +344,7 @@ v2.0 maintains backward compatibility with v1.x data structures:
 entry.data = {
     "email": "...",
     "password": "...",
-    "institution_id": 13309,
+    "institution_id": 10001,
     "institution_name": "Gymnasium München"
 }
 

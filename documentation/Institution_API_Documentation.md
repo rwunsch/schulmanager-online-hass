@@ -401,7 +401,7 @@ asyncio.run(test_institution_endpoint())
 ## 📚 Related Documentation
 
 - [Authentication Guide](Authentication_Guide.md) - How to authenticate and get JWT tokens
-- [Multi-School Complete Guide](Multi_School_Complete_Guide.md) - Multi-school account handling
+- [Authentication guide](Authentication_Guide.md) - login with one or several schools
 - [API Analysis](API_Analysis.md) - General API structure and patterns
 - [API Implementation](API_Implementation.md) - Integration implementation details
 

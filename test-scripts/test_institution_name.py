@@ -131,7 +131,7 @@ async def test_institution_name():
                 
                 # Now test with specific institutionId
                 print(f"\n\n" + "=" * 60)
-                print(f"4️⃣ Testing with specific institutionId (13309)...")
+                print(f"4️⃣ Testing with specific institutionId (10001)...")
                 
                 # Get salt with institutionId
                 async with session.post(
@@ -139,7 +139,7 @@ async def test_institution_name():
                     json={
                         "emailOrUsername": email,
                         "mobileApp": False,
-                        "institutionId": 13309
+                        "institutionId": 10001
                     }
                 ) as response:
                     salt2 = await response.text()
@@ -158,11 +158,11 @@ async def test_institution_name():
                         "password": password,
                         "hash": salted_hash2,
                         "mobileApp": False,
-                        "institutionId": 13309
+                        "institutionId": 10001
                     }
                 ) as response:
                     data2 = await response.json()
-                    print(f"   ✅ Login with institutionId=13309 successful!")
+                    print(f"   ✅ Login with institutionId=10001 successful!")
                     
                     user_data2 = data2.get("user", {})
                     print(f"\n👤 User data keys: {list(user_data2.keys())}")

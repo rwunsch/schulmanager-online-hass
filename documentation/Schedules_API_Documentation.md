@@ -623,8 +623,8 @@ Lesson with substitution or room change:
             "teachers": [
               {
                 "id": 370258,
-                "abbreviation": "LenJ",
-                "firstname": "Jana",
+                "abbreviation": "KraJ",
+                "firstname": "Julia",
                 "lastname": "Winter"
               }
             ],

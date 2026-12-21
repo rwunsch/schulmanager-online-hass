@@ -378,14 +378,18 @@ shown account and confirm. The integration keeps its entities, devices, options 
 selection and reloads once. While the password is rejected, no further automatic logins are
 attempted. Network errors and HTTP 503 do not start this dialog; Home Assistant retries instead.
 
-### Entities of one student are unavailable (same student ID at two schools)
+### One school is missing
 
-Entities are identified by the numeric student ID alone. If two schools of one account deliver the
-same ID, the integration cannot tell which school an entity belongs to. It then serves no data for
-this ID instead of showing data of the wrong school, and the entities stay in the registry as
-unavailable. The school that delivered an ID while it was unique is remembered as its owner; a school outage
-or restart never moves an entity to another school. Students with other IDs are not affected. Showing
-both students with the same ID needs a registry migration and is planned as a separate release.
+If one school of the account rejects the login, the other schools keep working.
+
+- **Wrong password at one school:** Home Assistant names the school under **Settings → System → Repairs**. Each school account can have its own password. Set the same password for all schools of the account, then open the integration and choose **Reconfigure**.
+- **Two-factor code needed:** Home Assistant asks you to sign in again. Leave the password empty and enter the code.
+- **School not reachable:** the integration tries again with every update and adds the school when it answers.
+- **New school added to the account:** open the integration and choose **Reconfigure**. You can leave the password empty.
+
+### Same student ID at two schools
+
+Students are normally identified by their student ID. If two schools use the same ID, their entities also contain the school's ID, so the data never mixes. Entities that already exist stay with the school they belonged to.
 
 ## 🔍 Debug Strategies
 
