@@ -51,6 +51,8 @@ SENSOR_TOMORROW_LESSONS: Final = "lessons_tomorrow"
 SENSOR_THIS_WEEK: Final = "lessons_this_week"
 SENSOR_NEXT_WEEK: Final = "lessons_next_week"
 SENSOR_NEXT_SCHOOL_DAY: Final = "lessons_next_school_day"
+SENSOR_SCHOOL_START: Final = "school_start"
+SENSOR_SCHOOL_END: Final = "school_end"
 SENSOR_CHANGES_DETECTED: Final = "changes_detected"
 SENSOR_HOMEWORK_DUE_TODAY: Final = "homework_due_today"
 SENSOR_HOMEWORK_DUE_TOMORROW: Final = "homework_due_tomorrow"
@@ -66,6 +68,13 @@ SENSOR_EXAMS_UPCOMING: Final = "exams_upcoming"
 CALENDAR_SCHEDULE: Final = "schedule"
 CALENDAR_HOMEWORK: Final = "homework"
 CALENDAR_EXAMS: Final = "exams"
+
+# Schulmanager modules a school may not have enabled for an account.
+# If the API answers with status 403 for one of them, the coordinator
+# stops requesting it and no entities are created for it.
+MODULE_SCHEDULE: Final = "schedule"
+MODULE_HOMEWORK: Final = "homework"
+MODULE_EXAMS: Final = "exams"
 
 # Calendar display options
 OPT_SCHEDULE_HIGHLIGHT: Final = "schedule_highlight"

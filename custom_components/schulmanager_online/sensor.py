@@ -7,6 +7,7 @@ from typing import Any, Dict, List, Optional
 from homeassistant.components.sensor import SensorEntity, SensorEntityDescription
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.util import dt as dt_util
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -34,6 +35,9 @@ from .const import (
     ICON_PLAY_CIRCLE,
     ICON_SCHOOL,
     ICON_SWAP_HORIZONTAL,
+    MODULE_EXAMS,
+    MODULE_HOMEWORK,
+    MODULE_SCHEDULE,
     SENSOR_CHANGES_DETECTED,
     SENSOR_CURRENT_LESSON,
     SENSOR_HOMEWORK_DUE_TODAY,
@@ -51,9 +55,12 @@ from .const import (
     SENSOR_TODAY_LESSONS,
     SENSOR_TOMORROW_LESSONS,
     SENSOR_NEXT_SCHOOL_DAY,
+    SENSOR_SCHOOL_START,
+    SENSOR_SCHOOL_END,
 )
 from .coordinator import SchulmanagerDataUpdateCoordinator
 from . import schedule_sensors
+from .school_day_sensors import get_school_day_bounds
 from . import homework_sensors
 from . import exam_sensors
 
@@ -61,6 +68,12 @@ _LOGGER = logging.getLogger(__name__)
 
 
 SENSOR_DESCRIPTIONS = [
+    SensorEntityDescription(
+        key=SENSOR_SCHOOL_START, name="School Start", icon=ICON_CLOCK,
+    ),
+    SensorEntityDescription(
+        key=SENSOR_SCHOOL_END, name="School End", icon=ICON_CLOCK,
+    ),
     SensorEntityDescription(
         key=SENSOR_CURRENT_LESSON,
         name="Current Lesson",
@@ -180,8 +193,13 @@ async def async_setup_entry(
         student_institution_city = student.get("_institution_city")
         student_institution_address = student.get("_institution_address")
             
-        # Schedule sensors
-        for description in SENSOR_DESCRIPTIONS:
+        # Schedule sensors (skipped if the school has not enabled the timetable)
+        schedule_descriptions = (
+            SENSOR_DESCRIPTIONS
+            if coordinator.is_module_available(student_id, MODULE_SCHEDULE)
+            else []
+        )
+        for description in schedule_descriptions:
             entities.append(
                 SchulmanagerOnlineSensor(
                     coordinator=coordinator,
@@ -195,9 +213,11 @@ async def async_setup_entry(
                     institution_address=student_institution_address,
                 )
             )
-        
-        # Homework sensors (if enabled)
-        if config_entry.options.get("include_homework", True):
+
+        # Homework sensors (if enabled and available)
+        if config_entry.options.get("include_homework", True) and coordinator.is_module_available(
+            student_id, MODULE_HOMEWORK
+        ):
             for description in HOMEWORK_SENSOR_DESCRIPTIONS:
                 entities.append(
                     SchulmanagerOnlineSensor(
@@ -213,8 +233,10 @@ async def async_setup_entry(
                     )
                 )
         
-        # Exam sensors (if enabled)
-        if config_entry.options.get("include_exams", True):
+        # Exam sensors (if enabled and available)
+        if config_entry.options.get("include_exams", True) and coordinator.is_module_available(
+            student_id, MODULE_EXAMS
+        ):
             for description in EXAM_SENSOR_DESCRIPTIONS:
                 entities.append(
                     SchulmanagerOnlineSensor(
@@ -309,6 +331,13 @@ class SchulmanagerOnlineSensor(CoordinatorEntity, SensorEntity):
         if not student_data:
             return None
 
+        if self.entity_description.key in (SENSOR_SCHOOL_START, SENSOR_SCHOOL_END):
+            bounds = get_school_day_bounds(student_data, dt_util.now())
+            if not bounds["lesson_count"]:
+                return "No lessons"
+            field = "start_time" if self.entity_description.key == SENSOR_SCHOOL_START else "end_time"
+            return bounds[field]
+
         # Schedule sensors
         if self.entity_description.key == SENSOR_CURRENT_LESSON:
             return schedule_sensors.get_current_lesson_state(student_data)
@@ -381,6 +410,14 @@ class SchulmanagerOnlineSensor(CoordinatorEntity, SensorEntity):
         if "info" in student_data:
             student_info = student_data["info"]
             attributes[ATTR_CLASS_NAME] = student_info.get("classId", "")
+
+        if self.entity_description.key in (SENSOR_SCHOOL_START, SENSOR_SCHOOL_END):
+            bounds = get_school_day_bounds(student_data, dt_util.now())
+            attributes.update({
+                "school_date": bounds["school_date"],
+                "schedule_source": bounds["schedule_source"],
+                "lesson_count": bounds["lesson_count"],
+            })
 
         # Schedule sensors
         if self.entity_description.key == SENSOR_CURRENT_LESSON:
