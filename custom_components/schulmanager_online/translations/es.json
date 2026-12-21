@@ -14,7 +14,7 @@
         "description": "Configure su integración Schulmanager Online.\n\nEstudiantes encontrados: {students}",
         "data": {
           "lookahead_weeks": "Semanas por adelantado (1-4)",
-          "include_homework": "Incluir calendario de tareas",
+          "include_homework": "Incluir tareas",
           "include_exams": "Incluir exámenes/pruebas",
           "include_letters": "Incluir cartas/mensajes",
           "include_grades": "Incluir calificaciones (experimental)",
@@ -23,15 +23,8 @@
         }
       },
       "reauth_confirm": {
-        "title": "New password",
-        "description": "Enter the current Schulmanager Online password for {email}. Your entities and settings are kept.",
-        "data": {
-          "password": "Contraseña"
-        }
-      },
-      "reconfigure": {
-        "title": "New password",
-        "description": "Enter the current Schulmanager Online password for {email}. Your entities and settings are kept.",
+        "title": "Volver a autenticar Schulmanager Online",
+        "description": "Schulmanager Online rechazó la contraseña guardada para {email}. Ingrese la contraseña actual para continuar.",
         "data": {
           "password": "Contraseña"
         }
@@ -41,13 +34,11 @@
       "cannot_connect": "No se pudo conectar a Schulmanager Online",
       "invalid_auth": "Correo electrónico o contraseña inválidos",
       "no_students": "No se encontraron estudiantes para esta cuenta",
-      "unknown": "Error inesperado",
-      "two_factor": "This account uses two-factor login, which is not supported yet"
+      "unknown": "Error inesperado"
     },
     "abort": {
       "already_configured": "La cuenta ya está configurada",
-      "reauth_successful": "The password was updated",
-      "reconfigure_successful": "The password was updated"
+      "reauth_successful": "Contraseña actualizada correctamente"
     }
   },
   "options": {
@@ -57,7 +48,7 @@
         "description": "Actualizar configuración de integración",
         "data": {
           "lookahead_weeks": "Semanas por adelantado (1-4)",
-          "include_homework": "Incluir calendario de tareas",
+          "include_homework": "Incluir tareas",
           "include_exams": "Incluir exámenes/pruebas",
           "include_letters": "Incluir cartas/mensajes",
           "include_grades": "Incluir calificaciones (experimental)",
@@ -66,7 +57,8 @@
         }
       }
     }
-  },
+  }
+  ,
   "services": {
     "clear_cache": {
       "name": "Borrar caché de autenticación",

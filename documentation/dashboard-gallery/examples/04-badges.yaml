@@ -1,0 +1,38 @@
+# Full example. To use the badges on another view, copy only its badges: block.
+# First install 04-badge-sensors.yaml.
+title: Schule – Status
+views:
+  - title: Schulstatus
+    path: schule-badges
+    badges:
+      - type: entity
+        entity: sensor.schulmanager_gallery_now
+        name: Jetzt
+        icon: mdi:play-circle-outline
+        color: "#208166"
+        show_name: true
+      - type: entity
+        entity: sensor.schulmanager_gallery_today
+        name: Heute
+        icon: mdi:calendar-today
+        color: "#2680ad"
+        show_name: true
+      - type: entity
+        entity: sensor.schulmanager_gallery_changes
+        name: Änderungen heute
+        icon: mdi:clock-alert-outline
+        color: "#d56815"
+        show_name: true
+      - type: entity
+        entity: sensor.schulmanager_gallery_next_day
+        name: Nächster Schultag
+        icon: mdi:calendar-clock
+        color: "#2680ad"
+        show_name: true
+      - type: entity
+        entity: sensor.schulmanager_gallery_next_exam
+        name: Nächste Prüfung
+        icon: mdi:clipboard-text-clock-outline
+        color: "#8255c7"
+        show_name: true
+    cards: []

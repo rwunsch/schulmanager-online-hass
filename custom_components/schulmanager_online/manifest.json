@@ -1,7 +1,8 @@
 {
   "domain": "schulmanager_online",
   "name": "Schulmanager Online",
-  "codeowners": ["@wunsch"],
+  "categories": ["productivity_information"],
+  "codeowners": ["@rwunsch"],
   "config_flow": true,
   "dependencies": [],
   "documentation": "https://github.com/rwunsch/schulmanager-online-hass",
@@ -9,5 +10,5 @@
   "iot_class": "cloud_polling",
   "issue_tracker": "https://github.com/rwunsch/schulmanager-online-hass/issues",
   "requirements": [],
-  "version": "1.0.10"
+  "version": "1.4.4"
 }

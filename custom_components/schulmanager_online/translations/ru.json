@@ -14,7 +14,7 @@
         "description": "Настройте интеграцию Schulmanager Online.\n\nНайденные студенты: {students}",
         "data": {
           "lookahead_weeks": "Недели вперед (1-4)",
-          "include_homework": "Включить календарь домашних заданий",
+          "include_homework": "Включить домашние задания",
           "include_exams": "Включить экзамены/тесты",
           "include_letters": "Включить письма/сообщения",
           "include_grades": "Включить оценки (экспериментально)",
@@ -23,15 +23,8 @@
         }
       },
       "reauth_confirm": {
-        "title": "New password",
-        "description": "Enter the current Schulmanager Online password for {email}. Your entities and settings are kept.",
-        "data": {
-          "password": "Пароль"
-        }
-      },
-      "reconfigure": {
-        "title": "New password",
-        "description": "Enter the current Schulmanager Online password for {email}. Your entities and settings are kept.",
+        "title": "Повторная аутентификация Schulmanager Online",
+        "description": "Schulmanager Online отклонил сохраненный пароль для {email}. Введите текущий пароль, чтобы продолжить.",
         "data": {
           "password": "Пароль"
         }
@@ -41,13 +34,11 @@
       "cannot_connect": "Не удалось подключиться к Schulmanager Online",
       "invalid_auth": "Неверная электронная почта или пароль",
       "no_students": "Студенты не найдены для этой учетной записи",
-      "unknown": "Произошла неожиданная ошибка",
-      "two_factor": "This account uses two-factor login, which is not supported yet"
+      "unknown": "Произошла неожиданная ошибка"
     },
     "abort": {
       "already_configured": "Учетная запись уже настроена",
-      "reauth_successful": "The password was updated",
-      "reconfigure_successful": "The password was updated"
+      "reauth_successful": "Пароль успешно обновлен"
     }
   },
   "options": {
@@ -57,7 +48,7 @@
         "description": "Обновить настройки интеграции",
         "data": {
           "lookahead_weeks": "Недели вперед (1-4)",
-          "include_homework": "Включить календарь домашних заданий",
+          "include_homework": "Включить домашние задания",
           "include_exams": "Включить экзамены/тесты",
           "include_letters": "Включить письма/сообщения",
           "include_grades": "Включить оценки (экспериментально)",
@@ -66,7 +57,8 @@
         }
       }
     }
-  },
+  }
+  ,
   "services": {
     "clear_cache": {
       "name": "Очистить кэш аутентификации",

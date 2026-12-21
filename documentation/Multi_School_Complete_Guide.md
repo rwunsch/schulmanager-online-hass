@@ -352,82 +352,9 @@ def _generate_salted_hash(self, password: str, salt: str) -> str:
 
 ## Testing Multi-School Accounts
 
-### Prerequisites
-- Account with access to multiple schools
-- Initial login returns `multipleAccounts` response
-
-### Test Script Available
-
-**Primary Debug Script** (Recommended):
-```bash
-cd test-scripts
-
-# Test basic login - detects single vs multi-school
-python3 debug_multi_school.py --email your@email.com --password 'your_password'
-
-# Test with specific institutionId (for multi-school accounts)
-python3 debug_multi_school.py --email your@email.com --password 'your_password' --institution-id 13309
-
-# Full API endpoint testing
-python3 debug_multi_school.py --email your@email.com --password 'your_password' --full-test
-
-# Anonymize student names in output files
-python3 debug_multi_school.py --email your@email.com --password 'your_password' --anonymize-names
-```
-
-**Script Output**:
-- Detects single vs multi-school accounts
-- Shows available schools with IDs
-- Tests authentication with specific institution
-- Validates student data structure
-- Saves redacted debug files to `test-scripts/debug-dumps/`
-- Provides clear instructions for reporting issues
-
-**Script Features**:
-- ✅ Automatic data redaction (passwords, tokens, emails)
-- ✅ Multi-school detection and guidance
-- ✅ Full API endpoint testing (with `--full-test`)
-- ✅ Student name anonymization (with `--anonymize-names`)
-- ✅ Safe to share output files with developers
-
-For detailed usage, see: [Debug Script Guide](Debug_Script_Guide.md)
-
-### Debugging in Home Assistant
-
-Enable debug logging in `configuration.yaml`:
-```yaml
-logger:
-  default: warning
-  logs:
-    custom_components.schulmanager_online: debug
-    custom_components.schulmanager_online.api: debug
-    custom_components.schulmanager_online.config_flow: debug
-```
-
-**Look for these key messages**:
-- `Probing for multi-school account (institutionId=None)` - Initial detection
-- `Multi-school account detected with X schools` - Success! School dropdown should appear
-- `Single-school account detected` - Normal flow
-- `Multi-school probe failed: ...` - **BUG**: Detection failed
-- `User selected institution ID: 12345` - School selection
-- `Re-authenticating with institution_id=12345` - Re-auth with selected school
-- `Successfully authenticated with institution 12345, found N students` - Success
-
-### Download Diagnostics (Built-in Feature)
-
-**Settings → Integrations → Schulmanager Online → ⋮ → Download Diagnostics**
-
-This provides:
-- Configuration data (auto-redacted)
-- Multi-school detection status
-- Institution ID from config
-- Student count and structure (names redacted)
-- API connection status
-- Last errors
-
-**This file is SAFE to share** - all sensitive data is automatically redacted.
-
----
+Use the [manual login helper](Multi_School_Debug_Script_Guide.md) to check login
+and school selection. The [support guide](Debug_Information_Collection.md)
+describes which Home Assistant diagnostics and log excerpts to share.
 
 ## Common Questions & Answers
 

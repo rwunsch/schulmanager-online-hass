@@ -1,0 +1,121 @@
+# Changelog
+
+## 1.4.4
+
+- Fetch grades the way the Schulmanager web client does. The integration called `grades/get-grades`, which the web client does not have, so grades never loaded. It now asks for the school's current term and grading periods, selects the period for the student by grade level and branch, and requests the grading information for that student. Individual grades, grades from tests and exams, and final grades are mapped to their courses and subjects. Only grades within the selected period are kept, and a malformed course, grade or test row is skipped on its own instead of discarding the valid grades. (#20)
+- Keep the grade sensors as they are: entity IDs, attribute names and options are unchanged, and averages stay simple and unweighted. Only the grading system "Noten 1 bis 6" enters them, with the school's tendency setting; points, annotations such as "n. b." and final grades do not. (#20)
+- In a test with one parent account at a school where the grades module was inactive, the grades request returned a nested `403`. The integration reports this as `access_denied` with `last_api_status: 403` in `source_status`, and the other sources keep refreshing. A nested `500` from the homework request is reported as a module error. See [Grades and homework](documentation/Grades_API_Documentation.md). (#20)
+
+## 1.4.3
+
+- Label the homework option “Include homework” (“Hausaufgaben einbeziehen” in German) in both setup and options. The switch controls the homework fetch for sensors and the calendar. Existing settings carry over. (#18)
+- Report a valid numeric API error code as `last_api_status` when a source fails and clear it after recovery. A module error can report its own code even when the enclosing request returns HTTP 200. Modules continue to refresh according to the configured options. (#18)
+- Include aggregate API status counts per source in Home Assistant diagnostics. The counts contain only source names, numeric codes and totals. (#18)
+
+## 1.4.2
+
+- Show one timetable calendar event when a substitution covers a cancellation. Preserve unrelated cancellations, parallel courses, recurring lessons and unnumbered activities. (#15)
+- Generate free hours only for empty periods between active numbered timetable entries, using the student's school grid. Keep gaps visible in timetable details and exclude them from daily counts and current or upcoming lessons. Skip days with only cancellations when finding the next school day and include scheduled weekend events. (#16)
+
+## 1.4.1
+
+- Use each school's own class-hour grid for lesson times in the schedule and calendar from the first refresh on. If the grid request fails, the last valid grid of the same school is kept. Explicit times from the API are preserved. (#11)
+- Show “Briefe/Nachrichten einbeziehen” in the German setup dialog, and translate the reauthentication dialog and its success message into nine more languages. (#12)
+- Declare the manifest category “Productivity & information” and update CI to `actions/checkout@v7` and `actions/setup-python@v6`. (#10)
+
+## 1.4.0
+
+- Replace the modified `LICENSE` text with the unchanged official Apache License 2.0 text, as the file's own title and appendix already declare, and add a `NOTICE` file with the original copyright line. GitHub and HACS can now identify the license.
+- Ask for new credentials through Home Assistant's reauthentication flow when Schulmanager rejects the login (HTTP 401/403), during setup and while running. One flow is started per account, logins pause until the password is corrected, and the entry reloads once afterwards. Entry ID, entities, devices, options and school selection stay unchanged. Network errors and HTTP 503 keep the existing setup retry. A permission error of a single module or school is treated as a partial failure and does not start reauthentication.
+- Update each school, student and API module independently. A failed source keeps its last valid data and its last success time and is marked stale, while valid updates of other sources stay visible. A valid empty answer replaces the previous content, whereas failed, missing and invalid answers no longer overwrite it. Sensors gain an additive `source_status` attribute; existing attributes are unchanged.
+- Keep last valid data separate per school and student, so the same numeric student ID at two schools never shares cached data. Accept the known nested response shapes of homework, grades and exams. A school that rejects the login during later checks is no longer probed again.
+- Show only data of the school that unambiguously owns a student ID. The owner school of each ID is stored once in the config entry. If several schools deliver the same ID without a recorded owner, if only another school delivers an ID after a school outage or reload, or if existing entities of an ID could belong to an unreachable school, the affected students are withheld and their entities are unavailable; entity IDs, devices and registry entries are kept. Supporting both students with the same ID is planned as a separate migration. Homework, class hours and the schedule are independent sources: an HTTP request error or a failed schedule no longer blocks them. Homework lists in all supported response shapes (`data: [...]`, `data: {homeworks: [...]}`, `homeworks: [...]`) reach sensors, calendars and events through one shared extraction. Homework items are read with documented plain-text fields as well as subject and task objects, so sensors, the homework calendar and the `schulmanager_homework_new` event show the same content.
+- Avoid repeated logins for permission errors of a single module. A school that was temporarily unreachable during setup is retried during operation, and the entry reloads once when it answers again.
+
+## 1.3.4
+
+- Keep personal data and school content out of the integration's diagnostic export. Limit integration logs and the manual login helper to technical status information.
+- Let Home Assistant retry setup after temporary connection failures when no configured school can load. Thanks to [macgeneral for the original proposal in #6](https://github.com/tkarle/schulmanager-online-hass/pull/6).
+- Render external schedule text literally in the bundled card. Show an empty state or an entity status instead of sample lessons, and keep lessons from available sources visible.
+- Resume interrupted entity registry upgrades from config-entry versions 1 and 2. Preserve entity IDs, device links and user settings, and record version 3 after confirming the registry write. Name conflicts and occupied unique IDs require review. See the [migration notes](documentation/Registry_Migration_v1.3.4.md) for entries previously marked as version 3.
+- On first installation, Home Assistant can return HTTP 404 for the [bundled card](documentation/Custom_Card_Documentation.md#first-installation) if its configuration directory had no `www` folder at startup. Restart Home Assistant after the integration creates the folder, then reload the dashboard.
+
+## 1.3.3
+
+- Add a [dashboard gallery](documentation/dashboard-gallery/) with five copyable Home Assistant YAML examples and six previews generated exclusively from fictional data.
+- Include calculated status badges, a complete Monday–Friday timetable grid, day and week views, and optional local calendar overrides.
+- Provide a synthetic demo sensor package and an offline preview renderer. The examples are configured separately and do not install dashboard cards automatically.
+- Documentation release: the integration behavior and minimum Home Assistant version are unchanged.
+
+## 1.3.2
+
+- Restore authentication after Schulmanager removed `/api/get-salt` (HTTP 404). Match the current web application's direct HTTPS `/api/login` request and remove the obsolete salt/hash step.
+- Preserve school selection, existing credentials and the bounded authentication-refresh retry. No account reconfiguration is required.
+- Add regressions for direct login, school selection, token renewal, login failures and reauthentication after an API rejection.
+
+## 1.3.1
+
+- Register student devices with `via_device_id` and config-entry-scoped identifier lookups. Preserve existing IDs, aliases and user metadata; do not automatically delete or merge ambiguous legacy devices.
+- Discover `bundleVersion` in the current public web app's imported JavaScript chunks, including a unique same-file variable binding. Resolve URLs against redirect/base/resource URLs, retain stable order and bound resource count, depth, size and time.
+- Distinguish detected values, previous detections, last API-confirmed values and the emergency fallback. Cache discovery for one hour and discovery failures for five minutes.
+- Share a single retry budget across HTTP/nested 401/403 and explicit bundle-version rejections. Remove sensitive request/response debug output from the affected path.
+- Add offline public-source fixtures and registry, discovery, cache, authentication and retry regressions; retain all calendar/AG and sensor regressions.
+- Require HA 2026.10.0 in HACS metadata, remove the unsupported manifest `homeassistant` field and rely on HA's own aiohttp dependency.
+
+## 1.3.0
+
+- Document existing additional-lesson, manual period hiding, and school-event replacement workflows, including calendar description keys, period ranges, day/week views and helper-sensor requirements.
+- Distinguish the integration, bundled experimental card, and separately configured extended dashboard. Installing this release does not install the private dashboard or its helper configuration.
+- Expand the README's coverage of AG times, cancellations, highlighting controls, original values, field-level changes, data freshness and homework/grade events.
+- Correct the cancellation option description: the default keeps cancellations visible when highlighting is off; enabling the hide option removes cancellation-only groups.
+- Refresh sensor/card references and the documentation index against the current implementation, using synthetic examples only.
+- Retain all 1.2.2 calendar fixes and previous integration extensions. This is a documentation and version update; Python and JavaScript behavior is unchanged.
+
+## 1.2.2
+
+- Keep calendar lessons when `subject` is null or empty by falling back to `subject_name`, then `Lesson`.
+- Keep lessons without a class-hour number, including AGs, at their actual start/end times and omit the unavailable class-hour description.
+- Add offline calendar regression tests for subject fallbacks, unnumbered lessons, API class times, substitutions, cancellations, highlighting, range filtering, and replacement/cancellation de-duplication. Fixtures contain synthetic data only.
+
+## 1.2.1
+
+- Rewrite the README to document the implemented sensors, events and cancellations, calendars, options, bundled schedule card, services, and dashboard examples.
+- Fix the lookahead option so the configured 1–4 week range is used for schedule requests.
+
+## 1.2.0
+
+- Include school events such as Franziskustag in schedule sensors, with event titles and occupied class periods exposed as attributes.
+- Count cancelled lessons and replacement events by occupied period so they do not inflate the active lesson count.
+- Preserve raw cancellation and event entries for detailed schedule views.
+- Keep cancelled lessons and school events out of the detected lesson-change list, and do not classify cancellations as substitutions.
+
+## 1.1.3
+
+- Fix config entry migration crashing on startup (`AttributeError: version cannot be changed directly, use async_update_entry instead`) on recent Home Assistant Core versions (confirmed on 2026.9.2). The 1.1.2 migration to version 3 (unique_id fix) set `config_entry.version` directly instead of going through `hass.config_entries.async_update_entry(...)`.
+
+## 1.1.2
+
+- Fix multi-school accounts never getting HA devices created (`UnboundLocalError` in `async_setup_entry`, silently swallowed).
+- Fix the `get_grades` request to use the current `moduleName`/`endpointName` API format instead of the legacy `method`/`data` shape that the backend appears to have dropped (unverified against a live account - grades is opt-in).
+- Remove a dead, shadowed duplicate of `get_class_hours` in `api.py`.
+- Remove a dead, unreachable duplicate of `async_unload_entry` in `__init__.py`.
+- Fix `diagnostics.py` reading a config-entry key (`api`) that was never stored, which made the service/multi-school diagnostics sections always empty.
+- Make `unique_id` for per-student sensors and calendars derive from the stable `student_id` instead of the display name, avoiding collisions between same-named students and orphaned entities on name changes. Includes a one-time migration (config entry version 3) that rewrites existing entities' `unique_id` in place so history and customizations are preserved.
+- Use Home Assistant's configured time zone (`dt_util.now()`) instead of the host's local time for "today"/"current lesson" calculations in the coordinator.
+- Cache the institution-wide class-hours (period-to-time) grid once per refresh cycle instead of re-fetching it per student.
+- Cache resolved institution display info (name/city/address) in the config entry so `async_setup_entry` doesn't re-authenticate and re-fetch it on every Home Assistant start.
+- De-duplicate the institution-name/address-building logic and the per-student API-instance lookup into shared helpers (`institution_utils.py`, `student_utils.py`).
+- Use `.get(...)` defensively when reading primary-teacher fields to avoid a possible `KeyError`.
+
+## 1.0.10
+
+- Retry schedule requests once when Schulmanager returns authentication or nested API status 401/403.
+- Refresh the authentication and bundle-version cache before retrying rejected requests.
+- Handle lessons without start times or class-hour numbers during sorting (Issue #9).
+
+## 1.0.9
+
+- Keep Schulmanager sensor list and dictionary attributes stable when API data is missing, unavailable, or partially malformed.
+- Reuse the last successful student data during temporary schedule, homework, grade, or exam API failures.
+- Add explicit data status metadata for loaded, partial, stale, and not-yet-loaded student data.
+- Add tests covering normal data, empty API responses, timeouts, authentication failures, partial fields, and last-successful-data fallback.

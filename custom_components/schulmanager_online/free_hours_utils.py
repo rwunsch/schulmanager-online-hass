@@ -2,18 +2,52 @@
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timedelta
+from datetime import date
 from typing import Any, Dict, List, Optional, Set
 
 _LOGGER = logging.getLogger(__name__)
 
+# Built-in period times. Only the fallback for an hour the school's class hours
+# (the authoritative grid from the API) do not provide, or provide without a value.
+DEFAULT_PERIOD_TIMES: Dict[int, tuple[str, str]] = {
+    1: ("08:00:00", "08:45:00"),
+    2: ("08:48:00", "09:33:00"),
+    3: ("09:53:00", "10:38:00"),
+    4: ("10:43:00", "11:28:00"),
+    5: ("11:38:00", "12:23:00"),
+    6: ("12:28:00", "13:13:00"),
+    7: ("14:08:00", "14:53:00"),
+    8: ("14:58:00", "15:43:00"),
+    9: ("15:48:00", "16:33:00"),
+    10: ("16:38:00", "17:23:00"),
+    11: ("17:28:00", "18:13:00"),
+}
+_FALLBACK_PERIOD_TIMES = ("08:00:00", "08:45:00")
 
-def _period_sort_number(value: Any) -> int:
-    """Return a sortable period number; lessons without one sort first."""
+
+def resolve_period_times(
+    period_num: Any, class_hour: Optional[Dict[str, Any]] = None
+) -> tuple[str, str]:
+    """Start and end time of a period: the school's class hour first, then the built-in table.
+
+    Each value is resolved on its own, so a class hour that only has "until" still
+    gets its start from the built-in table.
+    """
     try:
-        return int(value)
-    except (TypeError, ValueError):
-        return 0
+        default_start, default_end = DEFAULT_PERIOD_TIMES.get(int(period_num), _FALLBACK_PERIOD_TIMES)
+    except (ValueError, TypeError):
+        default_start, default_end = _FALLBACK_PERIOD_TIMES
+    class_hour = class_hour if isinstance(class_hour, dict) else {}
+    return class_hour.get("from") or default_start, class_hour.get("until") or default_end
+
+
+def find_period_times(class_hours: Any, period_num: Any) -> tuple[str, str]:
+    """Times of one period from a school's class hours, with the built-in table as fallback."""
+    if isinstance(class_hours, list):
+        for class_hour in class_hours:
+            if isinstance(class_hour, dict) and str(class_hour.get("number", "")) == str(period_num):
+                return resolve_period_times(period_num, class_hour)
+    return resolve_period_times(period_num)
 
 
 def is_free_hour(lesson: Dict[str, Any]) -> bool:
@@ -29,21 +63,9 @@ def filter_actual_lessons(lessons: List[Dict[str, Any]]) -> List[Dict[str, Any]]
     return [lesson for lesson in lessons if not is_free_hour(lesson)]
 
 
-def get_occupied_periods_for_date(
-    lessons: List[Dict[str, Any]], 
-    date_str: str
-) -> Set[int]:
-    """Get set of occupied period numbers for a specific date."""
-    occupied = set()
-    for lesson in lessons:
-        if lesson.get("date") == date_str:
-            class_hour_num = lesson.get("class_hour_number")
-            if class_hour_num is not None:
-                try:
-                    occupied.add(int(class_hour_num))
-                except (ValueError, TypeError):
-                    continue
-    return occupied
+def is_active_lesson(lesson: Dict[str, Any]) -> bool:
+    """Return whether a row represents a scheduled lesson or event that takes place."""
+    return not is_free_hour(lesson) and lesson.get("type") != "cancelledLesson"
 
 
 def create_free_hour_lesson(
@@ -88,16 +110,13 @@ def get_available_periods_from_class_hours(
     available_periods = set()
     period_times = {}  # period_number -> (start_time, end_time)
     
-    for class_hour in class_hours:
+    for class_hour in class_hours if isinstance(class_hours, list) else []:
         try:
             period_num = int(class_hour.get("number", 0))
-            if 1 <= period_num <= 12:  # Reasonable period range
+            if 1 <= period_num <= 12 and period_num not in period_times:  # Reasonable period range
                 available_periods.add(period_num)
-                period_times[period_num] = (
-                    class_hour.get("from", "08:00:00"),
-                    class_hour.get("until", "08:45:00")
-                )
-        except (ValueError, TypeError):
+                period_times[period_num] = resolve_period_times(period_num, class_hour)
+        except (ValueError, TypeError, AttributeError):
             continue
     
     return available_periods, period_times
@@ -106,77 +125,40 @@ def get_available_periods_from_class_hours(
 def add_free_hours_to_schedule(
     processed_lessons: List[Dict[str, Any]],
     class_hours: List[Dict[str, Any]],
-    start_date: datetime.date,
-    end_date: datetime.date
+    start_date: date,
+    end_date: date,
 ) -> List[Dict[str, Any]]:
-    """
-    Add free hours to a processed schedule.
-    
-    Args:
-        processed_lessons: List of already processed lessons
-        class_hours: List of class hour definitions from API
-        start_date: Start date for the range
-        end_date: End date for the range
-        
-    Returns:
-        List of lessons including free hours
-    """
-    # Get available periods from class hours
+    """Add gaps between active numbered periods from the school's own grid."""
     available_periods, period_times = get_available_periods_from_class_hours(class_hours)
-    
     if not available_periods:
-        _LOGGER.debug("No class hours available, returning lessons without free hours")
         return processed_lessons
-    
-    _LOGGER.debug(f"Available periods: {sorted(available_periods)}")
-    
-    # Group lessons by date
-    lessons_by_date = {}
+
+    first_date, last_date = start_date.isoformat(), end_date.isoformat()
+    lessons_by_date: Dict[str, List[Dict[str, Any]]] = {}
     for lesson in processed_lessons:
-        lesson_date = lesson.get("date")
-        if lesson_date:
-            if lesson_date not in lessons_by_date:
-                lessons_by_date[lesson_date] = []
-            lessons_by_date[lesson_date].append(lesson)
-    
-    # Add free hours for each date
-    all_lessons_with_free = []
-    current_date = start_date
-    
-    while current_date <= end_date:
-        date_str = current_date.isoformat()
-        weekday = current_date.strftime("%A")
-        
-        # Skip weekends
-        if weekday in ["Saturday", "Sunday"]:
-            current_date += timedelta(days=1)
+        lesson_date = lesson.get("date") or ""
+        if first_date <= lesson_date <= last_date:
+            lessons_by_date.setdefault(lesson_date, []).append(lesson)
+
+    schedule = list(processed_lessons)
+    for lesson_date, lessons in lessons_by_date.items():
+        occupied_periods = set()
+        active_periods = set()
+        for lesson in lessons:
+            period = lesson.get("class_hour_number")
+            if isinstance(period, int) and period > 0:
+                occupied_periods.add(period)
+                if is_active_lesson(lesson):
+                    active_periods.add(period)
+
+        if len(active_periods) < 2:
             continue
-        
-        date_lessons = lessons_by_date.get(date_str, [])
-        occupied_periods = get_occupied_periods_for_date(date_lessons, date_str)
-        
-        # Add existing lessons
-        all_lessons_with_free.extend(date_lessons)
-        
-        # Add free hours for unoccupied periods
-        for period_num in available_periods:
-            if period_num not in occupied_periods:
-                start_time, end_time = period_times.get(period_num, ("08:00:00", "08:45:00"))
-                free_hour = create_free_hour_lesson(date_str, period_num, start_time, end_time)
-                all_lessons_with_free.append(free_hour)
-        
-        current_date += timedelta(days=1)
-    
-    # Sort all lessons (including free hours) by date and time
-    all_lessons_with_free.sort(key=lambda x: (
-        x.get("date") or "",
-        _period_sort_number(x.get("class_hour_number")),
-        x.get("start_time") or "",
-    ))
-    
-    _LOGGER.debug(f"Total lessons with free hours: {len(all_lessons_with_free)}")
-    
-    return all_lessons_with_free
+        first_period, last_period = min(active_periods), max(active_periods)
+        for period in available_periods - occupied_periods:
+            if first_period < period < last_period:
+                schedule.append(create_free_hour_lesson(lesson_date, period, *period_times[period]))
+
+    return sorted(schedule, key=lambda lesson: (lesson.get("date") or "", lesson.get("start_time") or ""))
 
 
 def count_lessons_by_type(lessons: List[Dict[str, Any]]) -> Dict[str, int]:
@@ -254,22 +236,3 @@ def format_lesson_summary(lessons: List[Dict[str, Any]], include_free_hours: boo
         return f"{counts['actual']} lessons, {counts['free']} free hours, {len(subjects)} subjects"
     else:
         return f"{counts['actual']} lessons, {len(subjects)} subjects"
-
-
-def parse_time_to_minutes(time_str: str) -> int:
-    """Convert time string (HH:MM) to minutes since midnight."""
-    try:
-        hours, minutes = map(int, time_str.split(':'))
-        return hours * 60 + minutes
-    except Exception:
-        return 8 * 60  # Default to 8:00 AM
-
-
-def format_minutes_to_time(minutes: int, include_seconds: bool = False) -> str:
-    """Convert minutes since midnight to time string (HH:MM or HH:MM:SS)."""
-    hours = minutes // 60
-    mins = minutes % 60
-    if include_seconds:
-        return f"{hours:02d}:{mins:02d}:00"
-    else:
-        return f"{hours:02d}:{mins:02d}"

@@ -14,7 +14,7 @@
         "description": "Konfigurera din Schulmanager Online-integration.\n\nHittade studenter: {students}",
         "data": {
           "lookahead_weeks": "Veckor framåt (1-4)",
-          "include_homework": "Inkludera läxkalender",
+          "include_homework": "Inkludera läxor",
           "include_exams": "Inkludera prov/tester",
           "include_letters": "Inkludera brev/meddelanden",
           "include_grades": "Inkludera betyg (experimentell)",
@@ -23,15 +23,8 @@
         }
       },
       "reauth_confirm": {
-        "title": "New password",
-        "description": "Enter the current Schulmanager Online password for {email}. Your entities and settings are kept.",
-        "data": {
-          "password": "Lösenord"
-        }
-      },
-      "reconfigure": {
-        "title": "New password",
-        "description": "Enter the current Schulmanager Online password for {email}. Your entities and settings are kept.",
+        "title": "Autentisera Schulmanager Online igen",
+        "description": "Schulmanager Online avvisade det sparade lösenordet för {email}. Ange det aktuella lösenordet för att fortsätta.",
         "data": {
           "password": "Lösenord"
         }
@@ -41,13 +34,11 @@
       "cannot_connect": "Kunde inte ansluta till Schulmanager Online",
       "invalid_auth": "Ogiltig e-post eller lösenord",
       "no_students": "Inga studenter hittades för detta konto",
-      "unknown": "Oväntat fel inträffade",
-      "two_factor": "This account uses two-factor login, which is not supported yet"
+      "unknown": "Oväntat fel inträffade"
     },
     "abort": {
       "already_configured": "Kontot är redan konfigurerat",
-      "reauth_successful": "The password was updated",
-      "reconfigure_successful": "The password was updated"
+      "reauth_successful": "Lösenordet har uppdaterats"
     }
   },
   "options": {
@@ -57,7 +48,7 @@
         "description": "Uppdatera integrationsinställningar",
         "data": {
           "lookahead_weeks": "Veckor framåt (1-4)",
-          "include_homework": "Inkludera läxkalender",
+          "include_homework": "Inkludera läxor",
           "include_exams": "Inkludera prov/tester",
           "include_letters": "Inkludera brev/meddelanden",
           "include_grades": "Inkludera betyg (experimentell)",
@@ -66,7 +57,8 @@
         }
       }
     }
-  },
+  }
+  ,
   "services": {
     "clear_cache": {
       "name": "Rensa autentiseringscache",

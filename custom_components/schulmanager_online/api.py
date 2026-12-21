@@ -5,34 +5,101 @@ import asyncio
 import base64
 import logging
 import re
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any, Dict, List, Optional
 
 import aiohttp
 
 from .const import API_BASE_URL, CALLS_URL, LOGIN_URL
+from .bundle import BundleDetectionError, detect_bundle_version
+from .grades_utils import (
+    build_grades_payload,
+    final_grade_types,
+    normalize_periods,
+    periods_for_student,
+    request_window,
+    tendency_from_settings,
+)
+from .response_utils import extract_items
 
 _LOGGER = logging.getLogger(__name__)
 
+RETRYABLE_LOGIN_STATUSES = frozenset({408, 429, 500, 502, 503, 504})
+RELOGIN_MIN_TOKEN_AGE = timedelta(seconds=60)
+FORBIDDEN_CONFIRMED_WINDOW = timedelta(hours=1)
+# Lists the grading-information answer always contains (the web client reads them unguarded).
+GRADING_INFORMATION_LISTS = ("courses", "indiviualGrades", "gradingEvents", "finalGrades")
+# UI state the web client reports with its model requests on a student's grade page.
+GRADES_UI_STATE = "main.modules.grades.student"
+
+
+def valid_api_status(value: Any) -> Optional[int]:
+    """Return a real integer HTTP-style status (100-599), else None.
+
+    Booleans, floats, strings and out-of-range numbers are server content that
+    is never taken over.
+    """
+    return value if type(value) is int and 100 <= value <= 599 else None
+
 
 class SchulmanagerAPIError(Exception):
-    """Exception raised for API errors."""
+    """An API failure with a message constructed by the integration."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        reason: str = "cannot_connect",
+        retryable: bool = False,
+        api_status: Optional[int] = None,
+    ) -> None:
+        super().__init__(message)
+        self.reason = reason
+        self.retryable = retryable
+        # Numeric API status that caused the failure; None when absent or invalid.
+        self.api_status = valid_api_status(api_status)
 
 
 class SchulmanagerAuthError(SchulmanagerAPIError):
-    """Raised when Schulmanager rejects the login itself."""
+    """The login itself was rejected (HTTP 401/403 on /api/login).
 
-
-class SchulmanagerTwoFactorError(SchulmanagerAPIError):
-    """Raised when the account requires a two-factor code, which is not supported."""
-
-
-class SchulmanagerModuleUnavailableError(SchulmanagerAPIError):
-    """Raised when the API answers a module request with status 403.
-
-    This happens when the school has not enabled the module (e.g. no
-    timetable in Schulmanager) or the account has no access to it.
+    Only this confirmed credential rejection may start a Home Assistant reauth
+    flow. A 401/403 from a single API module is a permission problem, not this.
     """
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message, reason="invalid_auth", retryable=False)
+
+
+def is_temporary_connection_error(error: Exception) -> bool:
+    """Recognize retryable failures without inspecting exception text or causes."""
+    if isinstance(error, SchulmanagerAPIError):
+        return error.retryable
+    if isinstance(error, (aiohttp.ClientSSLError, aiohttp.ServerFingerprintMismatch)):
+        return False
+    return isinstance(error, (TimeoutError, ConnectionError, aiohttp.ClientConnectionError))
+
+
+def failure_api_status(error: Optional[Exception]) -> Optional[int]:
+    """Numeric API status of a failure, or None when there is no valid one."""
+    if isinstance(error, SchulmanagerAPIError):
+        return valid_api_status(error.api_status)
+    return None
+
+
+def failure_reason(error: Exception) -> str:
+    """Describe a failure using fixed categories, without inspecting its text."""
+    if isinstance(error, SchulmanagerAPIError):
+        return error.reason
+    if isinstance(error, TimeoutError):
+        return "timeout"
+    if isinstance(error, aiohttp.ContentTypeError):
+        return "invalid_response"
+    if isinstance(error, (aiohttp.ClientError, OSError)):
+        return "cannot_connect"
+    if isinstance(error, ValueError):
+        return "invalid_response"
+    return "unexpected_error"
 
 
 class SchulmanagerAPI:
@@ -48,71 +115,119 @@ class SchulmanagerAPI:
         self.user_data: Dict[str, Any] = {}
         self.bundle_version: Optional[str] = None
         self.bundle_version_expires: Optional[datetime] = None
+        self.bundle_version_source = "not_detected"
+        self.last_successful_bundle_version: Optional[str] = None
+        self._bundle_lock = asyncio.Lock()
         # Multi-school support
         self.institution_id: Optional[int] = None
         self.multiple_accounts: Optional[List[Dict[str, Any]]] = None
-        # User ID of the selected school account; None for single-school logins
-        self.user_id: Optional[int] = None
-        # True after Schulmanager rejected the login; stops further attempts
-        self.auth_failed = False
+        # Set once the login was rejected: no further login is attempted with the
+        # same credentials. A new instance (after reauth/reload) starts clean.
+        self._auth_rejected = False
+        # A re-login answers a rejected call only when it can change the outcome.
+        # Nested 403 (permission) is futile right after a login or for a request
+        # whose 403 already survived a fresh login. Nested 401 is never futile.
+        self._token_issued: Optional[datetime] = None
+        self._forbidden_confirmed: Dict[Any, datetime] = {}
 
-    async def authenticate(
-        self, *, institution_id: Optional[int] = None, user_id: Optional[int] = None
-    ) -> None:
-        """Authenticate with the API.
+    @staticmethod
+    def _http_reason(status: int) -> str:
+        """HTTP 4xx (except timeout/rate limit) is a request problem, not an outage."""
+        if 400 <= status < 500 and status not in (408, 429):
+            return "request_error"
+        return "cannot_connect"
 
-        For accounts with several schools the first login returns
-        multipleAccounts. Its ids are user ids, so select a school with user_id.
+    @staticmethod
+    def _request_key(request: Any) -> Any:
+        if isinstance(request, dict):
+            return (request.get("moduleName"), request.get("endpointName"))
+        return None
+
+    @staticmethod
+    def _nested_rejections(data: Any, requests: List[Dict[str, Any]]) -> list:
+        """(request key, status) for nested 401/403 results, aligned by position."""
+        results = data.get("results") if isinstance(data, dict) else None
+        if not isinstance(results, list):
+            return []
+        return [
+            (SchulmanagerAPI._request_key(requests[i]) if i < len(requests) else None, item.get("status"))
+            for i, item in enumerate(results)
+            if isinstance(item, dict) and item.get("status") in (401, 403)
+        ]
+
+    def _relogin_is_futile(self, rejections: list) -> bool:
+        if not rejections or any(code != 403 for _, code in rejections):
+            return False
+        now = datetime.now()
+        if self._token_issued and now - self._token_issued < RELOGIN_MIN_TOKEN_AGE:
+            return True
+        return all(
+            key is not None
+            and key in self._forbidden_confirmed
+            and now - self._forbidden_confirmed[key] < FORBIDDEN_CONFIRMED_WINDOW
+            for key, _ in rejections
+        )
+
+    @property
+    def auth_rejected(self) -> bool:
+        """True after the server confirmed that these credentials are rejected."""
+        return self._auth_rejected
+
+    async def authenticate(self, *, institution_id: Optional[int] = None) -> None:
+        """Authenticate via HTTPS login, selecting a school when required.
+
+        The current web client sends the password directly to /api/login.
+        The former /api/get-salt endpoint has been removed (HTTP 404).
+        After a confirmed rejection no further login request is sent.
         """
+        if self._auth_rejected:
+            raise SchulmanagerAuthError("Login skipped, credentials were rejected")
         try:
-            await self._login(institution_id=institution_id, user_id=user_id)
-
-        except SchulmanagerAuthError as e:
+            await self._login(institution_id=institution_id)
+        except SchulmanagerAuthError:
+            self._auth_rejected = True
             self.token = None
-            self.auth_failed = True
-            _LOGGER.error("Authentication failed: %s", e)
+            self.token_expires = None
+            _LOGGER.error("Schulmanager login was rejected (invalid_auth)")
             raise
-        except SchulmanagerTwoFactorError:
+        except SchulmanagerAPIError as err:
+            _LOGGER.error("%s", err)
             raise
-        except Exception as e:
-            _LOGGER.error("Authentication failed: %s", e)
-            raise SchulmanagerAPIError(f"Authentication failed: {e}") from e
+        except Exception as err:
+            reason = failure_reason(err)
+            message = f"Schulmanager login failed ({reason})"
+            _LOGGER.error("%s", message)
+            raise SchulmanagerAPIError(
+                message, reason=reason, retryable=is_temporary_connection_error(err)
+            ) from None
 
-    async def _reauthenticate(self) -> None:
-        """Log in again as the same school account."""
-        if self.auth_failed:
-            raise SchulmanagerAuthError("Login was rejected")
-        if self.user_id is not None:
-            await self.authenticate(user_id=self.user_id)
-        else:
-            await self.authenticate(institution_id=self.institution_id)
-
-    async def _login(
-        self, *, institution_id: Optional[int] = None, user_id: Optional[int] = None
-    ) -> None:
-        """Login with the configured password over HTTPS."""
+    async def _login(self, *, institution_id: Optional[int] = None) -> None:
+        """Use the current web app login payload without obsolete salt/hash fields."""
         payload = {
             "emailOrUsername": self.email,
             "password": self.password,
             "mobileApp": False,
             "institutionId": institution_id,
         }
-        if user_id is not None:
-            payload["userId"] = user_id
         
         async with self.session.post(LOGIN_URL, json=payload) as response:
             if response.status in (401, 403):
-                raise SchulmanagerAuthError(f"Login failed: {response.status}")
+                raise SchulmanagerAuthError(f"Login failed (HTTP {response.status})")
             if response.status != 200:
-                raise SchulmanagerAPIError(f"Login failed: {response.status}")
+                reason = "cannot_connect"
+                raise SchulmanagerAPIError(
+                    f"Login failed (HTTP {response.status})",
+                    reason=reason,
+                    retryable=response.status in RETRYABLE_LOGIN_STATUSES,
+                )
             
             data = await response.json()
+            if not isinstance(data, dict):
+                raise SchulmanagerAPIError("Login response is not an object", reason="invalid_response")
             # Handle multi-school accounts first
             if isinstance(data, dict) and "multipleAccounts" in data:
                 accounts = data.get("multipleAccounts") or []
                 if isinstance(accounts, list) and accounts:
-                    if user_id is not None or institution_id is not None:
-                        raise SchulmanagerAPIError("School selection was not accepted")
                     self.multiple_accounts = accounts  # [{ id, label }, ...]
                     self.token = None
                     self.user_data = {}
@@ -122,18 +237,14 @@ class SchulmanagerAPI:
             self.token = data.get("jwt") or data.get("token")  # Try both jwt and token
             
             if not self.token:
-                if data.get("requireTOTP") or data.get("requireTwoFactorEmailCode"):
-                    raise SchulmanagerTwoFactorError("Two-factor login is not supported")
-                raise SchulmanagerAPIError("No token received (and no multipleAccounts)")
+                raise SchulmanagerAPIError("Login response contained no token or schools", reason="invalid_response")
             
             # Store user data for later use
             self.user_data = data.get("user", {})
             
-            self.user_id = user_id
-            self.auth_failed = False
-            
             # Set token expiration (1 hour from now)
-            self.token_expires = datetime.now() + timedelta(hours=1)
+            self._token_issued = datetime.now()
+            self.token_expires = self._token_issued + timedelta(hours=1)
             
             # Persist institution id if present in response and not passed explicitly
             if institution_id is not None:
@@ -144,7 +255,7 @@ class SchulmanagerAPI:
                 except Exception:
                     self.institution_id = None
             
-            _LOGGER.debug("Login successful, token expires at %s", self.token_expires)
+            _LOGGER.debug("Login successful")
 
     def get_multiple_accounts(self) -> Optional[List[Dict[str, Any]]]:
         """Return multipleAccounts list if the account has multiple schools."""
@@ -153,321 +264,209 @@ class SchulmanagerAPI:
     async def _ensure_authenticated(self) -> None:
         """Ensure we have a valid token."""
         if not self.token or not self.token_expires:
-            await self._reauthenticate()
+            await self.authenticate(institution_id=self.institution_id)
             return
         
         # Check if token is about to expire (refresh 5 minutes early)
         if datetime.now() >= (self.token_expires - timedelta(minutes=5)):
             _LOGGER.debug("Token expiring soon, refreshing...")
-            await self._reauthenticate()
+            await self.authenticate(institution_id=self.institution_id)
 
     async def _detect_bundle_version(self) -> str:
-        """
-        Detect the current bundleVersion from Schulmanager Online JavaScript files.
-        
-        The bundleVersion is embedded in the main JavaScript bundle and is required
-        for all API calls to work properly. This method fetches the main page,
-        extracts JavaScript bundle URLs, and searches for the bundleVersion.
-        
-        Returns:
-            str: The detected bundleVersion (e.g., "3505280ee7")
-            
-        Raises:
-            SchulmanagerAPIError: If bundleVersion cannot be detected
-        """
-        try:
-            _LOGGER.debug("🔍 Detecting bundleVersion from JavaScript files...")
-            
-            # Step 1: Get the main page to find JavaScript bundle URLs
-            async with self.session.get(API_BASE_URL) as response:
-                if response.status != 200:
-                    _LOGGER.warning("Failed to fetch main page for bundleVersion detection: %d", response.status)
-                    raise SchulmanagerAPIError(f"Failed to fetch main page: {response.status}")
-                
-                html_content = await response.text()
-                _LOGGER.debug("✅ Main page fetched (%d characters)", len(html_content))
-            
-            # Step 2: Extract JavaScript bundle URLs from HTML
-            js_urls = self._extract_js_urls(html_content)
-            _LOGGER.debug("📋 Found %d JavaScript files", len(js_urls))
-            
-            # Step 3: Search for bundleVersion in JavaScript files
-            for js_url in js_urls:
-                # Convert relative URLs to absolute
-                if js_url.startswith('/'):
-                    full_url = f"{API_BASE_URL}{js_url}"
-                elif js_url.startswith('http'):
-                    full_url = js_url
-                else:
-                    # Handle relative URLs like "static/main-SUJO2BNM.js"
-                    full_url = f"{API_BASE_URL}/{js_url}"
-                
-                bundle_version = await self._search_bundle_version_in_js(full_url)
-                if bundle_version:
-                    _LOGGER.info("✅ Detected bundleVersion: %s from %s", bundle_version, js_url)
-                    return bundle_version
-            
-            # Fallback: Try the known main JavaScript file directly
-            known_js_patterns = [
-                "/static/main-*.js",
-                "/assets/main-*.js",
-                "/js/main-*.js"
-            ]
-            
-            for pattern in known_js_patterns:
-                # Try to find files matching the pattern in the HTML
-                pattern_regex = pattern.replace("*", r"[A-Za-z0-9]+")
-                matches = re.findall(f'["\']({pattern_regex})["\']', html_content)
-                for match in matches:
-                    full_url = f"{API_BASE_URL}{match}"
-                    bundle_version = await self._search_bundle_version_in_js(full_url)
-                    if bundle_version:
-                        _LOGGER.info("✅ Detected bundleVersion: %s from pattern %s", bundle_version, pattern)
-                        return bundle_version
-            
-            # If all else fails, return the known working version as fallback
-            fallback_version = "3505280ee7"
-            _LOGGER.warning("⚠️  Could not detect bundleVersion, using fallback: %s", fallback_version)
-            return fallback_version
-            
-        except Exception as e:
-            # If detection fails, use fallback version
-            fallback_version = "3505280ee7"
-            _LOGGER.warning("❌ bundleVersion detection failed (%s), using fallback: %s", e, fallback_version)
-            return fallback_version
-
-    def _extract_js_urls(self, html_content: str) -> List[str]:
-        """Extract JavaScript file URLs from HTML content."""
-        js_urls = []
-        
-        # Look for script tags with src attributes
-        script_pattern = r'<script[^>]+src=["\']([^"\']+\.js[^"\']*)["\'][^>]*>'
-        matches = re.findall(script_pattern, html_content, re.IGNORECASE)
-        js_urls.extend(matches)
-        
-        # Look for module imports
-        module_pattern = r'import\(["\']([^"\']+\.js[^"\']*)["\']'
-        module_matches = re.findall(module_pattern, html_content)
-        js_urls.extend(module_matches)
-        
-        # Look for asset references
-        asset_pattern = r'["\']([/][^"\']*main[^"\']*\.js[^"\']*)["\']'
-        asset_matches = re.findall(asset_pattern, html_content)
-        js_urls.extend(asset_matches)
-        
-        # Remove duplicates and filter
-        unique_urls = list(set(js_urls))
-        _LOGGER.debug("📋 Extracted JS URLs: %s", unique_urls)
-        
-        return unique_urls
-
-    async def _search_bundle_version_in_js(self, js_url: str) -> Optional[str]:
-        """Search for bundleVersion in a JavaScript file."""
-        try:
-            _LOGGER.debug("🔍 Checking %s for bundleVersion...", js_url)
-            
-            async with self.session.get(js_url) as response:
-                if response.status != 200:
-                    _LOGGER.debug("❌ Failed to fetch %s: %d", js_url, response.status)
-                    return None
-                
-                js_content = await response.text()
-                _LOGGER.debug("📄 File size: %d characters", len(js_content))
-                
-                # Search for bundleVersion patterns
-                patterns = [
-                    r'bundleVersion["\']?\s*[:=]\s*["\']([a-f0-9]{8,})["\']',  # bundleVersion: "hash"
-                    r'["\']bundleVersion["\']?\s*[:=]\s*["\']([a-f0-9]{8,})["\']',  # "bundleVersion": "hash"
-                    r'bundleVersion\s*=\s*["\']([a-f0-9]{8,})["\']',  # bundleVersion = "hash"
-                ]
-                
-                for pattern in patterns:
-                    matches = re.findall(pattern, js_content, re.IGNORECASE)
-                    for match in matches:
-                        if self._validate_bundle_version(js_content, match):
-                            _LOGGER.debug("✅ Found valid bundleVersion: %s", match)
-                            return match
-                
-                # Fallback: Look for the known version pattern
-                known_version = "3505280ee7"
-                if known_version in js_content:
-                    _LOGGER.debug("✅ Found known bundleVersion: %s", known_version)
-                    return known_version
-                
-                # Look for any hex string that might be a bundle version
-                hex_pattern = r'["\']([a-f0-9]{10})["\']'
-                hex_matches = re.findall(hex_pattern, js_content, re.IGNORECASE)
-                for match in hex_matches:
-                    if self._validate_bundle_version(js_content, match):
-                        _LOGGER.debug("✅ Found candidate bundleVersion: %s", match)
-                        return match
-                
-                return None
-                
-        except Exception as e:
-            _LOGGER.debug("❌ Error processing %s: %s", js_url, e)
-            return None
-
-    def _validate_bundle_version(self, js_content: str, candidate: str) -> bool:
-        """Validate that the candidate appears in API-related context."""
-        # Check if the candidate appears near API-related terms
-        context_terms = [
-            'api/calls',
-            'requests',
-            'httpClient',
-            'post',
-            'axios',
-            'fetch',
-            '/api/',
-            'bundleVersion'
-        ]
-        
-        # Find the position of the candidate
-        candidate_pos = js_content.find(candidate)
-        if candidate_pos == -1:
-            return False
-        
-        # Check surrounding context (1000 chars before and after)
-        start = max(0, candidate_pos - 1000)
-        end = min(len(js_content), candidate_pos + 1000)
-        context = js_content[start:end].lower()
-        
-        # Check if any API-related terms appear in context
-        for term in context_terms:
-            if term in context:
-                _LOGGER.debug("✅ Validated bundleVersion %s: found '%s' in context", candidate, term)
-                return True
-        
-        return False
+        """Discover from the public app; raise on failure, never return a fallback."""
+        return await detect_bundle_version(self.session, API_BASE_URL + "/")
 
     async def _ensure_bundle_version(self) -> str:
-        """Ensure we have a valid bundleVersion, detecting it if necessary."""
-        # Check if we have a cached version that's still valid (cache for 1 hour)
-        if (self.bundle_version and self.bundle_version_expires and 
-            datetime.now() < self.bundle_version_expires):
-            return self.bundle_version
-        
-        # Detect new bundleVersion
-        _LOGGER.debug("🔄 Detecting/refreshing bundleVersion...")
-        self.bundle_version = await self._detect_bundle_version()
-        self.bundle_version_expires = datetime.now() + timedelta(hours=1)
-        
-        return self.bundle_version
+        """Cache discovery for one hour; retry failed discovery after five minutes.
 
-    async def _make_api_call(self, requests: List[Dict[str, Any]]) -> Dict[str, Any]:
-        """Make an API call and log in again once if the session was dropped.
-
-        A dropped session can be reported inside an HTTP 200 answer as status
-        401 of the individual results.
+        Keep the last API-confirmed version if discovery fails, otherwise retain
+        the previous detected value or use the historical emergency fallback.
+        The source field explicitly distinguishes all three cases. This cache is
+        per API instance, in memory, and serialized to avoid duplicate discovery.
         """
-        response = await self._send_api_call(requests)
-        results = response.get("results") if isinstance(response, dict) else None
-        if any(isinstance(r, dict) and r.get("status") == 401 for r in results or []):
-            _LOGGER.debug("Session rejected (result status 401), logging in again")
-            await self._reauthenticate()
-            response = await self._send_api_call(requests)
-        return response
-
-    async def _send_api_call(self, requests: List[Dict[str, Any]]) -> Dict[str, Any]:
-        """Make an authenticated API call with detailed logging."""
-        await self._ensure_authenticated()
-        
-        # Get current bundleVersion (detect dynamically if needed)
-        bundle_version = await self._ensure_bundle_version()
-        
-        headers = {"Authorization": f"Bearer {self.token}"}
-        payload = {
-            "bundleVersion": bundle_version,  # Dynamically detected bundleVersion
-            "requests": requests
-        }
-        
-        # Enhanced debug logging
-        _LOGGER.debug("🌐 Making API call to: %s", CALLS_URL)
-        _LOGGER.debug("📤 Request payload: %s", payload)
-        _LOGGER.debug("📋 Request headers: %s", {k: v[:20] + "..." if k == "Authorization" else v for k, v in headers.items()})
-        
-        async with self.session.post(CALLS_URL, json=payload, headers=headers) as response:
-            _LOGGER.debug("📥 Response status: %d", response.status)
-            _LOGGER.debug("📋 Response headers: %s", dict(response.headers))
-            
-            # Get response text for detailed error analysis
-            response_text = await response.text()
-            _LOGGER.debug("📄 Response body (first 500 chars): %s", response_text[:500])
-            
-            if response.status == 401:
-                # Token might be invalid, try to re-authenticate once
-                _LOGGER.debug("🔄 Got 401, trying to re-authenticate...")
-                await self._reauthenticate()
-                headers = {"Authorization": f"Bearer {self.token}"}
-                
-                _LOGGER.debug("🔄 Retrying API call with new token...")
-                async with self.session.post(CALLS_URL, json=payload, headers=headers) as retry_response:
-                    retry_text = await retry_response.text()
-                    _LOGGER.debug("🔄 Retry response status: %d", retry_response.status)
-                    _LOGGER.debug("🔄 Retry response body: %s", retry_text[:500])
-                    
-                    if retry_response.status != 200:
-                        _LOGGER.error("❌ API call failed after retry: %d - %s", retry_response.status, retry_text)
-                        raise SchulmanagerAPIError(f"API call failed after retry: {retry_response.status}")
-                    
-                    try:
-                        return await retry_response.json()
-                    except Exception as e:
-                        _LOGGER.error("❌ Failed to parse retry response JSON: %s", e)
-                        raise SchulmanagerAPIError(f"Invalid JSON in retry response: {e}")
-            
-            elif response.status != 200:
-                _LOGGER.error("❌ API call failed: %d - %s", response.status, response_text)
-                
-                # Try to parse error response for more details
-                try:
-                    error_data = await response.json()
-                    _LOGGER.error("❌ Error response JSON: %s", error_data)
-                except:
-                    _LOGGER.error("❌ Error response is not JSON: %s", response_text)
-                
-                raise SchulmanagerAPIError(f"API call failed: {response.status}")
-            
-            # Parse successful response
+        async with self._bundle_lock:
+            if (self.bundle_version and self.bundle_version_expires and
+                    datetime.now() < self.bundle_version_expires):
+                return self.bundle_version
             try:
-                response_data = await response.json()
-                _LOGGER.debug("✅ Successfully parsed response JSON")
-                _LOGGER.debug("📊 Response structure: %s", list(response_data.keys()) if isinstance(response_data, dict) else type(response_data))
-                
-                # Log details about responses array
-                if isinstance(response_data, dict) and "responses" in response_data:
-                    responses = response_data["responses"]
-                    _LOGGER.debug("📊 Found %d responses in response array", len(responses))
-                    for i, resp in enumerate(responses):
-                        if isinstance(resp, dict):
-                            status = resp.get("status", "unknown")
-                            data_type = type(resp.get("data", None))
-                            data_len = len(resp.get("data", [])) if isinstance(resp.get("data"), (list, dict)) else "N/A"
-                            _LOGGER.debug("📊 Response %d: status=%s, data_type=%s, data_len=%s", i, status, data_type, data_len)
-                            
-                            if status != 200:
-                                _LOGGER.error("❌ Response %d failed with status %s: %s", i, status, resp)
-                
-                return response_data
-                
-            except Exception as e:
-                _LOGGER.error("❌ Failed to parse response JSON: %s", e)
-                _LOGGER.error("❌ Raw response text: %s", response_text)
-                raise SchulmanagerAPIError(f"Invalid JSON in response: {e}")
+                version = await self._detect_bundle_version()
+            except BundleDetectionError as err:
+                version = self.last_successful_bundle_version or self.bundle_version or "3505280ee7"
+                if self.last_successful_bundle_version:
+                    self.bundle_version_source = "last_api_success"
+                elif self.bundle_version:
+                    self.bundle_version_source = "previous_detection"
+                else:
+                    self.bundle_version_source = "emergency_fallback"
+                self.bundle_version_expires = datetime.now() + timedelta(minutes=5)
+                _LOGGER.warning(
+                    "bundleVersion discovery failed (%s); using %s, retry discovery in 5 minutes",
+                    err, self.bundle_version_source,
+                )
+            else:
+                self.bundle_version_source = "detected"
+                self.bundle_version_expires = datetime.now() + timedelta(hours=1)
+                _LOGGER.debug("Detected bundleVersion from public app")
+            self.bundle_version = version
+            return version
 
     @staticmethod
-    def _check_module_status(result: Dict[str, Any], label: str) -> None:
-        """Raise if a single request inside an API call was rejected.
+    def _response_statuses(data: Any) -> list:
+        """Read only envelope status fields, never recurse through private API data."""
+        if not isinstance(data, dict):
+            return []
+        return [item.get("status") for key in ("results", "responses")
+                if isinstance(data.get(key), list)
+                for item in data[key] if isinstance(item, dict)]
 
-        The batch call itself returns HTTP 200; every request in it carries
-        its own status. 403 means the module is not enabled for the account.
+    @staticmethod
+    def _version_conflict(data: Any) -> bool:
+        """Accept an explicit bundle-version rejection, not an arbitrary 4xx."""
+        if not isinstance(data, dict):
+            return False
+        envelopes = [data] + [item for key in ("results", "responses")
+                              if isinstance(data.get(key), list)
+                              for item in data[key] if isinstance(item, dict)]
+        for envelope in envelopes:
+            for key in ("code", "error", "message"):
+                value = envelope.get(key)
+                if not isinstance(value, str):
+                    continue
+                text = re.sub(r"[^a-z]", "", value.lower())
+                if "bundleversion" in text and any(
+                    word in text for word in ("invalid", "mismatch", "outdated", "expired", "unsupported")
+                ):
+                    return True
+        return False
+
+    async def _make_api_call(self, requests: List[Dict[str, Any]]) -> Dict[str, Any]:
+        """Call once, then retry at most once for auth or explicit version rejection.
+
+        HTTP and nested 401/403 share one retry budget. Logs contain status/counts
+        only: no authorization headers, student objects or server response bodies.
         """
-        status = result.get("status") if isinstance(result, dict) else None
-        if status == 403:
-            _LOGGER.debug("%s module not available (status 403): %s", label, result)
-            raise SchulmanagerModuleUnavailableError(f"{label} API error: {status}")
-        if status is not None and status != 200:
-            raise SchulmanagerAPIError(f"{label} API error: {status}")
+        await self._ensure_authenticated()
+        for attempt in range(2):
+            version = await self._ensure_bundle_version()
+            payload = {"bundleVersion": version, "requests": requests}
+            headers = {"Authorization": f"Bearer {self.token}"}
+            async with self.session.post(CALLS_URL, json=payload, headers=headers) as response:
+                status = response.status
+                try:
+                    data = await response.json()
+                except (ValueError, aiohttp.ContentTypeError):
+                    if status not in (401, 403):
+                        raise SchulmanagerAPIError(
+                            f"API response is not JSON (HTTP {status})",
+                            reason=self._http_reason(status),
+                            api_status=status if status != 200 else None,
+                        ) from None
+                    data = {}
+            statuses = self._response_statuses(data)
+            auth_rejected = status in (401, 403) or any(code in (401, 403) for code in statuses)
+            version_rejected = self._version_conflict(data)
+            # Arbitrary values in nested status fields may be server content.
+            safe_statuses = [code for code in statuses if type(code) is int and 100 <= code <= 599]
+            _LOGGER.debug("API response HTTP %s, nested HTTP statuses %s", status, safe_statuses)
+            # A rejected HTTP request always gets one fresh login. A rejection that
+            # only appears inside a 200 answer is a module permission; re-logging in
+            # for it is skipped right after a login and while one is confirmed.
+            rejections = self._nested_rejections(data, requests)
+            relogin = auth_rejected and not (
+                status == 200 and self._relogin_is_futile(rejections)
+            )
+            if (relogin or version_rejected) and attempt == 0:
+                _LOGGER.warning(
+                    "API rejected %s; refreshing and retrying once",
+                    "authentication" if relogin else "bundleVersion",
+                )
+                # Keep last successful value available if public discovery is down.
+                self.bundle_version_expires = None
+                if relogin:
+                    self.token = None
+                    self.token_expires = None
+                    await self.authenticate(institution_id=self.institution_id)
+                continue
+            if status != 200 or auth_rejected or version_rejected:
+                # Login worked a moment ago, so a remaining 401/403 is a module or
+                # school permission problem, never a reason to ask for new credentials.
+                if auth_rejected and status == 200 and attempt == 1:
+                    # Nested 403 survived a fresh login: skip further re-logins for a while.
+                    for key, code in rejections:
+                        if key is not None and code == 403:
+                            self._forbidden_confirmed[key] = datetime.now()
+                # Use both envelopes for diagnostics, as with auth detection above.
+                nested_codes = {code for code in safe_statuses if code in (401, 403)}
+                raise SchulmanagerAPIError(
+                    f"API request rejected (HTTP {status}, nested HTTP statuses {safe_statuses})",
+                    reason="access_denied" if auth_rejected else self._http_reason(status),
+                    api_status=(
+                        status if status != 200
+                        else nested_codes.pop() if len(nested_codes) == 1 else None
+                    ),
+                )
+            if not isinstance(data, dict):
+                raise SchulmanagerAPIError("API response is not an object")
+            if statuses and all(code == 200 for code in statuses):
+                self.last_successful_bundle_version = version
+            return data
+        raise SchulmanagerAPIError("API retry budget exhausted")
+
+    @staticmethod
+    def _result_item(response: Any, index: int, label: str) -> Dict[str, Any]:
+        """Return one result envelope whose own status is 200, else a typed, content-free error.
+
+        The status of this module's own result decides, whatever the outer HTTP
+        answer was; an invalid or missing one is not taken over.
+        """
+        results = response.get("results") if isinstance(response, dict) else None
+        if not isinstance(results, list) or len(results) <= index:
+            raise SchulmanagerAPIError(f"{label}: result missing", reason="missing_result")
+        item = results[index]
+        if not isinstance(item, dict):
+            raise SchulmanagerAPIError(f"{label}: invalid result", reason="invalid_response")
+        status = item.get("status")
+        valid = valid_api_status(status)
+        safe = valid if valid is not None else "invalid"
+        if status in (401, 403):
+            raise SchulmanagerAPIError(
+                f"{label}: access denied (HTTP {safe})", reason="access_denied", api_status=valid
+            )
+        if status != 200:
+            raise SchulmanagerAPIError(
+                f"{label}: module status {safe}", reason="module_error", api_status=valid
+            )
+        return item
+
+    @classmethod
+    def _unwrap_result(cls, response: Any, index: int, label: str, *keys: str) -> Dict[str, Any]:
+        """Return one validated result envelope or raise a typed, content-free error.
+
+        Separates a failed module (non-200 status), a missing result and an
+        invalid payload from a valid empty answer (status 200 with an empty
+        list), which callers must treat as the new, authoritative content.
+        """
+        item = cls._result_item(response, index, label)
+        # Known shapes: data as list, data as {key: list}, or the list under a top-level key.
+        if not any(extract_items(item, key) is not None for key in (keys or (None,))):
+            raise SchulmanagerAPIError(f"{label}: invalid payload", reason="invalid_response")
+        return item
+
+    @classmethod
+    def _result_data(cls, response: Any, index: int, label: str, kind: type) -> Any:
+        """The ``data`` of a successful result, which must be of the given type."""
+        data = cls._result_item(response, index, label).get("data")
+        # Model requests ("poqa") may wrap their answer in a second status/data envelope.
+        if isinstance(data, dict) and "data" in data and type(data.get("status")) is int:
+            if data["status"] != 200:
+                raise SchulmanagerAPIError(
+                    f"{label}: module status {valid_api_status(data['status']) or 'invalid'}",
+                    reason="module_error", api_status=data["status"],
+                )
+            data = data["data"]
+        if not isinstance(data, kind):
+            raise SchulmanagerAPIError(f"{label}: invalid payload", reason="invalid_response")
+        return data
 
     async def get_students(self) -> List[Dict[str, Any]]:
         """Get list of students (children) from user data."""
@@ -478,7 +477,7 @@ class SchulmanagerAPI:
             students = []
             
             # Check for associated parents (parent account)
-            associated_parents = self.user_data.get("associatedParents") or []
+            associated_parents = self.user_data.get("associatedParents", [])
             for parent in associated_parents:
                 student = parent.get("student")
                 if student:
@@ -491,28 +490,31 @@ class SchulmanagerAPI:
             
             # If no students found in user data, the account might not have student access
             if not students:
-                _LOGGER.warning("No students found in user data. User data keys: %s", list(self.user_data.keys()))
-                raise SchulmanagerAPIError("No students found for this account")
+                raise SchulmanagerAPIError("No students found for this account", reason="no_students")
             
             _LOGGER.debug("Found %d students", len(students))
             return students
             
-        except Exception as e:
-            _LOGGER.error("Failed to get students: %s", e)
-            raise SchulmanagerAPIError(f"Failed to get students: {e}") from e
+        except SchulmanagerAPIError:
+            raise
+        except Exception as err:
+            reason = failure_reason(err)
+            raise SchulmanagerAPIError(
+                f"Failed to get students ({reason})", reason=reason
+            ) from None
 
     async def get_institution(self) -> Dict[str, Any]:
         """Get institution/school details including name, address, etc.
         
         Returns a dict with institution information:
         {
-            "id": 13309,
-            "name": "Moritz-Fontaine-Gesamtschule Rheda-Wiedenbrück",
-            "street": "Fürst-Bentheim-Straße 55",
-            "zipcode": "33378",
-            "city": "Rheda-Wiedenbrück",
-            "website": "www.mfg.nrw",
-            "email": "sekretariat@gesamtschule-rh-wd.de",
+            "id": 10001,
+            "name": "Muster-Gesamtschule Musterstadt",
+            "street": "Musterstraße 1",
+            "zipcode": "12345",
+            "city": "Musterstadt",
+            "website": "www.example.com",
+            "email": "sekretariat@example.com",
             "phone": "...",
             "fax": "...",
             "region": "DE-NW",
@@ -538,28 +540,30 @@ class SchulmanagerAPI:
             
             first_result = results[0]
             if not isinstance(first_result, dict):
-                raise SchulmanagerAPIError(f"Unexpected result format: {type(first_result)}")
+                raise SchulmanagerAPIError("Institution API response has an invalid result format")
             
             # Check for successful status
             status = first_result.get("status", 0)
             if status != 200:
-                raise SchulmanagerAPIError(f"get-institution returned status {status}")
+                raise SchulmanagerAPIError("Institution API returned an unsuccessful status")
             
             institution_data = first_result.get("data", {})
             if not institution_data:
                 raise SchulmanagerAPIError("No institution data in response")
             
-            _LOGGER.debug("✅ Institution details retrieved: %s (ID: %s)", 
-                         institution_data.get("name"), 
-                         institution_data.get("id"))
+            _LOGGER.debug("Retrieved institution details")
             
             return institution_data
             
         except SchulmanagerAPIError:
             raise
-        except Exception as e:
-            _LOGGER.error("Failed to get institution details: %s", e)
-            raise SchulmanagerAPIError(f"Failed to get institution details: {e}") from e
+        except SchulmanagerAPIError:
+            raise
+        except Exception as err:
+            reason = failure_reason(err)
+            raise SchulmanagerAPIError(
+                f"Failed to get institution details ({reason})", reason=reason
+            ) from None
 
     async def get_schedule(
         self, 
@@ -578,7 +582,7 @@ class SchulmanagerAPI:
                 break
         
         if not student:
-            raise SchulmanagerAPIError(f"Student with ID {student_id} not found")
+            raise SchulmanagerAPIError("Requested student was not found", reason="request_error")
         
         requests = [
             {
@@ -587,77 +591,34 @@ class SchulmanagerAPI:
                 "parameters": {
                     "student": student,  # Use full student object instead of just ID
                     "start": start_date.isoformat(),
-                    "end": end_date.isoformat()
+                    "end": end_date.isoformat(),
+                    "startDate": start_date.isoformat(),
+                    "endDate": end_date.isoformat()
                 }
             }
         ]
         
         try:
-            _LOGGER.debug("🗓️ Requesting schedule for student %d from %s to %s", 
-                         student_id, start_date, end_date)
-            _LOGGER.debug("Schedule request payload: %s", requests)
             
             response = await self._make_api_call(requests)
-            results = response.get("results", [])
-            
-            _LOGGER.debug("Schedule API response - Got %d results", len(results))
-            
-            if not results:
-                _LOGGER.error("❌ No schedule response received")
-                raise SchulmanagerAPIError("No schedule response")
-            
-            schedule_data = results[0]
-            status = schedule_data.get("status")
-            
-            _LOGGER.debug("Schedule API response status: %s", status)
+            schedule_data = self._unwrap_result(response, 0, "schedule", "lessons")
 
-            if status == 403:
-                _LOGGER.debug("Schedule module not available (status 403): %s", schedule_data)
-                raise SchulmanagerModuleUnavailableError(f"Schedule API error: {status}")
-
-            if status != 200:
-                _LOGGER.error("❌ Schedule API returned status %s", status)
-                _LOGGER.debug("Full schedule response: %s", schedule_data)
-                raise SchulmanagerAPIError(f"Schedule API error: {status}")
-            
             # Extract lessons from the data field
-            data = schedule_data.get("data", [])
-            lessons = data if isinstance(data, list) else schedule_data.get("lessons", [])
+            data = schedule_data.get("data")
+            lessons = extract_items(schedule_data, "lessons") or []
             
-            _LOGGER.info("✅ Found %d lessons for student %d", len(lessons), student_id)
+            _LOGGER.info("Found %d lessons", len(lessons))
             
             # Return data in the format expected by the coordinator
             return {"lessons": lessons}
-
-        except SchulmanagerModuleUnavailableError:
+            
+        except SchulmanagerAPIError:
             raise
-        except Exception as e:
-            _LOGGER.error("❌ Failed to get schedule for student %d: %s", student_id, e)
-            _LOGGER.debug("Schedule request details - Student: %d, Start: %s, End: %s", 
-                         student_id, start_date, end_date)
-            raise SchulmanagerAPIError(f"Failed to get schedule: {e}") from e
-
-    async def get_class_hours(self, class_id: int) -> Dict[str, Any]:
-        """Get class hours definition."""
-        requests = [
-            {
-                "method": "schedules/get-class-hours",
-                "data": {"classId": class_id}
-            }
-        ]
-        
-        try:
-            response = await self._make_api_call(requests)
-            responses = response.get("results", [])
-            
-            if not responses:
-                raise SchulmanagerAPIError("No class hours response")
-            
-            return responses[0]
-            
-        except Exception as e:
-            _LOGGER.error("Failed to get class hours for class %d: %s", class_id, e)
-            raise SchulmanagerAPIError(f"Failed to get class hours: {e}") from e
+        except Exception as err:
+            reason = failure_reason(err)
+            raise SchulmanagerAPIError(
+                f"Failed to get schedule ({reason})", reason=reason
+            ) from None
 
     async def get_homework(self, student_id: int) -> Dict[str, Any]:
         """Get homework for a student using the classbook module."""
@@ -671,24 +632,20 @@ class SchulmanagerAPI:
         
         try:
             response = await self._make_api_call(requests)
-            responses = response.get("results", [])
-            
-            if not responses:
-                raise SchulmanagerAPIError("No homework response")
-            
-            homework_data = responses[0]
-            self._check_module_status(homework_data, "Homework")
+            homework_data = self._unwrap_result(response, 0, "homework", "homeworks")
             homeworks = homework_data.get("homeworks", homework_data.get("data", []))
-
-            _LOGGER.debug("Found %d homework assignments for student %d", len(homeworks), student_id)
-
+            
+            _LOGGER.debug("Found %d homework assignments", len(homeworks))
+            
             return homework_data
-
-        except SchulmanagerModuleUnavailableError:
+            
+        except SchulmanagerAPIError:
             raise
-        except Exception as e:
-            _LOGGER.error("Failed to get homework for student %d: %s", student_id, e)
-            raise SchulmanagerAPIError(f"Failed to get homework: {e}") from e
+        except Exception as err:
+            reason = failure_reason(err)
+            raise SchulmanagerAPIError(
+                f"Failed to get homework ({reason})", reason=reason
+            ) from None
 
     async def get_homework_legacy(self, student_id: int) -> Dict[str, Any]:
         """Get homework using legacy method (fallback)."""
@@ -708,36 +665,105 @@ class SchulmanagerAPI:
             
             return responses[0]
             
-        except Exception as e:
-            _LOGGER.error("Failed to get homework (legacy) for student %d: %s", student_id, e)
-            raise SchulmanagerAPIError(f"Failed to get homework (legacy): {e}") from e
+        except SchulmanagerAPIError:
+            raise
+        except Exception as err:
+            reason = failure_reason(err)
+            raise SchulmanagerAPIError(
+                f"Failed to get homework (legacy) ({reason})", reason=reason
+            ) from None
 
-    async def get_grades(self, student_id: int) -> Dict[str, Any]:
-        """Get grades for a student."""
-        requests = [
-            {
-                "method": "grades/get-grades",
-                "data": {"studentId": student_id}
-            }
-        ]
-        
+    async def get_grades(self, student_id: int, today: Optional[date] = None) -> Dict[str, Any]:
+        """Get a student's grades the way the web client's grade view does.
+
+        The web client has no ``get-grades`` call. It asks for the school's
+        current term and its grading periods, picks the period for the student
+        by grade level and branch, and then requests
+        ``grades/get-grading-information-for-student`` for that term and period.
+        Subject names and the student's grade level and branch come from model
+        requests of the same web client. Every step must answer with status 200;
+        any failure keeps the caller's last valid grades.
+        """
+        today = today or datetime.now().date()
         try:
-            response = await self._make_api_call(requests)
-            responses = response.get("results", [])
-            
-            if not responses:
-                raise SchulmanagerAPIError("No grades response")
-            
-            grades_data = responses[0]
-            grades = grades_data.get("grades", [])
-            
-            _LOGGER.debug("Found %d grades for student %d", len(grades), student_id)
-            
+            response = await self._make_api_call([
+                {"moduleName": "main", "endpointName": "get-current-term"},
+            ])
+            term = self._result_data(response, 0, "grades: term", dict)
+            term_id = term.get("id")
+            if type(term_id) is not int:
+                raise SchulmanagerAPIError("grades: term without id", reason="invalid_response")
+
+            response = await self._make_api_call([
+                {"moduleName": "grades", "endpointName": "get-grading-periods-for-term",
+                 "parameters": {"termId": term_id}},
+                self._model_request(
+                    "main/student", "findByPk",
+                    [student_id, {"attributes": ["gradeLevel", "branchId"]}],
+                ),
+                self._model_request(
+                    "main/subject", "findAll",
+                    [{"attributes": ["id", "name", "abbreviation", "orderIndex", "officialKey"]}],
+                ),
+                {"moduleName": "main", "endpointName": "get-grading-system-settings-of-term",
+                 "parameters": {"termId": term_id}},
+            ])
+            periods = normalize_periods(self._result_data(response, 0, "grades: periods", list))
+            student = self._result_data(response, 1, "grades: student", dict)
+            subjects = self._result_data(response, 2, "grades: subjects", list)
+            settings = self._result_data(response, 3, "grades: scale settings", list)
+
+            student_periods = periods_for_student(
+                periods, student.get("gradeLevel"), student.get("branchId")
+            )
+            period_type, start, end, span = request_window(student_periods, today)
+
+            response = await self._make_api_call([{
+                "moduleName": "grades",
+                "endpointName": "get-grading-information-for-student",
+                "parameters": {
+                    "studentId": student_id,
+                    "termId": term_id,
+                    "start": start.isoformat(),
+                    "end": end.isoformat(),
+                    "gradingPeriodType": period_type,
+                },
+            }])
+            info = self._result_data(response, 0, "grades", dict)
+            if not all(isinstance(info.get(key), list) for key in GRADING_INFORMATION_LISTS):
+                raise SchulmanagerAPIError("grades: invalid payload", reason="invalid_response")
+
+            grades_data = build_grades_payload(
+                info,
+                student_id=student_id,
+                subjects=subjects,
+                period_type=period_type,
+                span=span,
+                final_types=final_grade_types(student_periods, period_type),
+                tendency=tendency_from_settings(settings),
+            )
+            _LOGGER.debug("Found %d grades", len(grades_data["grades"]))
             return grades_data
-            
-        except Exception as e:
-            _LOGGER.error("Failed to get grades for student %d: %s", student_id, e)
-            raise SchulmanagerAPIError(f"Failed to get grades: {e}") from e
+
+        except SchulmanagerAPIError:
+            raise
+        except Exception as err:
+            reason = failure_reason(err)
+            raise SchulmanagerAPIError(
+                f"Failed to get grades ({reason})", reason=reason
+            ) from None
+
+    @staticmethod
+    def _model_request(model: str, action: str, parameters: List[Any]) -> Dict[str, Any]:
+        """A model query ("poqa") exactly as the web client sends it from the grade view."""
+        return {
+            "moduleName": "grades",
+            "endpointName": "poqa",
+            "parameters": {
+                "action": {"model": model, "action": action, "parameters": parameters},
+                "uiState": GRADES_UI_STATE,
+            },
+        }
 
     async def get_exams(self, student_id: int, start_date: datetime.date, end_date: datetime.date) -> Dict[str, Any]:
         """Get exams/tests for a student in a date range."""
@@ -755,24 +781,20 @@ class SchulmanagerAPI:
         
         try:
             response = await self._make_api_call(requests)
-            responses = response.get("results", [])
-            
-            if not responses:
-                raise SchulmanagerAPIError("No exams response")
-            
-            exams_data = responses[0]
-            self._check_module_status(exams_data, "Exams")
+            exams_data = self._unwrap_result(response, 0, "exams", "exams")
             exams = exams_data.get("exams", exams_data.get("data", []))
-
-            _LOGGER.debug("Found %d exams for student %d", len(exams), student_id)
-
+            
+            _LOGGER.debug("Found %d exams", len(exams))
+            
             return exams_data
-
-        except SchulmanagerModuleUnavailableError:
+            
+        except SchulmanagerAPIError:
             raise
-        except Exception as e:
-            _LOGGER.error("Failed to get exams for student %d: %s", student_id, e)
-            raise SchulmanagerAPIError(f"Failed to get exams: {e}") from e
+        except Exception as err:
+            reason = failure_reason(err)
+            raise SchulmanagerAPIError(
+                f"Failed to get exams ({reason})", reason=reason
+            ) from None
 
     async def get_letters(self) -> Dict[str, Any]:
         """Get letters (Elternbriefe) for the user."""
@@ -789,23 +811,20 @@ class SchulmanagerAPI:
         
         try:
             response = await self._make_api_call(requests)
-            results = response.get("results", [])
-            
-            if len(results) < 2:
-                raise SchulmanagerAPIError("Incomplete letters response")
-            
-            letters_data = results[1]  # Second response is the letters
-            
-            if letters_data.get("status") != 200:
-                raise SchulmanagerAPIError(f"Letters API error: {letters_data.get('status')}")
+            # The second response is the letters; the first only probes notifications.
+            letters_data = self._unwrap_result(response, 1, "letters")
             
             _LOGGER.debug("Found %d letters", len(letters_data.get("data", [])))
             
             return letters_data
             
-        except Exception as e:
-            _LOGGER.error("Failed to get letters: %s", e)
-            raise SchulmanagerAPIError(f"Failed to get letters: {e}") from e
+        except SchulmanagerAPIError:
+            raise
+        except Exception as err:
+            reason = failure_reason(err)
+            raise SchulmanagerAPIError(
+                f"Failed to get letters ({reason})", reason=reason
+            ) from None
 
     async def get_letter_details(self, letter_id: int, student_id: int) -> Dict[str, Any]:
         """Get detailed information for a specific letter including attachments."""
@@ -855,15 +874,19 @@ class SchulmanagerAPI:
             letter_data = results[0]
             
             if letter_data.get("status") != 200:
-                raise SchulmanagerAPIError(f"Letter details API error: {letter_data.get('status')}")
+                raise SchulmanagerAPIError("Letter details API returned an unsuccessful status")
             
-            _LOGGER.debug("Retrieved letter details for letter %d", letter_id)
+            _LOGGER.debug("Retrieved letter details")
             
             return letter_data
             
-        except Exception as e:
-            _LOGGER.error("Failed to get letter details for letter %d: %s", letter_id, e)
-            raise SchulmanagerAPIError(f"Failed to get letter details: {e}") from e
+        except SchulmanagerAPIError:
+            raise
+        except Exception as err:
+            reason = failure_reason(err)
+            raise SchulmanagerAPIError(
+                f"Failed to get letter details ({reason})", reason=reason
+            ) from None
 
     async def get_class_hours(self) -> List[Dict[str, Any]]:
         """Get class hours configuration."""
@@ -877,25 +900,20 @@ class SchulmanagerAPI:
         
         try:
             response = await self._make_api_call(requests)
-            results = response.get("results", [])
-            
-            if not results:
-                raise SchulmanagerAPIError("No class hours response")
-            
-            class_hours_data = results[0]
-            
-            if class_hours_data.get("status") != 200:
-                raise SchulmanagerAPIError(f"Class hours API error: {class_hours_data.get('status')}")
-            
+            class_hours_data = self._unwrap_result(response, 0, "class hours")
             class_hours = class_hours_data.get("data", [])
             _LOGGER.debug("Retrieved %d class hours", len(class_hours))
             
             return class_hours
             
-        except Exception as e:
-            _LOGGER.error("Failed to get class hours: %s", e)
-            raise SchulmanagerAPIError(f"Failed to get class hours: {e}") from e
+        except SchulmanagerAPIError:
+            raise
+        except Exception as err:
+            reason = failure_reason(err)
+            raise SchulmanagerAPIError(
+                f"Failed to get class hours ({reason})", reason=reason
+            ) from None
 
     async def refresh_token(self) -> None:
         """Refresh the authentication token."""
-        await self._reauthenticate()
+        await self.authenticate(institution_id=self.institution_id)

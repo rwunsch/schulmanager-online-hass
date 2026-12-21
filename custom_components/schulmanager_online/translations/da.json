@@ -14,7 +14,7 @@
         "description": "Konfigurer din Schulmanager Online integration.\n\nFundne studerende: {students}",
         "data": {
           "lookahead_weeks": "Uger frem (1-4)",
-          "include_homework": "Inkluder lektiekalender",
+          "include_homework": "Inkluder lektier",
           "include_exams": "Inkluder eksamener/tests",
           "include_letters": "Inkluder breve/beskeder",
           "include_grades": "Inkluder karakterer (eksperimentel)",
@@ -23,15 +23,8 @@
         }
       },
       "reauth_confirm": {
-        "title": "New password",
-        "description": "Enter the current Schulmanager Online password for {email}. Your entities and settings are kept.",
-        "data": {
-          "password": "Adgangskode"
-        }
-      },
-      "reconfigure": {
-        "title": "New password",
-        "description": "Enter the current Schulmanager Online password for {email}. Your entities and settings are kept.",
+        "title": "Log ind på Schulmanager Online igen",
+        "description": "Schulmanager Online har afvist den gemte adgangskode for {email}. Indtast den aktuelle adgangskode for at fortsætte.",
         "data": {
           "password": "Adgangskode"
         }
@@ -41,13 +34,11 @@
       "cannot_connect": "Kunne ikke forbinde til Schulmanager Online",
       "invalid_auth": "Ugyldig e-mail eller adgangskode",
       "no_students": "Ingen studerende fundet for denne konto",
-      "unknown": "Uventet fejl opstod",
-      "two_factor": "This account uses two-factor login, which is not supported yet"
+      "unknown": "Uventet fejl opstod"
     },
     "abort": {
       "already_configured": "Kontoen er allerede konfigureret",
-      "reauth_successful": "The password was updated",
-      "reconfigure_successful": "The password was updated"
+      "reauth_successful": "Adgangskoden er opdateret"
     }
   },
   "options": {
@@ -57,7 +48,7 @@
         "description": "Opdater integrationsindstillinger",
         "data": {
           "lookahead_weeks": "Uger frem (1-4)",
-          "include_homework": "Inkluder lektiekalender",
+          "include_homework": "Inkluder lektier",
           "include_exams": "Inkluder eksamener/tests",
           "include_letters": "Inkluder breve/beskeder",
           "include_grades": "Inkluder karakterer (eksperimentel)",
@@ -66,7 +57,8 @@
         }
       }
     }
-  },
+  }
+  ,
   "services": {
     "clear_cache": {
       "name": "Ryd godkendelsescache",

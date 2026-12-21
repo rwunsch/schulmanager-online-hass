@@ -207,7 +207,7 @@ def _generate_salted_hash(self, password: str, salt: str) -> str:
 - **`get-exams`**: Get exams/tests for a student
 
 ### Grades Module (Experimental)
-- **`get-grades`**: Get grades for a student
+- **`get-grading-information-for-student`**: Get a student's grades for a term and grading period. There is no `get-grades` endpoint; see [Grades and homework](Grades_API_Documentation.md).
 
 ### Available Parameters
 - **`student`**: Student object with ID, name, gender, class ID

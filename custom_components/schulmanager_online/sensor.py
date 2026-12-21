@@ -7,7 +7,6 @@ from typing import Any, Dict, List, Optional
 from homeassistant.components.sensor import SensorEntity, SensorEntityDescription
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
-from homeassistant.util import dt as dt_util
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -35,9 +34,6 @@ from .const import (
     ICON_PLAY_CIRCLE,
     ICON_SCHOOL,
     ICON_SWAP_HORIZONTAL,
-    MODULE_EXAMS,
-    MODULE_HOMEWORK,
-    MODULE_SCHEDULE,
     SENSOR_CHANGES_DETECTED,
     SENSOR_CURRENT_LESSON,
     SENSOR_HOMEWORK_DUE_TODAY,
@@ -55,12 +51,10 @@ from .const import (
     SENSOR_TODAY_LESSONS,
     SENSOR_TOMORROW_LESSONS,
     SENSOR_NEXT_SCHOOL_DAY,
-    SENSOR_SCHOOL_START,
-    SENSOR_SCHOOL_END,
 )
 from .coordinator import SchulmanagerDataUpdateCoordinator
+from .entity_utils import SchoolBoundEntityMixin
 from . import schedule_sensors
-from .school_day_sensors import get_school_day_bounds
 from . import homework_sensors
 from . import exam_sensors
 
@@ -68,12 +62,6 @@ _LOGGER = logging.getLogger(__name__)
 
 
 SENSOR_DESCRIPTIONS = [
-    SensorEntityDescription(
-        key=SENSOR_SCHOOL_START, name="School Start", icon=ICON_CLOCK,
-    ),
-    SensorEntityDescription(
-        key=SENSOR_SCHOOL_END, name="School End", icon=ICON_CLOCK,
-    ),
     SensorEntityDescription(
         key=SENSOR_CURRENT_LESSON,
         name="Current Lesson",
@@ -168,6 +156,32 @@ EXAM_SENSOR_DESCRIPTIONS = [
 ]
 
 
+def _empty_student_data(student_info: Dict[str, Any], status: str = "not_loaded") -> Dict[str, Any]:
+    """Return stable empty student data for sensor rendering."""
+    return {
+        "info": student_info,
+        "schedule": [],
+        "current_lesson": None,
+        "next_lesson": None,
+        "today_lessons": [],
+        "today_changes": [],
+        "tomorrow_lessons": [],
+        "next_school_day": [],
+        "this_week": [],
+        "next_week": [],
+        "changes_detected": {
+            "has_changes": False,
+            "changes": [],
+            "change_count": 0,
+        },
+        "homework": {"homeworks": []},
+        "grades": {"grades": []},
+        "exams": {"exams": [], "data": []},
+        "_data_status": status,
+        "_last_error": "",
+    }
+
+
 async def async_setup_entry(
     hass: HomeAssistant,
     config_entry: ConfigEntry,
@@ -193,13 +207,8 @@ async def async_setup_entry(
         student_institution_city = student.get("_institution_city")
         student_institution_address = student.get("_institution_address")
             
-        # Schedule sensors (skipped if the school has not enabled the timetable)
-        schedule_descriptions = (
-            SENSOR_DESCRIPTIONS
-            if coordinator.is_module_available(student_id, MODULE_SCHEDULE)
-            else []
-        )
-        for description in schedule_descriptions:
+        # Schedule sensors
+        for description in SENSOR_DESCRIPTIONS:
             entities.append(
                 SchulmanagerOnlineSensor(
                     coordinator=coordinator,
@@ -213,11 +222,9 @@ async def async_setup_entry(
                     institution_address=student_institution_address,
                 )
             )
-
-        # Homework sensors (if enabled and available)
-        if config_entry.options.get("include_homework", True) and coordinator.is_module_available(
-            student_id, MODULE_HOMEWORK
-        ):
+        
+        # Homework sensors (if enabled)
+        if config_entry.options.get("include_homework", True):
             for description in HOMEWORK_SENSOR_DESCRIPTIONS:
                 entities.append(
                     SchulmanagerOnlineSensor(
@@ -233,10 +240,8 @@ async def async_setup_entry(
                     )
                 )
         
-        # Exam sensors (if enabled and available)
-        if config_entry.options.get("include_exams", True) and coordinator.is_module_available(
-            student_id, MODULE_EXAMS
-        ):
+        # Exam sensors (if enabled)
+        if config_entry.options.get("include_exams", True):
             for description in EXAM_SENSOR_DESCRIPTIONS:
                 entities.append(
                     SchulmanagerOnlineSensor(
@@ -254,7 +259,7 @@ async def async_setup_entry(
 
         # Grade sensors (if enabled)
         if config_entry.options.get("include_grades", False):
-            subjects_map = _collect_grade_subjects(coordinator.get_student_data(student_id))
+            subjects_map = _collect_grade_subjects(coordinator.get_student_data(student_id, student.get("_institution_id")))
             for subject_key, subject_names in subjects_map.items():
                 entities.append(
                     GradeSubjectAverageSensor(
@@ -277,7 +282,7 @@ async def async_setup_entry(
     async_add_entities(entities)
 
 
-class SchulmanagerOnlineSensor(CoordinatorEntity, SensorEntity):
+class SchulmanagerOnlineSensor(SchoolBoundEntityMixin, CoordinatorEntity, SensorEntity):
     """Representation of a Schulmanager Online sensor."""
 
     def __init__(
@@ -304,11 +309,12 @@ class SchulmanagerOnlineSensor(CoordinatorEntity, SensorEntity):
         self.institution_city = institution_city
         self.institution_address = institution_address
         
-        # Generate entity ID (reversed format: sensor_type_student_name)
+        # unique_id is keyed by the stable student_id (not the name, which can
+        # collide between siblings or change) - see student_utils/migration
+        # in __init__.py for entities created before this fix.
         student_name = f"{student_info.get('firstname', '')} {student_info.get('lastname', '')}"
-        safe_name = student_name.lower().replace(" ", "_").replace("-", "_")
-        
-        self._attr_unique_id = f"schulmanager_{description.key}_{safe_name}"
+
+        self._attr_unique_id = f"schulmanager_{description.key}_{student_id}"
         self._attr_name = f"{description.name} - {student_name}"
 
     @property
@@ -327,16 +333,9 @@ class SchulmanagerOnlineSensor(CoordinatorEntity, SensorEntity):
     @property
     def native_value(self) -> Optional[str]:
         """Return the state of the sensor."""
-        student_data = self.coordinator.get_student_data(self.student_id)
+        student_data = self.coordinator.get_student_data(self.student_id, self.institution_id)
         if not student_data:
-            return None
-
-        if self.entity_description.key in (SENSOR_SCHOOL_START, SENSOR_SCHOOL_END):
-            bounds = get_school_day_bounds(student_data, dt_util.now())
-            if not bounds["lesson_count"]:
-                return "No lessons"
-            field = "start_time" if self.entity_description.key == SENSOR_SCHOOL_START else "end_time"
-            return bounds[field]
+            student_data = _empty_student_data(self.student_info)
 
         # Schedule sensors
         if self.entity_description.key == SENSOR_CURRENT_LESSON:
@@ -383,9 +382,9 @@ class SchulmanagerOnlineSensor(CoordinatorEntity, SensorEntity):
     @property
     def extra_state_attributes(self) -> Dict[str, Any]:
         """Return the state attributes."""
-        student_data = self.coordinator.get_student_data(self.student_id)
+        student_data = self.coordinator.get_student_data(self.student_id, self.institution_id)
         if not student_data:
-            return {}
+            student_data = _empty_student_data(self.student_info)
 
         attributes = {
             ATTR_STUDENT_ID: self.student_id,
@@ -411,13 +410,10 @@ class SchulmanagerOnlineSensor(CoordinatorEntity, SensorEntity):
             student_info = student_data["info"]
             attributes[ATTR_CLASS_NAME] = student_info.get("classId", "")
 
-        if self.entity_description.key in (SENSOR_SCHOOL_START, SENSOR_SCHOOL_END):
-            bounds = get_school_day_bounds(student_data, dt_util.now())
-            attributes.update({
-                "school_date": bounds["school_date"],
-                "schedule_source": bounds["schedule_source"],
-                "lesson_count": bounds["lesson_count"],
-            })
+        attributes["data_status"] = student_data.get("_data_status", "loaded")
+        attributes["last_error"] = student_data.get("_last_error", "")
+        # Per-source status (schedule, homework, grades, exams) with last success time.
+        attributes["source_status"] = student_data.get("_sources", {})
 
         # Schedule sensors
         if self.entity_description.key == SENSOR_CURRENT_LESSON:
@@ -512,12 +508,33 @@ def _parse_german_grade(value: Any) -> float | None:
         except Exception:
             return None
     try:
-        return float(s)
+        return float(s.replace(",", "."))
     except Exception:
         return None
 
 
-class GradeSubjectAverageSensor(CoordinatorEntity[SchulmanagerDataUpdateCoordinator], SensorEntity):
+def _grade_number(grade: Any) -> float | None:
+    """Value of one grade on the German 1-6 scale, or None when it has none.
+
+    Grades from the current API carry their grading system and a numeric value
+    that already includes the school's tendency setting. Only the 1-6 system
+    counts; points (0-15) and annotations are never mixed into a grade average.
+    Entries without that information keep the earlier text parsing.
+    """
+    if not isinstance(grade, dict):
+        return None
+    system = grade.get("grading_system")
+    if system is not None:
+        if system != 0:
+            return None
+        value = grade.get("numeric_value")
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return None
+        return float(value)
+    return _parse_german_grade(grade.get("value"))
+
+
+class GradeSubjectAverageSensor(SchoolBoundEntityMixin, CoordinatorEntity[SchulmanagerDataUpdateCoordinator], SensorEntity):
     """Average grade for a specific subject."""
 
     _attr_has_entity_name = True
@@ -555,7 +572,7 @@ class GradeSubjectAverageSensor(CoordinatorEntity[SchulmanagerDataUpdateCoordina
 
     @property
     def native_value(self) -> Optional[float]:
-        student_data = self.coordinator.get_student_data(self.student_id)
+        student_data = self.coordinator.get_student_data(self.student_id, self.student_info.get("_institution_id"))
         if not student_data:
             return None
         grades_payload = student_data.get("grades", {}) or {}
@@ -572,7 +589,7 @@ class GradeSubjectAverageSensor(CoordinatorEntity[SchulmanagerDataUpdateCoordina
                 abbr = str(subj)
             if (abbr or "").strip() != self.subject_key:
                 continue
-            v = _parse_german_grade(g.get("value"))
+            v = _grade_number(g)
             if v is not None and 1.0 <= v <= 6.0:
                 values.append(v)
         if not values:
@@ -581,7 +598,7 @@ class GradeSubjectAverageSensor(CoordinatorEntity[SchulmanagerDataUpdateCoordina
 
     @property
     def extra_state_attributes(self) -> Dict[str, Any] | None:
-        student_data = self.coordinator.get_student_data(self.student_id)
+        student_data = self.coordinator.get_student_data(self.student_id, self.student_info.get("_institution_id"))
         if not student_data:
             return None
         grades_payload = student_data.get("grades", {}) or {}
@@ -598,7 +615,7 @@ class GradeSubjectAverageSensor(CoordinatorEntity[SchulmanagerDataUpdateCoordina
                 abbr = str(subj)
             if (abbr or "").strip() != self.subject_key:
                 continue
-            if _parse_german_grade(g.get("value")) is not None:
+            if _grade_number(g) is not None:
                 count += 1
         return {
             "subject": self.subject_name_full,
@@ -607,7 +624,7 @@ class GradeSubjectAverageSensor(CoordinatorEntity[SchulmanagerDataUpdateCoordina
         }
 
 
-class GradesOverallAverageSensor(CoordinatorEntity[SchulmanagerDataUpdateCoordinator], SensorEntity):
+class GradesOverallAverageSensor(SchoolBoundEntityMixin, CoordinatorEntity[SchulmanagerDataUpdateCoordinator], SensorEntity):
     """Overall average grade for a student across subjects."""
 
     _attr_has_entity_name = True
@@ -638,7 +655,7 @@ class GradesOverallAverageSensor(CoordinatorEntity[SchulmanagerDataUpdateCoordin
 
     @property
     def native_value(self) -> Optional[float]:
-        student_data = self.coordinator.get_student_data(self.student_id)
+        student_data = self.coordinator.get_student_data(self.student_id, self.student_info.get("_institution_id"))
         if not student_data:
             return None
         grades_payload = student_data.get("grades", {}) or {}
@@ -648,7 +665,7 @@ class GradesOverallAverageSensor(CoordinatorEntity[SchulmanagerDataUpdateCoordin
             items = grades_payload or []
         values: List[float] = []
         for g in items:
-            v = _parse_german_grade(g.get("value"))
+            v = _grade_number(g)
             if v is not None and 1.0 <= v <= 6.0:
                 values.append(v)
         if not values:
@@ -657,7 +674,7 @@ class GradesOverallAverageSensor(CoordinatorEntity[SchulmanagerDataUpdateCoordin
 
     @property
     def extra_state_attributes(self) -> Dict[str, Any] | None:
-        student_data = self.coordinator.get_student_data(self.student_id)
+        student_data = self.coordinator.get_student_data(self.student_id, self.student_info.get("_institution_id"))
         if not student_data:
             return None
         grades_payload = student_data.get("grades", {}) or {}
@@ -672,7 +689,7 @@ class GradesOverallAverageSensor(CoordinatorEntity[SchulmanagerDataUpdateCoordin
                 abbr = subj.get("abbreviation") or subj.get("shortName") or subj.get("name")
             else:
                 abbr = str(subj)
-            v = _parse_german_grade(g.get("value"))
+            v = _grade_number(g)
             if v is None or not (1.0 <= v <= 6.0):
                 continue
             subject_values.setdefault(abbr, []).append(v)

@@ -75,11 +75,11 @@ Content-Type: application/json
       "endpointName": "get-actual-lessons",
       "parameters": {
         "student": {
-          "id": 4333047,
-          "firstname": "Marc Cedric",
-          "lastname": "Wunsch",
+          "id": 1234567,
+          "firstname": "Max",
+          "lastname": "Mustermann",
           "sex": "Male",
-          "classId": 444612
+          "classId": 100001
         },
         "start": "2025-09-15",
         "end": "2025-09-21"
@@ -131,14 +131,14 @@ Content-Type: application/json
             "teachers": [
               {
                 "id": 370267,
-                "abbreviation": "VolN",
-                "firstname": "Nicole",
-                "lastname": "Vollmer"
+                "abbreviation": "LehP",
+                "firstname": "Petra",
+                "lastname": "Lehmann"
               }
             ],
             "classes": [
               {
-                "id": 444612,
+                "id": 100001,
                 "name": "7f"
               }
             ],
@@ -146,7 +146,7 @@ Content-Type: application/json
               {
                 "id": 3575180,
                 "name": "7f",
-                "classId": 444612
+                "classId": 100001
               }
             ],
             "subjectLabel": "D",
@@ -179,7 +179,7 @@ Content-Type: application/json
       "moduleName": "schedules",
       "endpointName": "get-class-hours",
       "parameters": {
-        "classId": 444612
+        "classId": 100001
       }
     }
   ]
@@ -370,7 +370,7 @@ interface Subject {
 ```typescript
 interface Teacher {
   id: number;                     // Unique teacher ID
-  abbreviation: string;           // Teacher abbreviation (e.g., "VolN")
+  abbreviation: string;           // Teacher abbreviation (e.g., "LehP")
   firstname: string;              // Teacher's first name
   lastname: string;               // Teacher's last name
 }
@@ -437,14 +437,14 @@ Standard lesson with normal schedule:
             "teachers": [
               {
                 "id": 370267,
-                "abbreviation": "VolN",
-                "firstname": "Nicole",
-                "lastname": "Vollmer"
+                "abbreviation": "LehP",
+                "firstname": "Petra",
+                "lastname": "Lehmann"
               }
             ],
             "classes": [
               {
-                "id": 444612,
+                "id": 100001,
                 "name": "7f"
               }
             ],
@@ -452,7 +452,7 @@ Standard lesson with normal schedule:
               {
                 "id": 3575180,
                 "name": "7f",
-                "classId": 444612
+                "classId": 100001
               }
             ],
             "subjectLabel": "D",
@@ -500,14 +500,14 @@ Lesson that has been cancelled (often paired with replacement event):
               "teachers": [
                 {
                   "id": 370267,
-                  "abbreviation": "VolN",
-                  "firstname": "Nicole",
-                  "lastname": "Vollmer"
+                  "abbreviation": "LehP",
+                  "firstname": "Petra",
+                  "lastname": "Lehmann"
                 }
               ],
               "classes": [
                 {
-                  "id": 444612,
+                  "id": 100001,
                   "name": "7f"
                 }
               ],
@@ -515,7 +515,7 @@ Lesson that has been cancelled (often paired with replacement event):
                 {
                   "id": 3575180,
                   "name": "7f",
-                  "classId": 444612
+                  "classId": 100001
                 }
               ],
               "subjectLabel": "SP",
@@ -554,20 +554,20 @@ Special event or activity (often replaces cancelled lessons):
             "teachers": [
               {
                 "id": 370267,
-                "abbreviation": "VolN",
-                "firstname": "Nicole",
-                "lastname": "Vollmer"
+                "abbreviation": "LehP",
+                "firstname": "Petra",
+                "lastname": "Lehmann"
               },
               {
                 "id": 370251,
                 "abbreviation": "StuF",
                 "firstname": "Frank",
-                "lastname": "Stuckstedte"
+                "lastname": "Krause"
               }
             ],
             "classes": [
               {
-                "id": 444612,
+                "id": 100001,
                 "name": "7f"
               }
             ],
@@ -576,7 +576,7 @@ Special event or activity (often replaces cancelled lessons):
               {
                 "id": 3575180,
                 "name": "7f",
-                "classId": 444612
+                "classId": 100001
               }
             ],
             "absenceId": 2838410
@@ -625,12 +625,12 @@ Lesson with substitution or room change:
                 "id": 370258,
                 "abbreviation": "LenJ",
                 "firstname": "Jana",
-                "lastname": "Lenkenhoff"
+                "lastname": "Winter"
               }
             ],
             "classes": [
               {
-                "id": 444612,
+                "id": 100001,
                 "name": "7f"
               }
             ],
@@ -638,7 +638,7 @@ Lesson with substitution or room change:
               {
                 "id": 3575180,
                 "name": "7f",
-                "classId": 444612
+                "classId": 100001
               }
             ],
             "comment": "Raumwechsel beachten",
@@ -660,14 +660,14 @@ Lesson with substitution or room change:
               "teachers": [
                 {
                   "id": 370267,
-                  "abbreviation": "VolN",
-                  "firstname": "Nicole",
-                  "lastname": "Vollmer"
+                  "abbreviation": "LehP",
+                  "firstname": "Petra",
+                  "lastname": "Lehmann"
                 }
               ],
               "classes": [
                 {
-                  "id": 444612,
+                  "id": 100001,
                   "name": "7f"
                 }
               ],
@@ -675,7 +675,7 @@ Lesson with substitution or room change:
                 {
                   "id": 3575180,
                   "name": "7f",
-                  "classId": 444612
+                  "classId": 100001
                 }
               ],
               "subjectLabel": "SP",
@@ -818,7 +818,7 @@ Based on actual testing, the API returns the following error responses:
 
 **Test Date:** September 15, 2025  
 **Authentication:** ✅ Successful  
-**Student Account:** Marc Cedric Wunsch (ID: 4333047)
+**Student Account:** Max Mustermann (ID: 1234567)
 
 #### Get Actual Lessons Tests
 
@@ -833,7 +833,7 @@ Based on actual testing, the API returns the following error responses:
 
 #### Get Class Hours Test
 
-- **Class ID:** 444612
+- **Class ID:** 100001
 - **Total Hours:** 11 class periods
 - **Status:** ✅ Success
 - **Time Range:** 08:00:00 to 16:35:00
@@ -908,14 +908,6 @@ def format_lesson_time(lesson, class_hours_map):
 - [API Implementation](API_Implementation.md) - Python client implementation
 - [Authentication Guide](Authentication_Guide.md) - Authentication details
 - [Troubleshooting Guide](Troubleshooting_Guide.md) - Common problems and solutions
-
----
-
-## 📊 API Testing Data
-
-Complete test results and raw API responses are available in:
-- `test-scripts/schedules_api_test_results.json` - Full test results
-- `test-scripts/schedules_api_tester.py` - Test script for reproduction
 
 ---
 

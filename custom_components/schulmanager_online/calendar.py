@@ -14,33 +14,17 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import (
     DOMAIN,
-    MODULE_EXAMS,
-    MODULE_HOMEWORK,
-    MODULE_SCHEDULE,
     OPT_SCHEDULE_HIGHLIGHT,
     OPT_SCHEDULE_HIDE_CANCELLED_NO_HIGHLIGHT,
 )
 from .coordinator import SchulmanagerDataUpdateCoordinator
-from .free_hours_utils import is_free_hour, parse_time_to_minutes, format_minutes_to_time
+from .entity_utils import SchoolBoundEntityMixin
+from .response_utils import homework_subject, homework_text, items_or_empty
+from .free_hours_utils import is_free_hour, resolve_period_times
 
 _LOGGER = logging.getLogger(__name__)
 
 TIMEZONE = ZoneInfo("Europe/Berlin")
-
-# Default class times (estimates based on typical German school schedules)
-DEFAULT_CLASS_TIMES = {
-    "1": ("08:00", "08:45"),
-    "2": ("08:50", "09:35"),
-    "3": ("09:55", "10:40"),
-    "4": ("10:45", "11:30"),
-    "5": ("11:40", "12:25"),
-    "6": ("12:30", "13:15"),
-    "7": ("13:20", "14:05"),
-    "8": ("14:10", "14:55"),
-    "9": ("15:00", "15:45"),
-    "10": ("15:50", "16:35"),
-    "11": ("16:40", "17:25"),
-}
 
 async def async_setup_entry(
     hass: HomeAssistant,
@@ -58,46 +42,44 @@ async def async_setup_entry(
         student_id = student["id"]
         student_name = f"{student.get('firstname', '')} {student.get('lastname', '')}".strip()
         
-        # Create schedule calendar (skipped if the school has not enabled the timetable)
-        if coordinator.is_module_available(student_id, MODULE_SCHEDULE):
-            entities.append(
-                SchulmanagerOnlineCalendar(
-                    coordinator=coordinator,
-                    student_id=student_id,
-                    student_name=student_name,
-                    calendar_type="schedule",
-                )
+        # Create schedule calendar
+        entities.append(
+            SchulmanagerOnlineCalendar(
+                coordinator=coordinator,
+                student_id=student_id,
+                student_name=student_name,
+                institution_id=student.get("_institution_id"),
+                calendar_type="schedule",
             )
-
-        # Create homework calendar if enabled and available
-        if coordinator.options.get("include_homework", True) and coordinator.is_module_available(
-            student_id, MODULE_HOMEWORK
-        ):
+        )
+        
+        # Create homework calendar if enabled
+        if coordinator.options.get("include_homework", True):
             entities.append(
                 SchulmanagerOnlineCalendar(
                     coordinator=coordinator,
                     student_id=student_id,
                     student_name=student_name,
+                    institution_id=student.get("_institution_id"),
                     calendar_type="homework",
                 )
             )
         
-        # Create exams calendar if enabled and available
-        if coordinator.options.get("include_exams", True) and coordinator.is_module_available(
-            student_id, MODULE_EXAMS
-        ):
+        # Create exams calendar if enabled
+        if coordinator.options.get("include_exams", True):
             entities.append(
                 SchulmanagerOnlineCalendar(
                     coordinator=coordinator,
                     student_id=student_id,
                     student_name=student_name,
+                    institution_id=student.get("_institution_id"),
                     calendar_type="exams",
                 )
             )
     
     async_add_entities(entities)
 
-class SchulmanagerOnlineCalendar(CoordinatorEntity, CalendarEntity):
+class SchulmanagerOnlineCalendar(SchoolBoundEntityMixin, CoordinatorEntity, CalendarEntity):
     """Representation of a Schulmanager Online calendar."""
 
     def __init__(
@@ -106,26 +88,27 @@ class SchulmanagerOnlineCalendar(CoordinatorEntity, CalendarEntity):
         student_id: int,
         student_name: str,
         calendar_type: str,
+        institution_id: Any = None,
     ) -> None:
         """Initialize the calendar."""
         super().__init__(coordinator)
+        self.institution_id = institution_id
         self.student_id = student_id
         self.student_name = student_name
         self.calendar_type = calendar_type
         
-        # Create safe name for entity ID
-        safe_name = student_name.lower().replace(" ", "_").replace("-", "_")
-        safe_name = "".join(c for c in safe_name if c.isalnum() or c == "_")
-        
         # Set entity attributes
         calendar_names = {
             "schedule": "Lessons",
-            "homework": "Homework", 
+            "homework": "Homework",
             "exams": "Exams"
         }
-        
+
         self._attr_name = f"{calendar_names[calendar_type]} - {student_name}"
-        self._attr_unique_id = f"schulmanager_{calendar_type}_{safe_name}"
+        # unique_id is keyed by the stable student_id (not the name, which can
+        # collide between siblings or change) - see the migration in __init__.py
+        # for entities created before this fix.
+        self._attr_unique_id = f"schulmanager_{calendar_type}_{student_id}"
         
         # Set icons
         icons = {
@@ -149,7 +132,7 @@ class SchulmanagerOnlineCalendar(CoordinatorEntity, CalendarEntity):
     @property
     def student_info(self) -> Dict[str, Any]:
         """Get student information."""
-        student_data = self.coordinator.get_student_data(self.student_id)
+        student_data = self.coordinator.get_student_data(self.student_id, self.institution_id)
         if student_data:
             return student_data.get("info", {})
         return {}
@@ -169,19 +152,17 @@ class SchulmanagerOnlineCalendar(CoordinatorEntity, CalendarEntity):
             # Find current event (happening now)
             for event in events:
                 if event.start <= now <= event.end:
-                    _LOGGER.debug(f"Current event found: {event.summary}")
                     return event
             
             # Find next upcoming event
             for event in events:
                 if event.start > now:
-                    _LOGGER.debug(f"Next event found: {event.summary}")
                     return event
             
             return None
             
         except Exception as e:
-            _LOGGER.error(f"Error getting next event: {e}")
+            _LOGGER.error("Error getting next event (%s)", type(e).__name__)
             return None
 
     @property
@@ -200,7 +181,7 @@ class SchulmanagerOnlineCalendar(CoordinatorEntity, CalendarEntity):
             return "off"
             
         except Exception as e:
-            _LOGGER.error(f"Error getting calendar state: {e}")
+            _LOGGER.error("Error getting calendar state (%s)", type(e).__name__)
             return "off"
 
     @property
@@ -235,7 +216,7 @@ class SchulmanagerOnlineCalendar(CoordinatorEntity, CalendarEntity):
                 })
         
         except Exception as e:
-            _LOGGER.error(f"Error getting calendar attributes: {e}")
+            _LOGGER.error("Error getting calendar attributes (%s)", type(e).__name__)
             attributes.update({
                 "message": "Error loading events",
                 "description": str(e),
@@ -258,18 +239,17 @@ class SchulmanagerOnlineCalendar(CoordinatorEntity, CalendarEntity):
             return self._get_events(start_date, end_date)
             
         except Exception as e:
-            _LOGGER.error(f"Error in async_get_events: {e}")
+            _LOGGER.error("Error in async_get_events (%s)", type(e).__name__)
             return []
 
     def _get_events(self, start_date: datetime, end_date: datetime) -> List[CalendarEvent]:
         """Get events for the specified date range."""
         try:
-            student_data = self.coordinator.get_student_data(self.student_id)
+            student_data = self.coordinator.get_student_data(self.student_id, self.institution_id)
             if not student_data:
-                _LOGGER.debug(f"No student data available for student {self.student_id}")
+                _LOGGER.debug("No student data available for calendar")
                 return []
 
-            _LOGGER.debug(f"Getting {self.calendar_type} events for student {self.student_id} from {start_date} to {end_date}")
             
             events = []
             
@@ -278,17 +258,11 @@ class SchulmanagerOnlineCalendar(CoordinatorEntity, CalendarEntity):
                 _LOGGER.debug(f"Found {len(schedule_data)} schedule items")
                 events.extend(self._get_schedule_events(student_data, start_date, end_date))
             elif self.calendar_type == "homework":
-                homework_data = student_data.get("homework", [])
-                if isinstance(homework_data, dict):
-                    homework_data = homework_data.get("homeworks", [])
+                homework_data = items_or_empty(student_data.get("homework", []), "homeworks")
                 _LOGGER.debug(f"Found {len(homework_data)} homework items")
                 events.extend(self._get_homework_events(student_data, start_date, end_date))
             elif self.calendar_type == "exams":
-                exams_data = student_data.get("exams", {})
-                if isinstance(exams_data, dict):
-                    exam_list = exams_data.get("data", [])
-                else:
-                    exam_list = exams_data
+                exam_list = items_or_empty(student_data.get("exams", {}), "exams")
                 _LOGGER.debug(f"Found {len(exam_list)} exam items")
                 events.extend(self._get_exam_events(student_data, start_date, end_date))
             
@@ -300,9 +274,8 @@ class SchulmanagerOnlineCalendar(CoordinatorEntity, CalendarEntity):
             return events
             
         except Exception as e:
-            _LOGGER.error(f"Error getting events: {e}")
-            import traceback
-            _LOGGER.error(traceback.format_exc())
+            _LOGGER.error("Error getting events (%s)", type(e).__name__)
+
             return []
 
     def _get_schedule_events(
@@ -322,43 +295,109 @@ class SchulmanagerOnlineCalendar(CoordinatorEntity, CalendarEntity):
         highlight = bool(opts.get(OPT_SCHEDULE_HIGHLIGHT, True))
         hide_cancelled_no_highlight = bool(opts.get(OPT_SCHEDULE_HIDE_CANCELLED_NO_HIGHLIGHT, False))
 
-        # Group by date+hour to de-duplicate replacement vs cancelled
-        grouped: Dict[str, List[Dict[str, Any]]] = {}
-        for i, lesson in enumerate(schedule):
+        for lesson in self._schedule_lessons_to_show(schedule, hide_cancelled_no_highlight and not highlight):
             try:
-                _LOGGER.debug(f"Processing lesson {i+1}: date={lesson.get('date')}, class_hour={lesson.get('classHour', {}).get('number')}")
-                date_key = str(lesson.get("date") or "")[:10]
-                hour = (lesson.get("classHour") or {}).get("number")
-                hour_key = str(hour) if hour is not None else f"idx_{i}"
-                key = f"{date_key}|{hour_key}"
-                grouped.setdefault(key, []).append(lesson)
+                event = self._create_lesson_event(lesson, highlight=highlight)
             except Exception as e:
-                _LOGGER.warning(f"Failed to create lesson event: {e}")
-                import traceback
-                _LOGGER.debug(traceback.format_exc())
+                _LOGGER.warning("Failed to create lesson event (%s)", type(e).__name__)
                 continue
-        
-        # Build events per group with de-dup logic
-        for key, lessons in grouped.items():
-            cancelled = [l for l in lessons if l.get("type") == "cancelledLesson"]
-            active = [l for l in lessons if l.get("type") != "cancelledLesson"]
-
-            if active:
-                chosen = active[0]
-                event = self._create_lesson_event(chosen, highlight=highlight)
-                if event and self._event_in_range(event, start_date, end_date):
-                    events.append(event)
-            else:
-                # only cancellations present
-                if not highlight and hide_cancelled_no_highlight:
-                    continue
-                canc = cancelled[0]
-                event = self._create_lesson_event(canc, highlight=highlight)
-                if event and self._event_in_range(event, start_date, end_date):
-                    events.append(event)
+            if event and self._event_in_range(event, start_date, end_date):
+                events.append(event)
 
         _LOGGER.debug(f"Created {len(events)} schedule events")
         return events
+
+    @staticmethod
+    def _hour_key(lesson: Dict[str, Any]) -> str:
+        """Hour number as the coordinator exposes it; empty for unnumbered lessons (AGs)."""
+        hour = lesson.get("class_hour_number")
+        if hour is None or str(hour).strip() == "":
+            return ""
+        try:
+            return str(int(hour))
+        except (TypeError, ValueError):
+            return str(hour).strip()
+
+    @staticmethod
+    def _is_replacement(lesson: Dict[str, Any]) -> bool:
+        return lesson.get("type") == "substitution" or bool(lesson.get("is_substitution"))
+
+    def _lesson_signature(self, lesson: Dict[str, Any]) -> tuple:
+        """Identity of one schedule entry (same appointment), to drop exact repeats.
+
+        Date, hour and lesson ID are part of it: the same subject on another day or in
+        another hour, or an independent course with its own lesson ID, is a different entry.
+        """
+        teachers = tuple(
+            str(t.get("name") or t.get("abbreviation") or "")
+            for t in (lesson.get("teachers") or []) if isinstance(t, dict)
+        )
+        return (
+            str(lesson.get("date") or "")[:10], self._hour_key(lesson), lesson.get("id"),
+            lesson.get("type"), bool(lesson.get("is_substitution")),
+            lesson.get("subject") or lesson.get("subject_name") or "",
+            lesson.get("original_subject") or "", lesson.get("room") or "",
+            lesson.get("start_time") or "", lesson.get("end_time") or "", teachers,
+        )
+
+    def _schedule_lessons_to_show(
+        self, schedule: List[Dict[str, Any]], hide_cancelled: bool
+    ) -> List[Dict[str, Any]]:
+        """Select the processed lessons that become calendar events.
+
+        Lessons are the coordinator's output, which carries the period in
+        ``class_hour_number``. Order of steps:
+
+        1. Exact repeats of one entry (same day, hour, lesson ID and content) collapse.
+        2. In each day and period, a cancellation is dropped when a replacement covers
+           it: the replacement names the cancelled subject as its original subject.
+           A replacement without any original subject covers the one remaining
+           cancellation, but only when exactly one of each is left. A replacement that
+           names a different original subject never hides an unrelated cancellation.
+        3. Everything else stays its own entry: parallel courses in one period,
+           lessons with different lesson IDs, and unnumbered lessons (AGs).
+        4. A cancellation without a replacement follows the display options.
+        """
+        seen = set()
+        by_slot: Dict[tuple, List[Dict[str, Any]]] = {}
+        shown: List[Dict[str, Any]] = []
+        for lesson in schedule:
+            if not isinstance(lesson, dict) or is_free_hour(lesson):
+                continue
+            signature = self._lesson_signature(lesson)
+            if signature in seen:
+                continue
+            seen.add(signature)
+            hour = self._hour_key(lesson)
+            if hour:
+                by_slot.setdefault((str(lesson.get("date") or "")[:10], hour), []).append(lesson)
+            else:
+                shown.append(lesson)
+
+        for lessons in by_slot.values():
+            unreplaced = [l for l in lessons if l.get("type") == "cancelledLesson"]
+            replacements = [l for l in lessons if l.get("type") != "cancelledLesson" and self._is_replacement(l)]
+            without_original = []
+            for replacement in replacements:
+                original = str(replacement.get("original_subject") or "")
+                if not original:
+                    without_original.append(replacement)
+                    continue
+                match = next(
+                    (c for c in unreplaced if original == str(c.get("subject") or c.get("subject_name") or "")),
+                    None,
+                )
+                if match is not None:
+                    unreplaced.remove(match)
+            if len(unreplaced) == 1 and len(without_original) == 1:
+                unreplaced.clear()
+            shown.extend(l for l in lessons if l.get("type") != "cancelledLesson")
+            shown.extend(unreplaced)
+
+        return [
+            lesson for lesson in shown
+            if not (hide_cancelled and lesson.get("type") == "cancelledLesson")
+        ]
 
     def _get_homework_events(
         self, 
@@ -368,37 +407,18 @@ class SchulmanagerOnlineCalendar(CoordinatorEntity, CalendarEntity):
     ) -> List[CalendarEvent]:
         """Get homework events."""
         events = []
-        homework_data = student_data.get("homework", [])
-        
-        _LOGGER.debug(f"Homework data type: {type(homework_data)}, content: {homework_data}")
-        
-        # Handle different data structures
-        if isinstance(homework_data, dict):
-            homeworks = homework_data.get("homeworks", [])
-        else:
-            homeworks = homework_data
+        homeworks = items_or_empty(student_data.get("homework", []), "homeworks")
         
         _LOGGER.debug(f"Processing {len(homeworks)} homework items for date range {start_date} to {end_date}")
         
-        for i, homework in enumerate(homeworks):
+        for homework in homeworks:
             try:
-                _LOGGER.debug(f"Processing homework {i+1}: date={homework.get('date')}")
                 event = self._create_homework_event(homework)
-                if event:
-                    _LOGGER.debug(f"Created homework event: {event.summary} from {event.start} to {event.end}")
-                    if self._event_in_range(event, start_date, end_date):
-                        events.append(event)
-                        _LOGGER.debug(f"Homework event added to calendar (in range)")
-                    else:
-                        _LOGGER.debug(f"Homework event not in range")
-                else:
-                    _LOGGER.debug(f"Failed to create homework event for item {i+1}")
-            except Exception as e:
-                _LOGGER.warning(f"Failed to create homework event: {e}")
-                import traceback
-                _LOGGER.debug(traceback.format_exc())
-                continue
-        
+                if event and self._event_in_range(event, start_date, end_date):
+                    events.append(event)
+            except Exception as err:
+                _LOGGER.warning("Failed to create homework event (%s)", type(err).__name__)
+
         _LOGGER.debug(f"Created {len(events)} homework events")
         return events
 
@@ -410,13 +430,7 @@ class SchulmanagerOnlineCalendar(CoordinatorEntity, CalendarEntity):
     ) -> List[CalendarEvent]:
         """Get exam events."""
         events = []
-        exams_data = student_data.get("exams", {})
-        
-        # Handle different data structures
-        if isinstance(exams_data, dict):
-            exams = exams_data.get("data", [])
-        else:
-            exams = exams_data
+        exams = items_or_empty(student_data.get("exams", {}), "exams")
         
         for exam in exams:
             try:
@@ -424,7 +438,7 @@ class SchulmanagerOnlineCalendar(CoordinatorEntity, CalendarEntity):
                 if event and self._event_in_range(event, start_date, end_date):
                     events.append(event)
             except Exception as e:
-                _LOGGER.warning(f"Failed to create exam event: {e}")
+                _LOGGER.warning("Failed to create exam event (%s)", type(e).__name__)
                 continue
         
         return events
@@ -434,7 +448,7 @@ class SchulmanagerOnlineCalendar(CoordinatorEntity, CalendarEntity):
         try:
             return event.start <= end_date and event.end >= start_date
         except Exception as e:
-            _LOGGER.warning(f"Error checking event range: {e}")
+            _LOGGER.warning("Error checking event range (%s)", type(e).__name__)
             return False
 
     def _create_lesson_event(self, lesson: Dict[str, Any], *, highlight: bool = True) -> Optional[CalendarEvent]:
@@ -454,13 +468,21 @@ class SchulmanagerOnlineCalendar(CoordinatorEntity, CalendarEntity):
             
             # Get class hour number (from processed structure)
             class_hour_raw = lesson.get("class_hour_number")
+            class_hour_number = ""
             if class_hour_raw is None or class_hour_raw == "":
                 # For lessons without hour number (like AGs), use actual times from lesson data
                 start_time_str = lesson.get("start_time", "08:00:00")[:5]  # Extract HH:MM
                 end_time_str = lesson.get("end_time", "08:45:00")[:5]      # Extract HH:MM
             else:
                 class_hour_number = str(class_hour_raw)
-                start_time_str, end_time_str = self._get_configurable_class_times(class_hour_number)
+                # The coordinator already resolved start and end from the class hours of
+                # this student's own school (and kept explicit API times). Never look the
+                # hour up in coordinator.data["class_hours"] here: that is the grid of
+                # whichever school was processed last. Only a lesson that arrives without
+                # a value gets the built-in time for its hour.
+                default_start, default_end = resolve_period_times(class_hour_raw)
+                start_time_str = (lesson.get("start_time") or default_start)[:5]
+                end_time_str = (lesson.get("end_time") or default_end)[:5]
             
             # Create datetime objects
             start_datetime = datetime.combine(
@@ -474,7 +496,11 @@ class SchulmanagerOnlineCalendar(CoordinatorEntity, CalendarEntity):
             ).replace(tzinfo=TIMEZONE)
             
             # Get subject information (from processed structure)
-            subject = lesson.get("subject", lesson.get("subject_name", "Lesson"))
+            subject = (
+                lesson.get("subject")
+                or lesson.get("subject_name")
+                or "Lesson"
+            )
             
             # Get room information (from processed structure)
             room = lesson.get("room", "")
@@ -497,7 +523,8 @@ class SchulmanagerOnlineCalendar(CoordinatorEntity, CalendarEntity):
             # Create description
             description_parts = []
             description_parts.append(f"Subject: {subject}")
-            description_parts.append(f"Class Hour: {class_hour_number}")
+            if class_hour_number:
+                description_parts.append(f"Class Hour: {class_hour_number}")
             
             if room:
                 description_parts.append(f"Room: {room}")
@@ -539,9 +566,8 @@ class SchulmanagerOnlineCalendar(CoordinatorEntity, CalendarEntity):
             )
             
         except Exception as e:
-            _LOGGER.warning(f"Failed to create lesson event: {e}")
-            import traceback
-            _LOGGER.debug(traceback.format_exc())
+            _LOGGER.warning("Failed to create lesson event (%s)", type(e).__name__)
+
             return None
 
     def _create_homework_event(self, homework: Dict[str, Any]) -> Optional[CalendarEvent]:
@@ -562,18 +588,9 @@ class SchulmanagerOnlineCalendar(CoordinatorEntity, CalendarEntity):
             ).replace(tzinfo=TIMEZONE)
             end_datetime = start_datetime + timedelta(hours=1)
             
-            # Extract homework details from nested structure
-            homework_details = homework.get("homework", {})
-            
-            # Get subject information
-            subject_info = homework_details.get("subject", {})
-            if isinstance(subject_info, dict):
-                subject = subject_info.get("name", subject_info.get("abbreviation", "Homework"))
-            else:
-                subject = str(subject_info) if subject_info else "Homework"
-            
-            # Get homework title/task
-            hw_title = homework_details.get("title", homework_details.get("task", ""))
+            # Subject and task text: plain text, subject objects and nested homework objects
+            subject = homework_subject(homework) or "Homework"
+            hw_title = homework_text(homework)
             
             # Create event title
             title = f"📝 {subject}"
@@ -605,7 +622,7 @@ class SchulmanagerOnlineCalendar(CoordinatorEntity, CalendarEntity):
             )
             
         except Exception as e:
-            _LOGGER.warning(f"Failed to create homework event: {e}")
+            _LOGGER.warning("Failed to create homework event (%s)", type(e).__name__)
             return None
 
     def _create_exam_event(self, exam: Dict[str, Any]) -> Optional[CalendarEvent]:
@@ -678,40 +695,5 @@ class SchulmanagerOnlineCalendar(CoordinatorEntity, CalendarEntity):
             )
             
         except Exception as e:
-            _LOGGER.warning(f"Failed to create exam event: {e}")
+            _LOGGER.warning("Failed to create exam event (%s)", type(e).__name__)
             return None
-
-    def _get_configurable_class_times(self, class_hour_number: str) -> tuple[str, str]:
-        """Get class times from API data first, then fall back to calculated times."""
-        try:
-            # First priority: Use actual class hours from API data
-            if self.coordinator.data and "class_hours" in self.coordinator.data:
-                class_hours = self.coordinator.data["class_hours"]
-                for class_hour in class_hours:
-                    if str(class_hour.get("number", "")) == str(class_hour_number):
-                        start_time = class_hour.get("from", "08:00:00")
-                        end_time = class_hour.get("until", "08:45:00")
-                        # Convert from HH:MM:SS to HH:MM format for calendar
-                        return start_time[:5], end_time[:5]
-            
-            # Fallback to default times if API data not available (should not happen)
-            # These times match the API test results we saw
-            default_times = {
-                "1": ("08:00", "08:45"),
-                "2": ("08:48", "09:33"), 
-                "3": ("09:53", "10:38"),
-                "4": ("10:43", "11:28"),
-                "5": ("11:38", "12:23"),
-                "6": ("12:28", "13:13"),
-                "7": ("14:08", "14:53"),
-                "8": ("14:58", "15:43"),
-                "9": ("15:48", "16:33"),
-                "10": ("16:38", "17:23"),
-                "11": ("17:28", "18:13"),
-            }
-            return default_times.get(class_hour_number, ("08:00", "08:45"))
-            
-        except Exception as e:
-            _LOGGER.debug(f"Error calculating configurable class times: {e}")
-            # Fallback to default times
-            return DEFAULT_CLASS_TIMES.get(class_hour_number, ("08:00", "08:45"))

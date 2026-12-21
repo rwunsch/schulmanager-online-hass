@@ -419,14 +419,13 @@ async def test_authentication():
             token = data.get("jwt") or data.get("token")
             
             if token:
-                print(f"Login successful! Token: {token[:50]}...")
+                print("Login successful")
                 print(f"User ID: {data.get('user', {}).get('id')}")
                 
                 # Test API call
                 await test_api_call(session, token)
             else:
                 print("No token received!")
-                print(f"Response: {data}")
 
 async def test_api_call(session: aiohttp.ClientSession, token: str):
     """Test an API call with the token."""
@@ -452,7 +451,7 @@ async def test_api_call(session: aiohttp.ClientSession, token: str):
     ) as response:
         if response.status == 200:
             data = await response.json()
-            print(f"API call successful! Response keys: {list(data.keys())}")
+            print("API call successful")
         else:
             print(f"API call failed: {response.status}")
             error_text = await response.text()
@@ -578,17 +577,6 @@ Our integration detects `multipleAccounts` in the config flow, prompts you to se
 
 ## 🧪 External debug script
 
-Use `test-scripts/debug_multi_school.py` to diagnose auth and endpoints outside Home Assistant.
-
-Usage:
-
-```
-cd test-scripts
-python debug_multi_school.py --email you@example.com --password 'secret' --weeks 2 \
-  --probe schedule homework exams letters classhours
-
-# If multiple schools are reported, rerun with the selected id:
-python debug_multi_school.py --email you@example.com --password 'secret' --institution-id 1234
-```
-
-Dumps are written to `test-scripts/debug-dumps/` and can be shared for analysis (they are plain JSON with response status and truncated bodies where appropriate).
+Use the [manual login helper](Multi_School_Debug_Script_Guide.md) to check login
+and school selection outside Home Assistant. Follow the
+[support guide](Debug_Information_Collection.md) when sharing the result.

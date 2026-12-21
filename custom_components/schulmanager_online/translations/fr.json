@@ -14,7 +14,7 @@
         "description": "Configurez votre intégration Schulmanager Online.\n\nÉtudiants trouvés: {students}",
         "data": {
           "lookahead_weeks": "Semaines à l'avance (1-4)",
-          "include_homework": "Inclure le calendrier des devoirs",
+          "include_homework": "Inclure les devoirs",
           "include_exams": "Inclure les examens/tests",
           "include_letters": "Inclure les lettres/messages",
           "include_grades": "Inclure les notes (expérimental)",
@@ -23,15 +23,8 @@
         }
       },
       "reauth_confirm": {
-        "title": "New password",
-        "description": "Enter the current Schulmanager Online password for {email}. Your entities and settings are kept.",
-        "data": {
-          "password": "Mot de passe"
-        }
-      },
-      "reconfigure": {
-        "title": "New password",
-        "description": "Enter the current Schulmanager Online password for {email}. Your entities and settings are kept.",
+        "title": "Réauthentifier Schulmanager Online",
+        "description": "Schulmanager Online a rejeté le mot de passe enregistré pour {email}. Entrez le mot de passe actuel pour continuer.",
         "data": {
           "password": "Mot de passe"
         }
@@ -41,13 +34,11 @@
       "cannot_connect": "Impossible de se connecter à Schulmanager Online",
       "invalid_auth": "E-mail ou mot de passe invalide",
       "no_students": "Aucun étudiant trouvé pour ce compte",
-      "unknown": "Erreur inattendue",
-      "two_factor": "This account uses two-factor login, which is not supported yet"
+      "unknown": "Erreur inattendue"
     },
     "abort": {
       "already_configured": "Le compte est déjà configuré",
-      "reauth_successful": "The password was updated",
-      "reconfigure_successful": "The password was updated"
+      "reauth_successful": "Mot de passe mis à jour avec succès"
     }
   },
   "options": {
@@ -57,7 +48,7 @@
         "description": "Mettre à jour les paramètres d'intégration",
         "data": {
           "lookahead_weeks": "Semaines à l'avance (1-4)",
-          "include_homework": "Inclure le calendrier des devoirs",
+          "include_homework": "Inclure les devoirs",
           "include_exams": "Inclure les examens/tests",
           "include_letters": "Inclure les lettres/messages",
           "include_grades": "Inclure les notes (expérimental)",
@@ -66,7 +57,8 @@
         }
       }
     }
-  },
+  }
+  ,
   "services": {
     "clear_cache": {
       "name": "Effacer le cache d'authentification",

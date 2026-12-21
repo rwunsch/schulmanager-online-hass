@@ -1,27 +1,55 @@
 """Data update coordinator for Schulmanager Online."""
 from __future__ import annotations
 
+import copy
 import logging
 from datetime import datetime, timedelta
-from typing import Any, Dict, List, Optional
+from typing import Any, Awaitable, Callable, Dict, List, Optional
 
+from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.util import dt as dt_util
 
-from .api import SchulmanagerAPI, SchulmanagerAPIError, SchulmanagerModuleUnavailableError
-from .const import (
-    CONF_LOOKAHEAD_WEEKS,
-    DEFAULT_LOOKAHEAD_WEEKS,
-    DOMAIN,
-    MODULE_EXAMS,
-    MODULE_HOMEWORK,
-    MODULE_SCHEDULE,
-    UPDATE_INTERVAL,
+from .api import (
+    SchulmanagerAPIError,
+    SchulmanagerAuthError,
+    failure_api_status,
+    failure_reason,
+    is_temporary_connection_error,
+    valid_api_status,
 )
-from .free_hours_utils import add_free_hours_to_schedule, parse_time_to_minutes, format_minutes_to_time
+from .const import DEFAULT_LOOKAHEAD_WEEKS, DOMAIN, UPDATE_INTERVAL
+from .response_utils import homework_subject, homework_text, items_or_empty
+from .free_hours_utils import (
+    add_free_hours_to_schedule,
+    find_period_times,
+    is_active_lesson,
+    is_free_hour,
+)
+from .student_utils import get_api_for_student
 
 _LOGGER = logging.getLogger(__name__)
+
+
+def _now_local() -> datetime:
+    """Current wall-clock time in Home Assistant's configured time zone.
+
+    Uses ``dt_util.now()`` instead of ``datetime.now()`` so "today"/"current
+    lesson" calculations follow HA's configured time zone rather than the
+    host system's (which can differ, e.g. a container running in UTC). The
+    tzinfo is stripped so it stays comparable with the naive datetimes parsed
+    from the school's local date/time strings.
+    """
+    return dt_util.now().replace(tzinfo=None)
+
+
+def _is_connection_outage(error: Exception) -> bool:
+    """Timeouts and transport failures, also when the client wrapped them."""
+    return is_temporary_connection_error(error) or failure_reason(error) in (
+        "timeout", "cannot_connect",
+    )
 
 
 class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
@@ -31,68 +59,62 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
         self, 
         hass: HomeAssistant, 
         api_instances: Dict[int, Any],  # Changed from single api to api_instances dict
-        options: Dict[str, Any]
+        options: Dict[str, Any],
+        config_entry: Optional[ConfigEntry] = None,
     ) -> None:
         """Initialize the coordinator."""
         self.api_instances = api_instances  # Dict of {institution_id: SchulmanagerAPI}
         self.options = options
         self.students: List[Dict[str, Any]] = []
+        self._students_fixed = False
         self.previous_data: Dict[str, Any] = {}  # For change detection
-        self._current_class_hours: List[Dict[str, Any]] = []
+        # Keyed by (school, student): the same numeric student ID at two schools
+        # must never share last-good data.
+        self._last_successful_student_data: Dict[Any, Dict[str, Any]] = {}
+        self._duplicate_student_id_logged = False
         self._initial_refresh_done = False
+        # Schools that failed temporarily at setup, and the probe that can resume one.
+        self.pending_school_ids: set = set()
+        self.rejected_school_ids: set = set()
+        self.resume_school: Optional[Callable[[Any], Awaitable[bool]]] = None
+        self._last_class_hours: Dict[Any, Any] = {}
+        self._last_letters: Dict[Any, List[Dict[str, Any]]] = {}
+        self._account_sources: Dict[str, Dict[Any, Dict[str, Any]]] = {}
         self._seen_homework: set = set()
         self._seen_grades: set = set()
-        # Modules the school has not enabled, per student ({student_id: {module, ...}}).
-        # Filled when the API answers with 403; reset when the integration reloads.
-        self._unavailable_modules: Dict[Any, set] = {}
-
+        
         super().__init__(
             hass,
             _LOGGER,
             name=DOMAIN,
             update_interval=timedelta(seconds=UPDATE_INTERVAL),
+            config_entry=config_entry,
         )
+
+    def _auth_rejected_everywhere(self) -> bool:
+        """True when the server rejected the login of every school.
+
+        Only a confirmed login rejection counts. A permission error of one API
+        module or one school is a partial failure and never lands here.
+        """
+        return bool(self.api_instances) and all(
+            getattr(api, "auth_rejected", False) is True
+            for api in self.api_instances.values()
+        )
+
+    def _raise_if_auth_rejected(self) -> None:
+        if self._auth_rejected_everywhere():
+            # HA starts one reauth flow for this entry and stops polling until
+            # the reload after reauth; no login is sent in the meantime.
+            raise ConfigEntryAuthFailed("Schulmanager rejected the stored credentials")
     
-    def _get_api_for_student(self, student: Dict[str, Any]):
-        """Get the correct API instance for a student."""
-        institution_id = student.get("_institution_id")
-        
-        if institution_id and institution_id in self.api_instances:
-            return self.api_instances[institution_id]
-        
-        # Fallback: return first available API instance
-        if self.api_instances:
-            return next(iter(self.api_instances.values()))
-        
-        raise ValueError(f"No API instance found for student {student.get('id')}")
-
-    def is_module_available(self, student_id: Any, module: str) -> bool:
-        """Return False if the school has not enabled a module for this student."""
-        return module not in self._unavailable_modules.get(student_id, set())
-
-    def _mark_module_unavailable(self, student_id: Any, student_name: str, module: str) -> None:
-        """Remember that a module is not enabled and log it once."""
-        modules = self._unavailable_modules.setdefault(student_id, set())
-        if module in modules:
-            return
-        modules.add(module)
-        _LOGGER.warning(
-            "Schulmanager module '%s' is not available for %s (API status 403). "
-            "It is skipped and its entities are not created. Reload the integration "
-            "if the school enables it later.",
-            module,
-            student_name.strip(),
-        )
-
     async def _async_update_data(self) -> Dict[str, Any]:
         """Update data via library."""
-        # Allow one new login attempt per school in every refresh
-        for api in self.api_instances.values():
-            api.auth_failed = False
-
+        self._raise_if_auth_rejected()
+        await self._async_resume_pending_schools()
         try:
             # Get students if not already cached
-            if not self.students:
+            if not self.students and not self._students_fixed:
                 # Collect students from all API instances
                 all_students = []
                 for institution_id, api in self.api_instances.items():
@@ -104,132 +126,175 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
                                 student["_institution_id"] = institution_id
                         all_students.extend(students)
                     except Exception as e:
-                        _LOGGER.error("Failed to get students from institution %d: %s", institution_id, e)
+                        _LOGGER.error("Failed to get students from a school (%s)", failure_reason(e))
                         continue
                 self.students = all_students
+
+            if not self.students:
+                stale_data = self._get_stale_data("No students loaded")
+                if stale_data:
+                    return stale_data
             
             # Get options
-            weeks_ahead = self.options.get(CONF_LOOKAHEAD_WEEKS, DEFAULT_LOOKAHEAD_WEEKS)
+            weeks_ahead = self.options.get("lookahead_weeks", DEFAULT_LOOKAHEAD_WEEKS)
             include_homework = self.options.get("include_homework", True)
             include_grades = self.options.get("include_grades", False)
             include_exams = self.options.get("include_exams", True)
             
             # Calculate date range
-            today = datetime.now().date()
+            today = _now_local().date()
             start_date = today - timedelta(days=today.weekday())  # Monday of this week
             end_date = start_date + timedelta(weeks=weeks_ahead)
             
-            data = {"students": {}, "last_update": datetime.now().isoformat()}
-            
-            # Get data for each student
+            data = {"students": {}, "last_update": _now_local().isoformat()}
+
+            # Class hours (period-to-time grid) are institution-wide, not
+            # per-student, so fetch each institution's grid at most once per
+            # refresh cycle instead of once per student.
+            class_hours_by_institution: Dict[Any, Any] = {}
+
+            # Every source (schedule, homework, grades, exams per student; class
+            # hours and letters per school) succeeds or fails on its own. A failed
+            # source keeps its last valid content and last success time.
             for student in self.students:
                 student_id = student.get("id")
-                student_name = f"{student.get('firstname', '')} {student.get('lastname', '')}"
-                
+
                 if not student_id:
                     continue
-                
+
+                cache_key = self._student_key(student)
+                previous = self._last_successful_student_data.get(cache_key)
+                sources = copy.deepcopy((previous or {}).get("_sources", {}))
+                student_api = None
+                student_data: Optional[Dict[str, Any]] = None
+                outage: Optional[str] = None
+
                 try:
                     # Get the correct API instance for this student
-                    student_api = self._get_api_for_student(student)
-                    
-                    # Get schedule and class hours. A failing schedule must not
-                    # block homework and exams, so its errors are handled here.
-                    processed_schedule: List[Dict[str, Any]] = []
-                    if self.is_module_available(student_id, MODULE_SCHEDULE):
-                        try:
-                            schedule_data = await student_api.get_schedule(
-                                student_id, start_date, end_date
-                            )
+                    student_api = get_api_for_student(student, self.api_instances)
 
-                            # Get class hours configuration (for free hour detection)
+                    schedule_error: Optional[Exception] = None
+                    schedule_data = None
+                    try:
+                        schedule_data = await student_api.get_schedule(
+                            student_id, start_date, end_date
+                        )
+                    except Exception as e:
+                        schedule_error = e
+
+                    # Class hours (free hour detection) belong to the school, not to this
+                    # student's schedule: fetch them once per school and refresh, even when
+                    # the schedule failed, unless the connection itself is down. A failed
+                    # fetch reuses the last valid grid of the same school.
+                    institution_id = student.get("_institution_id")
+                    skip_class_hours = schedule_error is not None and _is_connection_outage(schedule_error)
+                    if institution_id not in class_hours_by_institution:
+                        hours = copy.deepcopy(self._last_class_hours.get(institution_id, []))
+                        if skip_class_hours:
+                            self._record_account_source(
+                                "class_hours", institution_id, failure_reason(schedule_error)
+                            )
+                        else:
                             try:
-                                class_hours_data = await student_api.get_class_hours()
-                                data["class_hours"] = class_hours_data
+                                hours = await student_api.get_class_hours()
+                                self._last_class_hours[institution_id] = copy.deepcopy(hours)
+                                self._record_account_source("class_hours", institution_id, None)
                             except Exception as e:
-                                _LOGGER.warning(f"Failed to fetch class hours: {e}")
-                                data["class_hours"] = []
+                                _LOGGER.warning("Failed to fetch class hours (%s)", failure_reason(e))
+                                self._record_account_source(
+                                    "class_hours", institution_id, failure_reason(e),
+                                    failure_api_status(e),
+                                )
+                            class_hours_by_institution[institution_id] = hours
+                    # The grid of this student's own school, from this refresh (or its last
+                    # valid one). Lesson times and free hours below both use exactly this
+                    # grid; neither reads the previous refresh's data or another school's.
+                    if institution_id in class_hours_by_institution:
+                        class_hours = class_hours_by_institution[institution_id]
+                        data["class_hours"] = class_hours
+                    elif institution_id in self._last_class_hours:
+                        class_hours = copy.deepcopy(self._last_class_hours[institution_id])
+                        data["class_hours"] = class_hours
+                    else:
+                        class_hours = []
 
-                            # Use this student's freshly fetched grid, not the previous refresh.
-                            self._current_class_hours = data.get("class_hours", [])
+                    if schedule_error is not None:
+                        raise schedule_error
 
-                            # Process regular schedule data
-                            processed_schedule = self._process_schedule_data(schedule_data)
+                    # Process regular schedule data
+                    processed_schedule = self._process_schedule_data(schedule_data, class_hours)
 
-                            # Add free hours using centralized utility
-                            processed_schedule = add_free_hours_to_schedule(
-                                processed_schedule, data.get("class_hours", []), start_date, end_date
-                            )
-                        except SchulmanagerModuleUnavailableError:
-                            self._mark_module_unavailable(student_id, student_name, MODULE_SCHEDULE)
-                        except SchulmanagerAPIError as e:
-                            # Temporary error: keep the last known schedule and class hours
-                            _LOGGER.warning("Failed to get schedule for %s: %s", student_name, e)
-                            previous_student_data = self.get_student_data(student_id) or {}
-                            processed_schedule = previous_student_data.get("schedule", [])
-                            if self.data and "class_hours" in self.data:
-                                data.setdefault("class_hours", self.data["class_hours"])
+                    # Add free hours using centralized utility
+                    processed_schedule = add_free_hours_to_schedule(
+                        processed_schedule, class_hours, start_date, end_date
+                    )
 
-                    student_data = {
-                        "info": student,
-                        "schedule": processed_schedule,
-                        # NOTE: schedule_config removed - timing now comes from API class_hours
-                        "current_lesson": self._get_current_lesson(processed_schedule),
-                        "next_lesson": self._get_next_lesson(processed_schedule),
-                        "today_lessons": self._get_today_lessons(processed_schedule),
-                        "today_changes": self._get_today_changes(processed_schedule),
-                        "tomorrow_lessons": self._get_tomorrow_lessons(processed_schedule),
-                        "next_school_day": self._get_next_school_day_lessons(processed_schedule),
-                        "this_week": self._get_this_week_lessons(processed_schedule),
-                        "next_week": self._get_next_week_lessons(processed_schedule),
-                        "changes_detected": self._detect_changes(student_id, processed_schedule),
-                    }
-
-                    # Get homework if enabled
-                    if include_homework:
-                        student_data["homework"] = {"homeworks": []}
-                        if self.is_module_available(student_id, MODULE_HOMEWORK):
-                            try:
-                                homework_data = await student_api.get_homework(student_id)
-                                student_data["homework"] = homework_data
-                            except SchulmanagerModuleUnavailableError:
-                                self._mark_module_unavailable(student_id, student_name, MODULE_HOMEWORK)
-                            except SchulmanagerAPIError as e:
-                                _LOGGER.warning("Failed to get homework for %s: %s", student_name, e)
-
-                    # Get grades if enabled
-                    if include_grades:
-                        try:
-                            grades_data = await student_api.get_grades(student_id)
-                            student_data["grades"] = grades_data
-                        except SchulmanagerAPIError as e:
-                            _LOGGER.warning("Failed to get grades for %s: %s", student_name, e)
-                            student_data["grades"] = {"grades": []}
-
-                    # Get exams if enabled
-                    if include_exams:
-                        student_data["exams"] = {"exams": []}
-                        if self.is_module_available(student_id, MODULE_EXAMS):
-                            try:
-                                # Get exams for extended period (8 weeks for better coverage)
-                                exam_start_date = today - timedelta(weeks=1)  # Include past week
-                                exam_end_date = start_date + timedelta(weeks=8)  # Extended range
-                                exams_data = await student_api.get_exams(student_id, exam_start_date, exam_end_date)
-                                student_data["exams"] = exams_data
-                            except SchulmanagerModuleUnavailableError:
-                                self._mark_module_unavailable(student_id, student_name, MODULE_EXAMS)
-                            except SchulmanagerAPIError as e:
-                                _LOGGER.warning("Failed to get exams for %s: %s", student_name, e)
-
-                    data["students"][student_id] = student_data
-
+                    student_data = self._build_student_data(student, processed_schedule, "loaded", "")
+                    self._record_source(sources, "schedule", None)
                 except SchulmanagerAPIError as e:
-                    _LOGGER.error("Failed to get data for student %s: %s", student_name, e)
-                    # Continue with other students even if one fails
-                    continue
+                    _LOGGER.error("Failed to update a student schedule (%s)", failure_reason(e))
+                    student_data = self._get_fallback_student_data(
+                        student, f"schedule: API request failed ({failure_reason(e)})"
+                    )
+                    self._record_source(
+                        sources, "schedule", failure_reason(e), failure_api_status(e)
+                    )
+                    if _is_connection_outage(e):
+                        outage = failure_reason(e)
+                except Exception as e:
+                    _LOGGER.error("Unexpected error updating student data (%s)", failure_reason(e))
+                    student_data = self._get_fallback_student_data(
+                        student, f"Student update failed ({failure_reason(e)})"
+                    )
+                    self._record_source(
+                        sources, "schedule", failure_reason(e), failure_api_status(e)
+                    )
+                    if _is_connection_outage(e):
+                        outage = failure_reason(e)
 
-            # Get letters (Elternbriefe) - these are account-wide, not per student
-            # Try to get letters from each school's API
+                # Optional modules are independent of the schedule and of each other.
+                # A valid empty answer replaces the previous content; only a failure
+                # keeps it (already present from the fallback copy or fetched below).
+                if outage is not None:
+                    # Connection outage: do not queue three more timeouts per student;
+                    # the enabled modules keep their last valid content and are marked stale.
+                    for module, enabled in (("homework", include_homework),
+                                            ("grades", include_grades),
+                                            ("exams", include_exams)):
+                        if enabled:
+                            self._record_source(sources, module, outage)
+                elif student_api is not None:
+                    if include_homework:
+                        await self._update_module(
+                            student_data, sources, cache_key, "homework", {"homeworks": []},
+                            lambda: student_api.get_homework(student_id),
+                        )
+                    if include_grades:
+                        await self._update_module(
+                            student_data, sources, cache_key, "grades", {"grades": []},
+                            lambda: student_api.get_grades(student_id, today),
+                        )
+                    if include_exams:
+                        # Extended range (8 weeks) for better coverage, including last week
+                        exam_start_date = today - timedelta(weeks=1)
+                        exam_end_date = start_date + timedelta(weeks=8)
+                        await self._update_module(
+                            student_data, sources, cache_key, "exams", {"exams": [], "data": []},
+                            lambda: student_api.get_exams(student_id, exam_start_date, exam_end_date),
+                        )
+
+                student_data["_sources"] = sources
+                if student_id in data["students"] and not self._duplicate_student_id_logged:
+                    # The published mapping is keyed by student ID; entities and devices
+                    # rely on it. Caches stay separate per school, but one ID shown twice
+                    # can only be published once (the later school wins).
+                    self._duplicate_student_id_logged = True
+                    _LOGGER.warning("The same student ID occurs at more than one school")
+                data["students"][student_id] = student_data
+                self._last_successful_student_data[cache_key] = copy.deepcopy(student_data)
+
+            # Get letters (Elternbriefe) - these are account-wide, not per student.
+            # Each school succeeds or fails on its own and keeps its last valid letters.
             include_letters = self.options.get("include_letters", True)
             if include_letters:
                 all_letters = []
@@ -240,16 +305,28 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
                         # Add institution info to each letter to avoid duplicates
                         for letter in letters_list:
                             letter["_institution_id"] = institution_id
-                        all_letters.extend(letters_list)
-                    except SchulmanagerAPIError as e:
-                        _LOGGER.warning("Failed to get letters from institution %d: %s", institution_id, e)
-                        continue
-                
+                        self._last_letters[institution_id] = copy.deepcopy(letters_list)
+                        self._record_account_source("letters", institution_id, None)
+                    except Exception as e:
+                        _LOGGER.warning("Failed to get letters from a school (%s)", failure_reason(e))
+                        letters_list = copy.deepcopy(self._last_letters.get(institution_id, []))
+                        self._record_account_source(
+                            "letters", institution_id, failure_reason(e), failure_api_status(e)
+                        )
+                    all_letters.extend(letters_list)
+
                 data["letters"] = {"data": all_letters}
                 _LOGGER.debug("Retrieved %d letters across all schools", len(all_letters))
 
-            if self.api_instances and all(api.auth_failed for api in self.api_instances.values()):
-                raise ConfigEntryAuthFailed("Schulmanager rejected the login")
+            data["sources"] = {
+                **copy.deepcopy(self._account_sources),
+                "pending_schools": sorted(self.pending_school_ids),
+                "rejected_schools": sorted(self.rejected_school_ids),
+            }
+
+            # A rejected login for every school is no partial failure: do not publish
+            # stale fallback data as a successful update, ask for new credentials.
+            self._raise_if_auth_rejected()
 
             # Detect new homework/grades after the first successful refresh only
             try:
@@ -260,23 +337,202 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
                     self._seed_seen_sets(data)
                     self._initial_refresh_done = True
             except Exception as err:
-                _LOGGER.debug("Event detection error: %s", err)
+                _LOGGER.debug("Event detection failed (%s)", failure_reason(err))
+
+            self.previous_data = {
+                student_id: {"schedule": student_data.get("schedule", [])}
+                for student_id, student_data in data.get("students", {}).items()
+            }
 
             return data
 
         except ConfigEntryAuthFailed:
             raise
         except Exception as e:
-            _LOGGER.error("Error communicating with API: %s", e)
-            raise UpdateFailed(f"Error communicating with API: {e}") from e
+            raise UpdateFailed(f"Schulmanager update failed ({failure_reason(e)})") from None
 
-    def _process_schedule_data(self, schedule_data: Dict[str, Any]) -> List[Dict[str, Any]]:
-        """Process and normalize schedule data."""
+    def _record_source(
+        self,
+        sources: Dict[str, Dict[str, Any]],
+        name: str,
+        error: Optional[str],
+        api_status: Optional[int] = None,
+    ) -> None:
+        """Record one source result; a failure keeps the last success time.
+
+        The entry is rebuilt on every call, so a numeric API status of an earlier
+        failure never survives a success or a failure without a valid status.
+        """
+        previous = sources.get(name, {}).get("last_success")
+        if error is None:
+            sources[name] = {
+                "status": "ok", "last_success": _now_local().isoformat(), "last_error": "",
+            }
+        else:
+            sources[name] = {
+                "status": "stale" if previous else "not_loaded",
+                "last_success": previous,
+                "last_error": error,
+            }
+            if valid_api_status(api_status) is not None:
+                sources[name]["last_api_status"] = api_status
+
+    def _record_account_source(
+        self, kind: str, institution_id: Any, error: Optional[str],
+        api_status: Optional[int] = None,
+    ) -> None:
+        self._record_source(
+            self._account_sources.setdefault(kind, {}), institution_id, error, api_status
+        )
+
+    async def _update_module(
+        self,
+        student_data: Dict[str, Any],
+        sources: Dict[str, Dict[str, Any]],
+        cache_key: Any,
+        module: str,
+        default: Any,
+        fetch: Callable[[], Awaitable[Any]],
+    ) -> None:
+        """Fetch one optional module; on failure keep its last valid content."""
+        try:
+            student_data[module] = await fetch()
+            self._record_source(sources, module, None)
+        except Exception as e:
+            reason = failure_reason(e)
+            _LOGGER.warning("Failed to get %s (%s)", module, reason)
+            student_data[module] = self._get_previous_field(cache_key, module, default)
+            self._record_source(sources, module, reason, failure_api_status(e))
+            self._mark_student_data_partial(student_data, f"{module}: API request failed ({reason})")
+
+    async def _async_resume_pending_schools(self) -> None:
+        """Probe schools that failed temporarily at setup; reload once one is back."""
+        if (
+            not self._initial_refresh_done
+            or not self.pending_school_ids
+            or self.resume_school is None
+            or self.config_entry is None
+        ):
+            return
+        for school_id in sorted(self.pending_school_ids):
+            try:
+                if await self.resume_school(school_id):
+                    _LOGGER.info("A school that was unavailable at setup is reachable again; reloading")
+                    self.hass.config_entries.async_schedule_reload(self.config_entry.entry_id)
+                    return
+            except SchulmanagerAuthError:
+                # Confirmed rejection: stop probing this school. Reauth is not needed
+                # while other schools work; a reload re-evaluates the school.
+                _LOGGER.warning("A school that was unavailable at setup rejected the login")
+                self.pending_school_ids.discard(school_id)
+                self.rejected_school_ids.add(school_id)
+            except Exception as e:
+                _LOGGER.debug("School still unavailable (%s)", failure_reason(e))
+
+    def _build_student_data(
+        self,
+        student: Dict[str, Any],
+        processed_schedule: List[Dict[str, Any]],
+        status: str,
+        last_error: str,
+    ) -> Dict[str, Any]:
+        """Build a complete student data payload with stable keys."""
+        student_id = student.get("id")
+        return {
+            "info": student,
+            "schedule": processed_schedule,
+            # NOTE: schedule_config removed - timing now comes from API class_hours
+            "current_lesson": self._get_current_lesson(processed_schedule),
+            "next_lesson": self._get_next_lesson(processed_schedule),
+            "today_lessons": self._get_today_lessons(processed_schedule),
+            "today_changes": self._get_today_changes(processed_schedule),
+            "tomorrow_lessons": self._get_tomorrow_lessons(processed_schedule),
+            "next_school_day": self._get_next_school_day_lessons(processed_schedule),
+            "this_week": self._get_this_week_lessons(processed_schedule),
+            "next_week": self._get_next_week_lessons(processed_schedule),
+            "changes_detected": self._detect_changes(student_id, processed_schedule),
+            "homework": {"homeworks": []},
+            "grades": {"grades": []},
+            "exams": {"exams": [], "data": []},
+            "_data_status": status,
+            "_last_error": last_error,
+        }
+
+    def _get_empty_student_data(
+        self,
+        student: Dict[str, Any],
+        status: str = "not_loaded",
+        last_error: str = "",
+    ) -> Dict[str, Any]:
+        """Return stable empty data for a student."""
+        return self._build_student_data(student, [], status, last_error)
+
+    def _get_fallback_student_data(
+        self, student: Dict[str, Any], last_error: str
+    ) -> Dict[str, Any]:
+        """Return last successful student data, or stable empty defaults."""
+        previous = self._last_successful_student_data.get(self._student_key(student))
+        if previous:
+            fallback = copy.deepcopy(previous)
+            fallback["_data_status"] = "stale"
+            fallback["_last_error"] = last_error
+            return fallback
+
+        return self._get_empty_student_data(student, "not_loaded", last_error)
+
+    @staticmethod
+    def _student_key(student: Dict[str, Any]) -> Any:
+        """Data identity of a student: school plus student ID."""
+        return (student.get("_institution_id"), student.get("id"))
+
+    def _get_previous_field(self, cache_key: Any, field: str, default: Any) -> Any:
+        """Return a previous field value or a defensive default."""
+        previous = self._last_successful_student_data.get(cache_key, {})
+        if field in previous:
+            return copy.deepcopy(previous[field])
+        return copy.deepcopy(default)
+
+    def _mark_student_data_partial(self, student_data: Dict[str, Any], error: str) -> None:
+        """Mark loaded student data as partially stale; stale/not_loaded stay as they are."""
+        if student_data.get("_data_status", "loaded") == "loaded":
+            student_data["_data_status"] = "partial"
+        existing_error = student_data.get("_last_error", "")
+        student_data["_last_error"] = "; ".join(filter(None, [existing_error, error]))
+
+    def _get_stale_data(self, last_error: str) -> Optional[Dict[str, Any]]:
+        """Return the current coordinator data as stale when startup lookups fail."""
+        if not self.data or "students" not in self.data:
+            return None
+
+        data = copy.deepcopy(self.data)
+        data["last_update"] = _now_local().isoformat()
+        for student_data in data.get("students", {}).values():
+            if isinstance(student_data, dict):
+                student_data["_data_status"] = "stale"
+                student_data["_last_error"] = last_error
+        return data
+
+    def _process_schedule_data(
+        self, schedule_data: Dict[str, Any], class_hours: Optional[List[Dict[str, Any]]] = None
+    ) -> List[Dict[str, Any]]:
+        """Process and normalize schedule data.
+
+        class_hours is the grid of the school this schedule belongs to; lessons
+        without times get theirs from it.
+        """
+        if not isinstance(schedule_data, dict):
+            return []
+
         lessons = schedule_data.get("lessons", [])
+        if not isinstance(lessons, list):
+            return []
+
         processed_lessons = []
         
         for lesson in lessons:
-            processed_lesson = self._process_lesson(lesson)
+            if not isinstance(lesson, dict):
+                continue
+            processed_lesson = self._process_lesson(lesson, class_hours)
             if processed_lesson:
                 processed_lessons.append(processed_lesson)
         
@@ -284,16 +540,29 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
         processed_lessons.sort(key=lambda x: (x.get("date") or "", x.get("start_time") or ""))
         
         # Post-process to assign correct hour numbers by date
-        processed_lessons = self._assign_correct_hour_numbers(processed_lessons)
+        processed_lessons = self._assign_correct_hour_numbers(processed_lessons, class_hours)
         
         return processed_lessons
 
-    def _process_lesson(self, lesson: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    def _process_lesson(
+        self, lesson: Dict[str, Any], class_hours: Optional[List[Dict[str, Any]]] = None
+    ) -> Optional[Dict[str, Any]]:
         """Process a single lesson."""
         try:
+            if not isinstance(lesson, dict):
+                return None
+
             # Extract actual lesson data (API structure: lesson.actualLesson contains the details)
-            actual_lesson = lesson.get("actualLesson", {})
-            class_hour = lesson.get("classHour", {})
+            actual_lesson = lesson.get("actualLesson", {}) or {}
+            event_data = lesson.get("event", {}) or {}
+            class_hour = lesson.get("classHour", {}) or {}
+            lesson_type = lesson.get("type", "regularLesson")
+            if not isinstance(actual_lesson, dict):
+                actual_lesson = {}
+            if not isinstance(event_data, dict):
+                event_data = {}
+            if not isinstance(class_hour, dict):
+                class_hour = {}
             
             # Extract basic information
             class_hour_num = class_hour.get("number")
@@ -307,6 +576,23 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
             # Safely extract subject and room (handle None values)
             subject_data = actual_lesson.get("subject", {}) or {}
             room_data = actual_lesson.get("room", {}) or {}
+            event_title = event_data.get("text", "") if lesson.get("type") == "event" else ""
+            event_rooms = event_data.get("rooms", [])
+            event_room = ""
+            if isinstance(event_rooms, list) and event_rooms and isinstance(event_rooms[0], dict):
+                event_room = event_rooms[0].get("name", "")
+            lesson_teachers = event_data.get("teachers", []) if lesson.get("type") == "event" else actual_lesson.get("teachers", [])
+            original_lesson = self._get_original_lesson_data(lesson, actual_lesson)
+            original_subject_data = (
+                original_lesson.get("subject") or lesson.get("originalSubject") or {}
+            )
+            original_room_data = (
+                original_lesson.get("room") or lesson.get("originalRoom") or {}
+            )
+            original_subject = self._get_named_value(original_subject_data)
+            original_room = self._get_named_value(original_room_data)
+            is_cancelled = lesson_type == "cancelledLesson"
+            display_subject = event_title or subject_data.get("name", "")
             
             processed = {
                 "id": actual_lesson.get("lessonId", lesson.get("id")),
@@ -314,45 +600,50 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
                 "class_hour_number": class_hour_num,
                 "start_time": class_hour.get("from"),
                 "end_time": class_hour.get("until"),
-                "subject": subject_data.get("name", ""),
-                "subject_name": subject_data.get("name", ""),
+                "subject": display_subject,
+                "subject_name": display_subject,
                 "subject_abbreviation": subject_data.get("abbreviation", ""),
-                "room": room_data.get("name", ""),
-                "teachers": actual_lesson.get("teachers", []) or [],
-                "is_substitution": lesson.get("type") == "substitution",
-                "type": lesson.get("type", "regularLesson"),
+                "room": event_room or room_data.get("name", ""),
+                "teachers": lesson_teachers or [],
+                "is_substitution": (
+                    not is_cancelled
+                    and (lesson_type == "substitution" or lesson.get("isSubstitution", False))
+                ),
+                "type": lesson_type,
                 "comment": lesson.get("comment", ""),
             }
+
+            if original_subject:
+                processed["original_subject"] = original_subject
+                processed["original_subject_abbreviation"] = self._get_abbreviation_value(
+                    original_subject_data
+                )
+
+            if original_room:
+                processed["original_room"] = original_room
+
+            original_teachers = original_lesson.get("teachers") or lesson.get("originalTeachers")
+            if not original_teachers and lesson.get("originalTeacher"):
+                original_teachers = [lesson["originalTeacher"]]
+            if original_teachers:
+                processed["original_teachers"] = original_teachers
+
+            original_comment = original_lesson.get("comment") or lesson.get("originalComment")
+            if original_comment:
+                processed["original_comment"] = original_comment
             
             # If class_hour_number or times are missing, calculate them
-            processed = self._enhance_lesson_with_calculated_times(processed)
+            processed = self._enhance_lesson_with_calculated_times(processed, class_hours)
             
             # Handle teacher information
             teachers = processed["teachers"]
             if teachers and isinstance(teachers, list):
                 # Extract teacher names and abbreviations
-                teacher_info = []
-                for teacher in teachers:
-                    if isinstance(teacher, dict):
-                        firstname = teacher.get("firstname", "")
-                        lastname = teacher.get("lastname", "")
-                        full_name = f"{firstname} {lastname}".strip()
-                        abbrev = teacher.get("abbreviation", "")
-                        teacher_info.append({
-                            "name": full_name,
-                            "firstname": firstname,
-                            "lastname": lastname,
-                            "abbreviation": abbrev
-                        })
+                teacher_info = self._format_teacher_info(teachers)
                 processed["teachers"] = teacher_info
                 
                 # Add primary teacher info for easy access
-                if teacher_info:
-                    primary_teacher = teacher_info[0]
-                    processed["teacher"] = primary_teacher["abbreviation"]  # Keep abbreviation as main teacher field
-                    processed["teacher_firstname"] = primary_teacher["firstname"]
-                    processed["teacher_lastname"] = primary_teacher["lastname"]
-                    processed["teacher_abbreviation"] = primary_teacher["abbreviation"]
+                self._set_primary_teacher_fields(processed)
             
             # Handle original teacher for substitutions
             if processed["is_substitution"] and lesson.get("originalTeacher"):
@@ -361,16 +652,80 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
             return processed
             
         except Exception as e:
-            _LOGGER.warning("Failed to process lesson: %s", e)
-            import traceback
-            _LOGGER.debug(traceback.format_exc())
+            _LOGGER.warning("Failed to process lesson (%s)", type(e).__name__)
             return None
+
+    def _format_teacher_info(self, teachers: Any) -> List[Dict[str, Any]]:
+        """Normalize teacher lists to the integration's attribute shape."""
+        teacher_info = []
+        if not isinstance(teachers, list):
+            return teacher_info
+
+        for teacher in teachers:
+            if isinstance(teacher, dict):
+                firstname = teacher.get("firstname", "")
+                lastname = teacher.get("lastname", "")
+                full_name = teacher.get("name") or f"{firstname} {lastname}".strip()
+                abbrev = teacher.get("abbreviation", "")
+                teacher_info.append({
+                    "name": full_name,
+                    "firstname": firstname,
+                    "lastname": lastname,
+                    "abbreviation": abbrev
+                })
+
+        return teacher_info
+
+    def _set_primary_teacher_fields(self, lesson: Dict[str, Any]) -> None:
+        """Set convenience fields from the first teacher."""
+        teachers = lesson.get("teachers", [])
+        if not teachers:
+            return
+
+        primary_teacher = teachers[0]
+        lesson["teacher"] = primary_teacher.get("abbreviation", "")
+        lesson["teacher_firstname"] = primary_teacher.get("firstname", "")
+        lesson["teacher_lastname"] = primary_teacher.get("lastname", "")
+        lesson["teacher_abbreviation"] = primary_teacher.get("abbreviation", "")
+
+    def _get_named_value(self, value: Any) -> str:
+        """Return the display name from API objects or plain strings."""
+        if isinstance(value, dict):
+            return value.get("name", "")
+        if isinstance(value, str):
+            return value
+        return ""
+
+    def _get_abbreviation_value(self, value: Any) -> str:
+        """Return the abbreviation from API objects."""
+        if isinstance(value, dict):
+            return value.get("abbreviation", "")
+        return ""
+
+    def _get_original_lesson_data(
+        self, lesson: Dict[str, Any], actual_lesson: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        """Extract original lesson details from known Schulmanager API shapes."""
+        original_lessons = lesson.get("originalLessons")
+        if isinstance(original_lessons, list) and original_lessons:
+            first_lesson = original_lessons[0]
+            if isinstance(first_lesson, dict):
+                return first_lesson
+
+        for key in ("originalLesson", "lesson"):
+            candidate = lesson.get(key)
+            if isinstance(candidate, dict) and candidate is not actual_lesson:
+                return candidate
+
+        return lesson
 
     def _get_next_lesson(self, lessons: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
         """Get the next upcoming lesson."""
-        now = datetime.now()
+        now = _now_local()
         
         for lesson in lessons:
+            if not is_active_lesson(lesson):
+                continue
             lesson_datetime = self._parse_lesson_datetime(lesson)
             if lesson_datetime and lesson_datetime > now:
                 return lesson
@@ -379,14 +734,14 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
 
     def _get_today_lessons(self, lessons: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         """Get today's lessons."""
-        today = datetime.now().date().isoformat()
+        today = _now_local().date().isoformat()
         
-        return [lesson for lesson in lessons if lesson["date"] == today]
+        return [lesson for lesson in lessons if lesson.get("date") == today]
 
     def _get_tomorrow_lessons(self, lessons: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         """Get tomorrow's lessons (literal next calendar day)."""
-        tomorrow = (datetime.now().date() + timedelta(days=1)).isoformat()
-        return [lesson for lesson in lessons if lesson["date"] == tomorrow]
+        tomorrow = (_now_local().date() + timedelta(days=1)).isoformat()
+        return [lesson for lesson in lessons if lesson.get("date") == tomorrow]
 
     def _parse_lesson_datetime(self, lesson: Dict[str, Any]) -> Optional[datetime]:
         """Parse lesson date and time into datetime object."""
@@ -401,41 +756,54 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
             return datetime.strptime(datetime_str, "%Y-%m-%d %H:%M:%S")
             
         except (ValueError, KeyError) as e:
-            _LOGGER.debug("Failed to parse lesson datetime: %s", e)
+            _LOGGER.debug("Failed to parse lesson datetime (%s)", type(e).__name__)
             return None
 
-    def get_student_data(self, student_id: int) -> Optional[Dict[str, Any]]:
-        """Get data for a specific student."""
+    def set_students(self, students: List[Dict[str, Any]]) -> None:
+        """Fix the students that setup resolved; withheld students are not re-added."""
+        self.students = list(students)
+        self._students_fixed = True
+
+    def student_school_matches(self, student_id: Any, institution_id: Any) -> bool:
+        """False when the published data of this ID belongs to another school."""
+        student_data = (self.data or {}).get("students", {}).get(student_id)
+        if student_data is None or institution_id is None:
+            return True
+        owner = (student_data.get("info") or {}).get("_institution_id")
+        return owner is None or owner == institution_id
+
+    def get_student_data(
+        self, student_id: int, institution_id: Any = None
+    ) -> Optional[Dict[str, Any]]:
+        """Get data for a specific student, only if it belongs to the given school."""
         if not self.data or "students" not in self.data:
             return None
-        
-        return self.data["students"].get(student_id)
+
+        student_data = self.data["students"].get(student_id)
+        if student_data is not None and institution_id is not None:
+            owner = (student_data.get("info") or {}).get("_institution_id")
+            if owner is not None and owner != institution_id:
+                return None
+        return student_data
 
     def get_all_students(self) -> List[Dict[str, Any]]:
         """Get all students."""
         return self.students
 
-    def _enhance_lesson_with_calculated_times(self, lesson: Dict[str, Any]) -> Dict[str, Any]:
-        """Enhance lesson with calculated times and hour numbers if missing."""
-        # If we already have complete data, return as-is
-        if (lesson.get("class_hour_number") and 
-            lesson.get("start_time") and 
-            lesson.get("end_time")):
-            return lesson
-            
-        # If class_hour_number is missing, leave it as None (like AGs, special events)
-        # These lessons will use their actual start_time and end_time directly
-        
-        # Only calculate times if we have a class_hour_number but missing times
-        if lesson.get("class_hour_number") and (not lesson.get("start_time") or not lesson.get("end_time")):
-            hour_number = lesson.get("class_hour_number")
-            start_time, end_time = self._calculate_times_for_hour(hour_number)
-            lesson["start_time"] = start_time
-            lesson["end_time"] = end_time
-            _LOGGER.debug(f"Calculated times {start_time}-{end_time} for hour {hour_number}")
-        
-        # For lessons without class_hour_number (AGs, etc.), keep original times from API
-            
+    def _enhance_lesson_with_calculated_times(
+        self, lesson: Dict[str, Any], class_hours: Optional[List[Dict[str, Any]]] = None
+    ) -> Dict[str, Any]:
+        """Fill in missing start/end times from the school's class hours.
+
+        Times the API gave explicitly are kept; only missing values are added.
+        Lessons without an hour number (AGs, special events) keep what the API gave.
+        """
+        hour_number = lesson.get("class_hour_number")
+        if hour_number and (not lesson.get("start_time") or not lesson.get("end_time")):
+            start_time, end_time = self._calculate_times_for_hour(hour_number, class_hours)
+            lesson["start_time"] = lesson.get("start_time") or start_time
+            lesson["end_time"] = lesson.get("end_time") or end_time
+
         return lesson
     
     def _get_lessons_for_date(self, date: str) -> List[Dict[str, Any]]:
@@ -451,8 +819,16 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
             
         return all_lessons
         
-    def _calculate_times_for_hour(self, hour_number) -> tuple[str, str]:
-        """Get start and end time for a given hour number from API class hours data."""
+    def _calculate_times_for_hour(
+        self, hour_number, class_hours: Optional[List[Dict[str, Any]]] = None
+    ) -> tuple[str, str]:
+        """Start and end time of an hour from the given school's class hours.
+
+        class_hours must be the grid of the school the lesson belongs to. It is
+        never taken from self.data, which still holds the previous refresh (empty
+        at startup) and, with several schools, the grid of whichever school came
+        last. Without a matching value the built-in table applies.
+        """
         try:
             # Convert hour_number to int if it's a string
             if isinstance(hour_number, str):
@@ -461,51 +837,29 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
                 hour_number = 1
         except (ValueError, TypeError):
             hour_number = 1
-        
-        # Use the class hours fetched for the schedule currently being processed.
-        for class_hour in self._current_class_hours:
-            if str(class_hour.get("number", "")) == str(hour_number):
-                start_time = class_hour.get("from", "08:00:00")
-                end_time = class_hour.get("until", "08:45:00")
-                return start_time, end_time
-        
-        # Fallback to default times if API data not available (should not happen)
-        default_times = {
-            "1": ("08:00:00", "08:45:00"),
-            "2": ("08:48:00", "09:33:00"),
-            "3": ("09:53:00", "10:38:00"),
-            "4": ("10:43:00", "11:28:00"),
-            "5": ("11:38:00", "12:23:00"),
-            "6": ("12:28:00", "13:13:00"),
-            "7": ("14:08:00", "14:53:00"),
-            "8": ("14:58:00", "15:43:00"),
-            "9": ("15:48:00", "16:33:00"),
-            "10": ("16:38:00", "17:23:00"),
-            "11": ("17:28:00", "18:13:00"),
-        }
-        return default_times.get(str(hour_number), ("08:00:00", "08:45:00"))
-        
-    def _assign_correct_hour_numbers(self, lessons: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-        """Ensure lessons have correct times based on their API-provided period numbers."""
+
+        return find_period_times(class_hours, hour_number)
+
+    def _assign_correct_hour_numbers(
+        self, lessons: List[Dict[str, Any]], class_hours: Optional[List[Dict[str, Any]]] = None
+    ) -> List[Dict[str, Any]]:
+        """Ensure lessons have times based on their API-provided period numbers."""
         # The API already provides correct class_hour_number in classHour.number
         # We should NOT reassign these numbers as they indicate the actual periods
-        # We just need to ensure times are correctly set from class hours data
-        
+        # We just need to ensure missing times are set from the school's class hours
+
         for lesson in lessons:
-            # Only update times if we have a valid class_hour_number from API
-            if lesson.get("class_hour_number") and not lesson.get("start_time"):
-                hour_number = lesson.get("class_hour_number")
-                start_time, end_time = self._calculate_times_for_hour(hour_number)
-                lesson["start_time"] = start_time
-                lesson["end_time"] = end_time
-        
+            self._enhance_lesson_with_calculated_times(lesson, class_hours)
+
         return lessons
 
     def _get_current_lesson(self, lessons: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
         """Get the currently active lesson."""
-        now = datetime.now()
+        now = _now_local()
         
         for lesson in lessons:
+            if not is_active_lesson(lesson):
+                continue
             lesson_start = self._parse_lesson_datetime(lesson)
             lesson_end = self._parse_lesson_end_datetime(lesson)
             
@@ -516,11 +870,11 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
 
     def _get_today_changes(self, lessons: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         """Get today's lessons that have changes (substitutions, cancellations)."""
-        today = datetime.now().date().isoformat()
+        today = _now_local().date().isoformat()
         changes = []
         
         for lesson in lessons:
-            if (lesson["date"] == today and 
+            if (lesson.get("date") == today and
                 (lesson.get("is_substitution") or 
                  lesson.get("type") in ["changedLesson", "cancelledLesson"])):
                 changes.append(lesson)
@@ -529,7 +883,7 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
 
     def _get_this_week_lessons(self, lessons: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         """Get all lessons for this week (Monday to Friday)."""
-        now = datetime.now()
+        now = _now_local()
         # Get Monday of this week
         monday = now - timedelta(days=now.weekday())
         friday = monday + timedelta(days=4)
@@ -539,14 +893,15 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
         
         week_lessons = []
         for lesson in lessons:
-            if monday_str <= lesson["date"] <= friday_str:
+            lesson_date = lesson.get("date", "")
+            if monday_str <= lesson_date <= friday_str:
                 week_lessons.append(lesson)
         
         return week_lessons
 
     def _get_next_week_lessons(self, lessons: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         """Get all lessons for next week (Monday to Friday)."""
-        now = datetime.now()
+        now = _now_local()
         # Get Monday of next week
         next_monday = now + timedelta(days=(7 - now.weekday()))
         next_friday = next_monday + timedelta(days=4)
@@ -556,32 +911,31 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
         
         week_lessons = []
         for lesson in lessons:
-            if monday_str <= lesson["date"] <= friday_str:
+            lesson_date = lesson.get("date", "")
+            if monday_str <= lesson_date <= friday_str:
                 week_lessons.append(lesson)
         
         return week_lessons
 
     def _get_next_school_day_lessons(self, lessons: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-        """Get lessons for the next school day (skipping weekends)."""
-        now = datetime.now()
-        current_date = now.date()
-        
-        # Find next school day (Monday-Friday)
-        for days_ahead in range(1, 8):  # Check up to 7 days ahead
-            check_date = current_date + timedelta(days=days_ahead)
-            # Skip weekends (Saturday=5, Sunday=6)
-            if check_date.weekday() < 5:
-                date_str = check_date.isoformat()
-                day_lessons = [lesson for lesson in lessons if lesson["date"] == date_str]
-                if day_lessons:  # Only return if there are actually lessons
-                    return day_lessons
-        
+        """Find the next day with an active lesson or event within seven days."""
+        today = _now_local().date()
+        for days_ahead in range(1, 8):
+            date_str = (today + timedelta(days=days_ahead)).isoformat()
+            day_lessons = [lesson for lesson in lessons if lesson.get("date") == date_str]
+            if any(is_active_lesson(lesson) for lesson in day_lessons):
+                return day_lessons
         return []
 
     def _detect_changes(self, student_id: int, current_schedule: List[Dict[str, Any]]) -> Dict[str, Any]:
         """Detect changes between previous and current schedule."""
         if student_id not in self.previous_data or "schedule" not in self.previous_data[student_id]:
-            return {"has_changes": False, "changes": []}
+            changes = self._detect_original_lesson_changes(current_schedule)
+            return {
+                "has_changes": len(changes) > 0,
+                "changes": changes,
+                "change_count": len(changes)
+            }
         
         previous_schedule = self.previous_data[student_id]["schedule"]
         changes = []
@@ -589,16 +943,31 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
         # Create lookup dictionaries for easier comparison
         previous_lookup = {}
         for lesson in previous_schedule:
-            key = f"{lesson['date']}_{lesson['class_hour_number']}"
+            if is_free_hour(lesson):
+                continue
+            key = f"{lesson.get('date', '')}_{lesson.get('class_hour_number', '')}"
             previous_lookup[key] = lesson
         
         current_lookup = {}
         for lesson in current_schedule:
-            key = f"{lesson['date']}_{lesson['class_hour_number']}"
+            if is_free_hour(lesson):
+                continue
+            key = f"{lesson.get('date', '')}_{lesson.get('class_hour_number', '')}"
             current_lookup[key] = lesson
         
         # Check for changes in existing lessons
         for key, current_lesson in current_lookup.items():
+            # Cancellations and school events are explicit schedule entries, not
+            # field edits to the original lesson. Their original values remain
+            # available on the schedule item and are rendered as such.
+            if current_lesson.get("type") in ("cancelledLesson", "event"):
+                continue
+
+            original_change = self._build_original_lesson_change(current_lesson)
+            if original_change:
+                changes.append(original_change)
+                continue
+
             if key in previous_lookup:
                 previous_lesson = previous_lookup[key]
                 change = self._compare_lessons(previous_lesson, current_lesson)
@@ -608,8 +977,8 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
                 # New lesson added
                 changes.append({
                     "type": "added",
-                    "date": current_lesson["date"],
-                    "class_hour": current_lesson["class_hour_number"],
+                    "date": current_lesson.get("date", ""),
+                    "class_hour": current_lesson.get("class_hour_number", ""),
                     "current": current_lesson,
                     "previous": None,
                     "description": f"New lesson added: {current_lesson.get('subject', 'Unknown')}"
@@ -620,8 +989,8 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
             if key not in current_lookup:
                 changes.append({
                     "type": "removed",
-                    "date": previous_lesson["date"],
-                    "class_hour": previous_lesson["class_hour_number"],
+                    "date": previous_lesson.get("date", ""),
+                    "class_hour": previous_lesson.get("class_hour_number", ""),
                     "current": None,
                     "previous": previous_lesson,
                     "description": f"Lesson removed: {previous_lesson.get('subject', 'Unknown')}"
@@ -632,6 +1001,68 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
             "changes": changes,
             "change_count": len(changes)
         }
+
+    def _detect_original_lesson_changes(
+        self, current_schedule: List[Dict[str, Any]]
+    ) -> List[Dict[str, Any]]:
+        """Detect API-provided changes when no previous poll is available."""
+        changes = []
+
+        for current_lesson in current_schedule:
+            change = self._build_original_lesson_change(current_lesson)
+            if change:
+                changes.append(change)
+
+        return changes
+
+    def _build_original_lesson_change(
+        self, current: Dict[str, Any]
+    ) -> Optional[Dict[str, Any]]:
+        """Build a synthetic previous lesson from API original_* values."""
+        if current.get("type") in ("cancelledLesson", "event"):
+            return None
+
+        if not self._has_original_lesson_values(current):
+            return None
+
+        previous = dict(current)
+
+        if "original_subject" in current:
+            previous["subject"] = current["original_subject"]
+            previous["subject_name"] = current["original_subject"]
+            previous["subject_abbreviation"] = current.get("original_subject_abbreviation", "")
+
+        if "original_room" in current:
+            previous["room"] = current["original_room"]
+
+        if "original_teachers" in current:
+            previous["teachers"] = self._format_teacher_info(current["original_teachers"])
+            self._set_primary_teacher_fields(previous)
+
+        if "original_comment" in current:
+            previous["comment"] = current["original_comment"]
+
+        change = self._compare_lessons(previous, current)
+        if change:
+            change["previous"] = previous
+            change["description"] = (
+                f"Changes in {current.get('subject', 'Unknown')}: "
+                f"{', '.join([c['display_name'] for c in change['field_changes']])}"
+            )
+
+        return change
+
+    def _has_original_lesson_values(self, lesson: Dict[str, Any]) -> bool:
+        """Return true when the API exposed any before-value for the lesson."""
+        return any(
+            lesson.get(key) is not None
+            for key in (
+                "original_subject",
+                "original_room",
+                "original_teachers",
+                "original_comment",
+            )
+        )
 
     def _compare_lessons(self, previous: Dict[str, Any], current: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         """Compare two lessons and return change information if different."""
@@ -676,8 +1107,8 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
         if changes_found:
             return {
                 "type": "modified",
-                "date": current["date"],
-                "class_hour": current["class_hour_number"],
+                "date": current.get("date", ""),
+                "class_hour": current.get("class_hour_number", ""),
                 "current": current,
                 "previous": previous,
                 "field_changes": changes_found,
@@ -699,15 +1130,14 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
             return datetime.strptime(datetime_str, "%Y-%m-%d %H:%M:%S")
             
         except (ValueError, KeyError) as e:
-            _LOGGER.debug("Failed to parse lesson end datetime: %s", e)
+            _LOGGER.debug("Failed to parse lesson end datetime (%s)", type(e).__name__)
             return None
 
     def _seed_seen_sets(self, data: Dict[str, Any]) -> None:
         """Seed seen sets with initial data to avoid firing events on first load."""
         for student_id, student_data in data.get("students", {}).items():
             # Seed homework
-            homework_data = student_data.get("homework", {}) or {}
-            homeworks = homework_data.get("homeworks", []) or []
+            homeworks = items_or_empty(student_data.get("homework"), "homeworks")
             for item in homeworks:
                 key = self._homework_key(student_id, item)
                 if key:
@@ -736,8 +1166,7 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
         
         # Homework events
         for student_id, student_data in data.get("students", {}).items():
-            homework_data = student_data.get("homework", {}) or {}
-            homeworks = homework_data.get("homeworks", []) or []
+            homeworks = items_or_empty(student_data.get("homework"), "homeworks")
             for item in homeworks:
                 key = self._homework_key(student_id, item)
                 if not key or key in self._seen_homework:
@@ -748,16 +1177,12 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
                     {
                         "student_id": student_id,
                         "student_name": student_names.get(student_id, ""),
-                        "subject": item.get("subject", ""),
-                        "homework": item.get("homework") or item.get("description", ""),
+                        "subject": homework_subject(item),
+                        "homework": homework_text(item),
                         "date": item.get("date", ""),
                     },
                 )
-                _LOGGER.debug(
-                    "Fired schulmanager_homework_new event for student %s: %s",
-                    student_id,
-                    item.get("subject", ""),
-                )
+                _LOGGER.debug("Fired schulmanager_homework_new event")
         
         # Grade events
         for student_id, student_data in data.get("students", {}).items():
@@ -786,18 +1211,13 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
                         "grade": g.get("value", ""),
                     },
                 )
-                _LOGGER.debug(
-                    "Fired schulmanager_grade_new event for student %s: %s - %s",
-                    student_id,
-                    subject_name,
-                    g.get("value", ""),
-                )
+                _LOGGER.debug("Fired schulmanager_grade_new event")
 
     def _homework_key(self, student_id: int, item: Dict[str, Any]) -> Optional[str]:
         """Generate unique key for homework item."""
         date = str(item.get("date") or "").strip()
-        subject = str(item.get("subject") or "").strip()
-        homework = str(item.get("homework") or item.get("description") or "").strip()
+        subject = homework_subject(item).strip()
+        homework = homework_text(item).strip()
         if not date or not (subject or homework):
             return None
         return f"{student_id}_{date}_{subject}_{homework}"

@@ -14,21 +14,15 @@
         "description": "Konfigurieren Sie Ihre Schulmanager Online Integration.\n\nGefundene Schüler: {students}",
         "data": {
           "lookahead_weeks": "Wochen im Voraus (1-4)",
-          "include_homework": "Hausaufgaben-Kalender einbeziehen",
+          "include_homework": "Hausaufgaben einbeziehen",
           "include_exams": "Klassenarbeiten/Tests einbeziehen",
+          "include_letters": "Briefe/Nachrichten einbeziehen",
           "include_grades": "Noten einbeziehen (experimentell)"
         }
       },
       "reauth_confirm": {
-        "title": "Neues Passwort",
-        "description": "Geben Sie das aktuelle Schulmanager-Online-Passwort für {email} ein. Entitäten und Einstellungen bleiben erhalten.",
-        "data": {
-          "password": "Passwort"
-        }
-      },
-      "reconfigure": {
-        "title": "Neues Passwort",
-        "description": "Geben Sie das aktuelle Schulmanager-Online-Passwort für {email} ein. Entitäten und Einstellungen bleiben erhalten.",
+        "title": "Schulmanager Online erneut anmelden",
+        "description": "Schulmanager Online hat das gespeicherte Passwort für {email} abgelehnt. Gib das aktuelle Passwort ein.",
         "data": {
           "password": "Passwort"
         }
@@ -38,13 +32,11 @@
       "cannot_connect": "Verbindung zu Schulmanager Online fehlgeschlagen",
       "invalid_auth": "Ungültige E-Mail oder Passwort",
       "no_students": "Keine Schüler für dieses Konto gefunden",
-      "unknown": "Unerwarteter Fehler aufgetreten",
-      "two_factor": "Dieses Konto nutzt die Zwei-Faktor-Anmeldung, die noch nicht unterstützt wird"
+      "unknown": "Unerwarteter Fehler aufgetreten"
     },
     "abort": {
       "already_configured": "Konto ist bereits konfiguriert",
-      "reauth_successful": "Das Passwort wurde aktualisiert",
-      "reconfigure_successful": "Das Passwort wurde aktualisiert"
+      "reauth_successful": "Passwort erfolgreich aktualisiert"
     }
   },
   "options": {
@@ -54,7 +46,7 @@
         "description": "Aktualisieren Sie Ihre Integrationseinstellungen",
         "data": {
           "lookahead_weeks": "Wochen im Voraus (1-4)",
-          "include_homework": "Hausaufgaben-Kalender einbeziehen",
+          "include_homework": "Hausaufgaben einbeziehen",
           "include_exams": "Klassenarbeiten/Tests einbeziehen",
           "include_letters": "Briefe/Nachrichten einbeziehen",
           "include_grades": "Noten einbeziehen (experimentell)",

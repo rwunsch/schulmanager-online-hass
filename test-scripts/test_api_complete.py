@@ -5,7 +5,6 @@ Demonstriert den kompletten Login-Flow und strukturierte Datenausgabe
 """
 
 import asyncio
-import json
 import sys
 from datetime import datetime, timedelta
 from typing import Dict, Any, List
@@ -129,18 +128,15 @@ async def comprehensive_api_test():
             # Schritt 1: Salt abrufen
             print("🧂 Salt abrufen...")
             salt = await api._get_salt()
-            print(f"✅ Salt erhalten: {salt[:20]}...")
             
             # Schritt 2: Hash generieren
             print("🔐 Passwort-Hash generieren...")
             salted_hash = api._generate_salted_hash(password, salt)
-            print(f"✅ Hash generiert: {salted_hash[:30]}...")
             
             # Schritt 3: Login
             print("🚪 Login durchführen...")
             await api._login(salted_hash)
             print(f"✅ Login erfolgreich!")
-            print(f"🎫 Token: {api.token[:50]}..." if api.token else "❌ Kein Token")
             print(f"⏰ Token läuft ab: {api.token_expires}")
             
             print_separator("2️⃣  SCHÜLER-DATEN ABRUFEN", "-")
@@ -299,32 +295,6 @@ async def comprehensive_api_test():
                 except Exception as e:
                     print(f"⚠️  Noten nicht verfügbar: {e}")
                 
-                print_separator("💾 JSON-EXPORT", "-")
-                
-                # Strukturierte Daten als JSON exportieren
-                export_data = {
-                    'student': {
-                        'id': student_id,
-                        'name': student_name,
-                        'class': test_student.get('className', ''),
-                    },
-                    'period': {
-                        'start': start_date.isoformat(),
-                        'end': end_date.isoformat(),
-                    },
-                    'analysis': analysis,
-                    'schedule': lessons,
-                    'export_timestamp': datetime.now().isoformat(),
-                }
-                
-                # JSON in Datei speichern
-                filename = f"schulmanager_export_{student_name.replace(' ', '_')}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.json"
-                with open(filename, 'w', encoding='utf-8') as f:
-                    json.dump(export_data, f, indent=2, ensure_ascii=False, default=str)
-                
-                print(f"💾 Daten exportiert nach: {filename}")
-                print(f"📊 Dateigröße: {len(json.dumps(export_data, default=str))} Zeichen")
-            
             print_separator("🎉 TEST ERFOLGREICH ABGESCHLOSSEN", "=")
             print(f"✅ Alle API-Funktionen getestet")
             print(f"📊 Daten für {len(students)} Schüler verfügbar")

@@ -14,7 +14,7 @@
         "description": "Configure your Schulmanager Online integration.\n\nStudents found: {students}",
         "data": {
           "lookahead_weeks": "Weeks to look ahead (1-4)",
-          "include_homework": "Include homework calendar",
+          "include_homework": "Include homework",
           "include_exams": "Include exams/tests",
           "include_letters": "Include letters/messages",
           "include_grades": "Include grades (experimental)"
@@ -28,15 +28,8 @@
         }
       },
       "reauth_confirm": {
-        "title": "New password",
-        "description": "Enter the current Schulmanager Online password for {email}. Your entities and settings are kept.",
-        "data": {
-          "password": "Password"
-        }
-      },
-      "reconfigure": {
-        "title": "New password",
-        "description": "Enter the current Schulmanager Online password for {email}. Your entities and settings are kept.",
+        "title": "Reauthenticate Schulmanager Online",
+        "description": "Schulmanager Online rejected the saved password for {email}. Enter the current password to continue.",
         "data": {
           "password": "Password"
         }
@@ -50,14 +43,12 @@
       "invalid_response": "Received invalid response from server",
       "invalid_selection": "Invalid school selection",
       "no_schools": "No schools available for selection",
-      "unknown": "Unexpected error occurred - check logs for details",
-      "two_factor": "This account uses two-factor login, which is not supported yet"
+      "unknown": "Unexpected error occurred - check logs for details"
     },
     "abort": {
       "already_configured": "Account is already configured",
       "no_schools": "No schools available for this account",
-      "reauth_successful": "The password was updated",
-      "reconfigure_successful": "The password was updated"
+      "reauth_successful": "Password updated successfully"
     }
   },
   "options": {
@@ -67,7 +58,7 @@
         "description": "Update your integration settings",
         "data": {
           "lookahead_weeks": "Weeks to look ahead (1-4)",
-          "include_homework": "Include homework calendar",
+          "include_homework": "Include homework",
           "include_exams": "Include exams/tests",
           "include_letters": "Include letters/messages",
           "include_grades": "Include grades (experimental)"

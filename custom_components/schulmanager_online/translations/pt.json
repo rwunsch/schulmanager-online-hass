@@ -14,7 +14,7 @@
         "description": "Configure sua integração Schulmanager Online.\n\nEstudantes encontrados: {students}",
         "data": {
           "lookahead_weeks": "Semanas à frente (1-4)",
-          "include_homework": "Incluir calendário de lições de casa",
+          "include_homework": "Incluir lições de casa",
           "include_exams": "Incluir exames/testes",
           "include_letters": "Incluir cartas/mensagens",
           "include_grades": "Incluir notas (experimental)",
@@ -23,15 +23,8 @@
         }
       },
       "reauth_confirm": {
-        "title": "New password",
-        "description": "Enter the current Schulmanager Online password for {email}. Your entities and settings are kept.",
-        "data": {
-          "password": "Senha"
-        }
-      },
-      "reconfigure": {
-        "title": "New password",
-        "description": "Enter the current Schulmanager Online password for {email}. Your entities and settings are kept.",
+        "title": "Autenticar novamente o Schulmanager Online",
+        "description": "O Schulmanager Online rejeitou a senha salva para {email}. Digite a senha atual para continuar.",
         "data": {
           "password": "Senha"
         }
@@ -41,13 +34,11 @@
       "cannot_connect": "Falha ao conectar com Schulmanager Online",
       "invalid_auth": "E-mail ou senha inválidos",
       "no_students": "Nenhum estudante encontrado para esta conta",
-      "unknown": "Erro inesperado ocorreu",
-      "two_factor": "This account uses two-factor login, which is not supported yet"
+      "unknown": "Erro inesperado ocorreu"
     },
     "abort": {
       "already_configured": "Conta já está configurada",
-      "reauth_successful": "The password was updated",
-      "reconfigure_successful": "The password was updated"
+      "reauth_successful": "Senha atualizada com sucesso"
     }
   },
   "options": {
@@ -57,7 +48,7 @@
         "description": "Atualizar configurações de integração",
         "data": {
           "lookahead_weeks": "Semanas à frente (1-4)",
-          "include_homework": "Incluir calendário de lições de casa",
+          "include_homework": "Incluir lições de casa",
           "include_exams": "Incluir exames/testes",
           "include_letters": "Incluir cartas/mensagens",
           "include_grades": "Incluir notas (experimental)",
@@ -66,7 +57,8 @@
         }
       }
     }
-  },
+  }
+  ,
   "services": {
     "clear_cache": {
       "name": "Limpar cache de autenticação",

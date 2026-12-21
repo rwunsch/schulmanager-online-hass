@@ -14,7 +14,7 @@
         "description": "Configura la tua integrazione Schulmanager Online.\n\nStudenti trovati: {students}",
         "data": {
           "lookahead_weeks": "Settimane in anticipo (1-4)",
-          "include_homework": "Includi calendario compiti",
+          "include_homework": "Includi compiti",
           "include_exams": "Includi esami/test",
           "include_letters": "Includi lettere/messaggi",
           "include_grades": "Includi voti (sperimentale)",
@@ -23,15 +23,8 @@
         }
       },
       "reauth_confirm": {
-        "title": "New password",
-        "description": "Enter the current Schulmanager Online password for {email}. Your entities and settings are kept.",
-        "data": {
-          "password": "Password"
-        }
-      },
-      "reconfigure": {
-        "title": "New password",
-        "description": "Enter the current Schulmanager Online password for {email}. Your entities and settings are kept.",
+        "title": "Autentica di nuovo Schulmanager Online",
+        "description": "Schulmanager Online ha rifiutato la password salvata per {email}. Inserisci la password attuale per continuare.",
         "data": {
           "password": "Password"
         }
@@ -41,13 +34,11 @@
       "cannot_connect": "Impossibile connettersi a Schulmanager Online",
       "invalid_auth": "Email o password non validi",
       "no_students": "Nessuno studente trovato per questo account",
-      "unknown": "Errore imprevisto",
-      "two_factor": "This account uses two-factor login, which is not supported yet"
+      "unknown": "Errore imprevisto"
     },
     "abort": {
       "already_configured": "Account già configurato",
-      "reauth_successful": "The password was updated",
-      "reconfigure_successful": "The password was updated"
+      "reauth_successful": "Password aggiornata correttamente"
     }
   },
   "options": {
@@ -57,7 +48,7 @@
         "description": "Aggiorna impostazioni integrazione",
         "data": {
           "lookahead_weeks": "Settimane in anticipo (1-4)",
-          "include_homework": "Includi calendario compiti",
+          "include_homework": "Includi compiti",
           "include_exams": "Includi esami/test",
           "include_letters": "Includi lettere/messaggi",
           "include_grades": "Includi voti (sperimentale)",
@@ -66,7 +57,8 @@
         }
       }
     }
-  },
+  }
+  ,
   "services": {
     "clear_cache": {
       "name": "Svuota cache di autenticazione",

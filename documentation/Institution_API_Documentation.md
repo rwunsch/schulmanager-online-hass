@@ -14,7 +14,7 @@ The Institution API provides access to detailed information about schools/instit
 
 ### The Problem
 When logging in with a single-school account, the login response only returns:
-- `institutionId`: The numeric ID (e.g., 13309)
+- `institutionId`: The numeric ID (e.g., 10001)
 - **NO** institution name, address, or other details
 
 For multi-school accounts, the school name is available in the `multipleAccounts[].label` field, but single-school accounts don't receive this data structure.
@@ -79,13 +79,13 @@ Content-Type: application/json
       "id": 1,
       "status": 200,
       "data": {
-        "id": 13309,
-        "name": "Moritz-Fontaine-Gesamtschule Rheda-Wiedenbrück",
-        "street": "Fürst-Bentheim-Straße 55",
-        "zipcode": "33378",
-        "city": "Rheda-Wiedenbrück",
-        "website": "www.mfg.nrw",
-        "email": "sekretariat@gesamtschule-rh-wd.de",
+        "id": 10001,
+        "name": "Muster-Gesamtschule Musterstadt",
+        "street": "Musterstraße 1",
+        "zipcode": "12345",
+        "city": "Musterstadt",
+        "website": "www.example.com",
+        "email": "sekretariat@example.com",
         "phone": "09876 / 54321 - 0",
         "fax": "09876 / 54321 - 10",
         "region": "DE-NW",
@@ -101,13 +101,13 @@ Content-Type: application/json
 
 | Field | Type | Description | Example |
 |-------|------|-------------|---------|
-| `id` | `integer` | Institution ID | `13309` |
-| `name` | `string` | Full official name of the institution | `"Moritz-Fontaine-Gesamtschule Rheda-Wiedenbrück"` |
-| `street` | `string` | Street address | `"Fürst-Bentheim-Straße 55"` |
-| `zipcode` | `string` | Postal code | `"33378"` |
-| `city` | `string` | City name | `"Rheda-Wiedenbrück"` |
-| `website` | `string` | School website URL | `"www.mfg.nrw"` |
-| `email` | `string` | School contact email | `"sekretariat@gesamtschule-rh-wd.de"` |
+| `id` | `integer` | Institution ID | `10001` |
+| `name` | `string` | Full official name of the institution | `"Muster-Gesamtschule Musterstadt"` |
+| `street` | `string` | Street address | `"Musterstraße 1"` |
+| `zipcode` | `string` | Postal code | `"12345"` |
+| `city` | `string` | City name | `"Musterstadt"` |
+| `website` | `string` | School website URL | `"www.example.com"` |
+| `email` | `string` | School contact email | `"sekretariat@example.com"` |
 | `phone` | `string` | Phone number | `"09876 / 54321 - 0"` |
 | `fax` | `string` | Fax number | `"09876 / 54321 - 10"` |
 | `region` | `string` | German state code (ISO 3166-2:DE) | `"DE-NW"` (Nordrhein-Westfalen) |
@@ -254,12 +254,12 @@ curl -X POST https://login.schulmanager-online.de/api/calls \
 ## 🔄 Integration Use Cases
 
 ### Use Case 1: Single-School Account Setup
-**Problem:** Login returns `institutionId: 13309` but no school name.
+**Problem:** Login returns `institutionId: 10001` but no school name.
 
 **Solution:**
 1. Authenticate and get JWT token
 2. Call `main/get-institution` endpoint
-3. Extract `name` field: `"Moritz-Fontaine-Gesamtschule Rheda-Wiedenbrück"`
+3. Extract `name` field: `"Muster-Gesamtschule Musterstadt"`
 4. Store with student data for display
 
 ### Use Case 2: Multi-School Account Enhancement
@@ -322,7 +322,7 @@ A standalone test script is available to verify the endpoint:
 
 ```bash
 cd test-scripts
-python3 test_institution_api.py
+python3 live_institution_api.py --live   # live login, prompts for your own credentials
 ```
 
 This script:
@@ -449,7 +449,7 @@ institution = await api.get_institution()
 **Testing the endpoint?**
 ```bash
 cd test-scripts
-python3 test_institution_api.py
+python3 live_institution_api.py --live   # live login, prompts for your own credentials
 ```
 
 ---

@@ -14,7 +14,7 @@
         "description": "Configureer uw Schulmanager Online integratie.\n\nGevonden studenten: {students}",
         "data": {
           "lookahead_weeks": "Weken vooruit (1-4)",
-          "include_homework": "Huiswerk kalender opnemen",
+          "include_homework": "Huiswerk opnemen",
           "include_exams": "Toetsen/examens opnemen",
           "include_letters": "Brieven/berichten opnemen",
           "include_grades": "Cijfers opnemen (experimenteel)",
@@ -23,15 +23,8 @@
         }
       },
       "reauth_confirm": {
-        "title": "New password",
-        "description": "Enter the current Schulmanager Online password for {email}. Your entities and settings are kept.",
-        "data": {
-          "password": "Wachtwoord"
-        }
-      },
-      "reconfigure": {
-        "title": "New password",
-        "description": "Enter the current Schulmanager Online password for {email}. Your entities and settings are kept.",
+        "title": "Opnieuw aanmelden bij Schulmanager Online",
+        "description": "Schulmanager Online heeft het opgeslagen wachtwoord voor {email} geweigerd. Voer het huidige wachtwoord in om door te gaan.",
         "data": {
           "password": "Wachtwoord"
         }
@@ -41,13 +34,11 @@
       "cannot_connect": "Kan geen verbinding maken met Schulmanager Online",
       "invalid_auth": "Ongeldig e-mail of wachtwoord",
       "no_students": "Geen studenten gevonden voor dit account",
-      "unknown": "Onverwachte fout opgetreden",
-      "two_factor": "This account uses two-factor login, which is not supported yet"
+      "unknown": "Onverwachte fout opgetreden"
     },
     "abort": {
       "already_configured": "Account is al geconfigureerd",
-      "reauth_successful": "The password was updated",
-      "reconfigure_successful": "The password was updated"
+      "reauth_successful": "Wachtwoord succesvol bijgewerkt"
     }
   },
   "options": {
@@ -57,7 +48,7 @@
         "description": "Integratie instellingen bijwerken",
         "data": {
           "lookahead_weeks": "Weken vooruit (1-4)",
-          "include_homework": "Huiswerk kalender opnemen",
+          "include_homework": "Huiswerk opnemen",
           "include_exams": "Toetsen/examens opnemen",
           "include_letters": "Brieven/berichten opnemen",
           "include_grades": "Cijfers opnemen (experimenteel)",
@@ -66,7 +57,8 @@
         }
       }
     }
-  },
+  }
+  ,
   "services": {
     "clear_cache": {
       "name": "Authenticatiecache wissen",

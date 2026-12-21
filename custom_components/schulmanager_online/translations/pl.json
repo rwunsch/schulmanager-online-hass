@@ -14,7 +14,7 @@
         "description": "Skonfiguruj integrację Schulmanager Online.\n\nZnalezieni uczniowie: {students}",
         "data": {
           "lookahead_weeks": "Tygodnie do przodu (1-4)",
-          "include_homework": "Uwzględnij kalendarz zadań domowych",
+          "include_homework": "Uwzględnij zadania domowe",
           "include_exams": "Uwzględnij egzaminy/testy",
           "include_letters": "Uwzględnij listy/wiadomości",
           "include_grades": "Uwzględnij oceny (eksperymentalne)",
@@ -23,15 +23,8 @@
         }
       },
       "reauth_confirm": {
-        "title": "New password",
-        "description": "Enter the current Schulmanager Online password for {email}. Your entities and settings are kept.",
-        "data": {
-          "password": "Hasło"
-        }
-      },
-      "reconfigure": {
-        "title": "New password",
-        "description": "Enter the current Schulmanager Online password for {email}. Your entities and settings are kept.",
+        "title": "Ponowne uwierzytelnienie Schulmanager Online",
+        "description": "Schulmanager Online odrzucił zapisane hasło dla {email}. Wprowadź aktualne hasło, aby kontynuować.",
         "data": {
           "password": "Hasło"
         }
@@ -41,13 +34,11 @@
       "cannot_connect": "Nie można połączyć się z Schulmanager Online",
       "invalid_auth": "Nieprawidłowy e-mail lub hasło",
       "no_students": "Nie znaleziono uczniów dla tego konta",
-      "unknown": "Wystąpił nieoczekiwany błąd",
-      "two_factor": "This account uses two-factor login, which is not supported yet"
+      "unknown": "Wystąpił nieoczekiwany błąd"
     },
     "abort": {
       "already_configured": "Konto jest już skonfigurowane",
-      "reauth_successful": "The password was updated",
-      "reconfigure_successful": "The password was updated"
+      "reauth_successful": "Hasło zostało pomyślnie zaktualizowane"
     }
   },
   "options": {
@@ -57,7 +48,7 @@
         "description": "Zaktualizuj ustawienia integracji",
         "data": {
           "lookahead_weeks": "Tygodnie do przodu (1-4)",
-          "include_homework": "Uwzględnij kalendarz zadań domowych",
+          "include_homework": "Uwzględnij zadania domowe",
           "include_exams": "Uwzględnij egzaminy/testy",
           "include_letters": "Uwzględnij listy/wiadomości",
           "include_grades": "Uwzględnij oceny (eksperymentalne)",
@@ -66,7 +57,8 @@
         }
       }
     }
-  },
+  }
+  ,
   "services": {
     "clear_cache": {
       "name": "Wyczyść pamięć uwierzytelniania",
