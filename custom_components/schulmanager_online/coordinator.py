@@ -6,10 +6,12 @@ from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional
 
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .api import SchulmanagerAPI, SchulmanagerAPIError, SchulmanagerModuleUnavailableError
 from .const import (
+    CONF_LOOKAHEAD_WEEKS,
     DEFAULT_LOOKAHEAD_WEEKS,
     DOMAIN,
     MODULE_EXAMS,
@@ -84,6 +86,10 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
 
     async def _async_update_data(self) -> Dict[str, Any]:
         """Update data via library."""
+        # Allow one new login attempt per school in every refresh
+        for api in self.api_instances.values():
+            api.auth_failed = False
+
         try:
             # Get students if not already cached
             if not self.students:
@@ -103,7 +109,7 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
                 self.students = all_students
             
             # Get options
-            weeks_ahead = self.options.get("weeks_ahead", DEFAULT_LOOKAHEAD_WEEKS)
+            weeks_ahead = self.options.get(CONF_LOOKAHEAD_WEEKS, DEFAULT_LOOKAHEAD_WEEKS)
             include_homework = self.options.get("include_homework", True)
             include_grades = self.options.get("include_grades", False)
             include_exams = self.options.get("include_exams", True)
@@ -242,6 +248,9 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
                 data["letters"] = {"data": all_letters}
                 _LOGGER.debug("Retrieved %d letters across all schools", len(all_letters))
 
+            if self.api_instances and all(api.auth_failed for api in self.api_instances.values()):
+                raise ConfigEntryAuthFailed("Schulmanager rejected the login")
+
             # Detect new homework/grades after the first successful refresh only
             try:
                 if self._initial_refresh_done:
@@ -255,6 +264,8 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
 
             return data
 
+        except ConfigEntryAuthFailed:
+            raise
         except Exception as e:
             _LOGGER.error("Error communicating with API: %s", e)
             raise UpdateFailed(f"Error communicating with API: {e}") from e
@@ -270,7 +281,7 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
                 processed_lessons.append(processed_lesson)
         
         # Sort by date and time
-        processed_lessons.sort(key=lambda x: (x.get("date", ""), x.get("start_time", "")))
+        processed_lessons.sort(key=lambda x: (x.get("date") or "", x.get("start_time") or ""))
         
         # Post-process to assign correct hour numbers by date
         processed_lessons = self._assign_correct_hour_numbers(processed_lessons)

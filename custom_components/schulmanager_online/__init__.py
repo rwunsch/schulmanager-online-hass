@@ -7,6 +7,7 @@ from typing import Any, Dict
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers.device_registry import (
     DeviceEntryType,
     async_get as async_get_device_registry,
@@ -14,7 +15,7 @@ from homeassistant.helpers.device_registry import (
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
-from .api import SchulmanagerAPI
+from .api import SchulmanagerAPI, SchulmanagerAuthError
 from .const import CONF_EMAIL, CONF_PASSWORD, DOMAIN
 from .coordinator import SchulmanagerDataUpdateCoordinator
 
@@ -51,6 +52,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # Create API instances and collect students
     api_instances = {}
     all_students = []
+    rejected_schools = 0
     
     try:
         if schools:
@@ -70,7 +72,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                     
                     # Create API instance for this school
                     school_api = SchulmanagerAPI(email, password, session)
-                    await school_api.authenticate(institution_id=school_id)
+                    if school.get("user_id") is not None:
+                        await school_api.authenticate(user_id=school["user_id"])
+                    else:
+                        await school_api.authenticate(institution_id=school_id)
                     
                     # Get students from this school
                     school_students = await school_api.get_students()
@@ -121,14 +126,19 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                     
                     _LOGGER.info("Found %d students in %s", len(school_students), school_name)
                     
+                except SchulmanagerAuthError as e:
+                    rejected_schools += 1
+                    _LOGGER.error("Login rejected for school %s: %s", school_name, e)
+                    continue
                 except Exception as e:
                     _LOGGER.error("Failed to setup school %s (ID: %d): %s", school_name, school_id, e)
                     # Continue with other schools even if one fails
                     continue
             
             if not all_students:
-                _LOGGER.error("No students found across any schools for account %s", email)
-                return False
+                if rejected_schools:
+                    raise ConfigEntryAuthFailed("Schulmanager rejected the login")
+                raise ConfigEntryNotReady("No students could be loaded from any school")
                 
             _LOGGER.info("Total students found across all schools: %d", len(all_students))
             
@@ -142,8 +152,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             students = await api.get_students()
             
             if not students:
-                _LOGGER.error("No students found for account %s", email)
-                return False
+                raise ConfigEntryNotReady("No students found for this account")
             
             # Add institution info if available
             if api.institution_id:
@@ -211,9 +220,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             all_students = students
             _LOGGER.info("Found %d students for account %s", len(students), email)
         
+    except (ConfigEntryAuthFailed, ConfigEntryNotReady):
+        raise
+    except SchulmanagerAuthError as e:
+        raise ConfigEntryAuthFailed("Schulmanager rejected the login") from e
     except Exception as e:
-        _LOGGER.error("Failed to authenticate or get students: %s", e)
-        return False
+        raise ConfigEntryNotReady(f"Schulmanager is not available: {e}") from e
     
     # Create coordinator with API instances
     coordinator = SchulmanagerDataUpdateCoordinator(hass, api_instances, entry.options)
@@ -242,7 +254,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             model="Portal",
             entry_type=DeviceEntryType.SERVICE,
         )
-        for student in students:
+        for student in all_students:
             sid = student.get("id")
             sname = f"{student.get('firstname', '')} {student.get('lastname', '')}".strip() or "Student"
 

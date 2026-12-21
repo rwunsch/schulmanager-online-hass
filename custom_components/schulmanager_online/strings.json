@@ -26,6 +26,20 @@
         "data": {
           "institution_id": "School"
         }
+      },
+      "reauth_confirm": {
+        "title": "New password",
+        "description": "Enter the current Schulmanager Online password for {email}. Your entities and settings are kept.",
+        "data": {
+          "password": "Password"
+        }
+      },
+      "reconfigure": {
+        "title": "New password",
+        "description": "Enter the current Schulmanager Online password for {email}. Your entities and settings are kept.",
+        "data": {
+          "password": "Password"
+        }
       }
     },
     "error": {
@@ -36,11 +50,14 @@
       "invalid_response": "Received invalid response from server",
       "invalid_selection": "Invalid school selection",
       "no_schools": "No schools available for selection",
-      "unknown": "Unexpected error occurred - check logs for details"
+      "unknown": "Unexpected error occurred - check logs for details",
+      "two_factor": "This account uses two-factor login, which is not supported yet"
     },
     "abort": {
       "already_configured": "Account is already configured",
-      "no_schools": "No schools available for this account"
+      "no_schools": "No schools available for this account",
+      "reauth_successful": "The password was updated",
+      "reconfigure_successful": "The password was updated"
     }
   },
   "options": {
@@ -57,8 +74,7 @@
         }
       }
     }
-  }
-  ,
+  },
   "services": {
     "clear_cache": {
       "name": "Clear authentication cache",

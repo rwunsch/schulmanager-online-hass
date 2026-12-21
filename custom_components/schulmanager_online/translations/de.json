@@ -18,16 +18,33 @@
           "include_exams": "Klassenarbeiten/Tests einbeziehen",
           "include_grades": "Noten einbeziehen (experimentell)"
         }
+      },
+      "reauth_confirm": {
+        "title": "Neues Passwort",
+        "description": "Geben Sie das aktuelle Schulmanager-Online-Passwort für {email} ein. Entitäten und Einstellungen bleiben erhalten.",
+        "data": {
+          "password": "Passwort"
+        }
+      },
+      "reconfigure": {
+        "title": "Neues Passwort",
+        "description": "Geben Sie das aktuelle Schulmanager-Online-Passwort für {email} ein. Entitäten und Einstellungen bleiben erhalten.",
+        "data": {
+          "password": "Passwort"
+        }
       }
     },
     "error": {
       "cannot_connect": "Verbindung zu Schulmanager Online fehlgeschlagen",
       "invalid_auth": "Ungültige E-Mail oder Passwort",
       "no_students": "Keine Schüler für dieses Konto gefunden",
-      "unknown": "Unerwarteter Fehler aufgetreten"
+      "unknown": "Unerwarteter Fehler aufgetreten",
+      "two_factor": "Dieses Konto nutzt die Zwei-Faktor-Anmeldung, die noch nicht unterstützt wird"
     },
     "abort": {
-      "already_configured": "Konto ist bereits konfiguriert"
+      "already_configured": "Konto ist bereits konfiguriert",
+      "reauth_successful": "Das Passwort wurde aktualisiert",
+      "reconfigure_successful": "Das Passwort wurde aktualisiert"
     }
   },
   "options": {
@@ -46,8 +63,7 @@
         }
       }
     }
-  }
-  ,
+  },
   "services": {
     "clear_cache": {
       "name": "Authentifizierungs-Cache leeren",
