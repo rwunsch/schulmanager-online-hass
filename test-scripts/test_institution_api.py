@@ -11,12 +11,14 @@ import asyncio
 import aiohttp
 import hashlib
 import json
+from pathlib import Path
 import base64
 from typing import Dict, Any
 
 
-EMAIL = "wunsch@gmx.de"
-PASSWORD = "Gjns26twr+9_R@Y"
+# Credentials come from test-scripts/.credentials (gitignored): line 1 email, line 2 password
+EMAIL, PASSWORD = (Path(__file__).parent / ".credentials").read_text(encoding="utf-8").split("\n")[:2]
+EMAIL, PASSWORD = EMAIL.strip(), PASSWORD.strip()
 
 SALT_URL = "https://login.schulmanager-online.de/api/get-salt"
 LOGIN_URL = "https://login.schulmanager-online.de/api/login"

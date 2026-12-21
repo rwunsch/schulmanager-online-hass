@@ -470,7 +470,7 @@ title = f"Schulmanager ({school_label} - {len(students)} students)"
 ## Test Recommendations
 
 ### Test Case 1: Single School, Multiple Students ✅
-**Status:** Already working (confirmed with wunsch@gmx.de)
+**Status:** Already working (confirmed with parent@example.com)
 
 ### Test Case 2: Multi-School Account Initial Setup
 **Need to test:**

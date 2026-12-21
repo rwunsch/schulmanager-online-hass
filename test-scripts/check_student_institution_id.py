@@ -4,14 +4,16 @@
 import asyncio
 import hashlib
 import json
+from pathlib import Path
 import aiohttp
 
 API_BASE_URL = "https://login.schulmanager-online.de"
 SALT_URL = f"{API_BASE_URL}/api/get-salt"
 LOGIN_URL = f"{API_BASE_URL}/api/login"
 
-EMAIL = "wunsch@gmx.de"
-PASSWORD = "Gjns26twr+9_R@Y"
+# Credentials come from test-scripts/.credentials (gitignored): line 1 email, line 2 password
+EMAIL, PASSWORD = (Path(__file__).parent / ".credentials").read_text(encoding="utf-8").split("\n")[:2]
+EMAIL, PASSWORD = EMAIL.strip(), PASSWORD.strip()
 
 
 def generate_salted_hash(password: str, salt: str) -> str:

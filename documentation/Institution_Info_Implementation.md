@@ -317,7 +317,7 @@ Device: Gymnasium München (ID: 13309)
 
 ### Tested Scenarios
 
-✅ Single-school account (wunsch@gmx.de)
+✅ Single-school account (parent@example.com)
 - `institution_id` correctly added to attributes
 - `institution_name` is `null` (expected)
 
