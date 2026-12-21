@@ -41,13 +41,40 @@ def resolve_period_times(
     return class_hour.get("from") or default_start, class_hour.get("until") or default_end
 
 
-def find_period_times(class_hours: Any, period_num: Any) -> tuple[str, str]:
+def class_hour_for_date(class_hour: Dict[str, Any], lesson_date: Any) -> Dict[str, Any]:
+    """Apply the times a school set for single weekdays (``fromByDay``/``untilByDay``).
+
+    Both are lists with one entry per weekday, starting with Sunday. Empty
+    entries mean the normal time of the period.
+    """
+    try:
+        weekday = date.fromisoformat(str(lesson_date)[:10]).isoweekday() % 7
+    except ValueError:
+        return class_hour
+    result = dict(class_hour)
+    for field in ("from", "until"):
+        by_day = class_hour.get(f"{field}ByDay")
+        if isinstance(by_day, list) and weekday < len(by_day) and isinstance(by_day[weekday], str):
+            result[field] = by_day[weekday] or class_hour.get(field)
+    return result
+
+
+def find_class_hour(class_hours: Any, period_num: Any) -> Optional[Dict[str, Any]]:
+    """The class hour of a period in a school's grid."""
+    for class_hour in class_hours if isinstance(class_hours, list) else []:
+        if isinstance(class_hour, dict) and str(class_hour.get("number", "")) == str(period_num):
+            return class_hour
+    return None
+
+
+def find_period_times(
+    class_hours: Any, period_num: Any, lesson_date: Any = None
+) -> tuple[str, str]:
     """Times of one period from a school's class hours, with the built-in table as fallback."""
-    if isinstance(class_hours, list):
-        for class_hour in class_hours:
-            if isinstance(class_hour, dict) and str(class_hour.get("number", "")) == str(period_num):
-                return resolve_period_times(period_num, class_hour)
-    return resolve_period_times(period_num)
+    class_hour = find_class_hour(class_hours, period_num)
+    if class_hour is not None:
+        class_hour = class_hour_for_date(class_hour, lesson_date)
+    return resolve_period_times(period_num, class_hour)
 
 
 def is_free_hour(lesson: Dict[str, Any]) -> bool:
@@ -129,7 +156,7 @@ def add_free_hours_to_schedule(
     end_date: date,
 ) -> List[Dict[str, Any]]:
     """Add gaps between active numbered periods from the school's own grid."""
-    available_periods, period_times = get_available_periods_from_class_hours(class_hours)
+    available_periods, _ = get_available_periods_from_class_hours(class_hours)
     if not available_periods:
         return processed_lessons
 
@@ -156,7 +183,9 @@ def add_free_hours_to_schedule(
         first_period, last_period = min(active_periods), max(active_periods)
         for period in available_periods - occupied_periods:
             if first_period < period < last_period:
-                schedule.append(create_free_hour_lesson(lesson_date, period, *period_times[period]))
+                schedule.append(create_free_hour_lesson(
+                    lesson_date, period, *find_period_times(class_hours, period, lesson_date)
+                ))
 
     return sorted(schedule, key=lambda lesson: (lesson.get("date") or "", lesson.get("start_time") or ""))
 

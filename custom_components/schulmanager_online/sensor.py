@@ -10,8 +10,11 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
+from homeassistant.util import dt as dt_util
 
 from .const import (
+    SENSOR_SCHOOL_END,
+    SENSOR_SCHOOL_START,
     ATTR_CLASS_NAME,
     ATTR_STUDENT_ID,
     ATTR_STUDENT_NAME,
@@ -54,6 +57,8 @@ from .const import (
 )
 from .coordinator import SchulmanagerDataUpdateCoordinator
 from .entity_utils import SchoolBoundEntityMixin
+from .school_day_sensors import get_school_day_bounds
+from .student_utils import student_key
 from . import schedule_sensors
 from . import homework_sensors
 from . import exam_sensors
@@ -61,7 +66,18 @@ from . import exam_sensors
 _LOGGER = logging.getLogger(__name__)
 
 
+def _module_of(sensor: str) -> str:
+    """The Schulmanager module a sensor gets its data from."""
+    return next((module for module in ("homework", "exams") if sensor.startswith(module)), "schedule")
+
+
 SENSOR_DESCRIPTIONS = [
+    SensorEntityDescription(
+        key=SENSOR_SCHOOL_START, name="School Start", icon=ICON_CLOCK,
+    ),
+    SensorEntityDescription(
+        key=SENSOR_SCHOOL_END, name="School End", icon=ICON_CLOCK,
+    ),
     SensorEntityDescription(
         key=SENSOR_CURRENT_LESSON,
         name="Current Lesson",
@@ -196,7 +212,7 @@ async def async_setup_entry(
     
     # Create sensors for each student
     for student in students:
-        student_id = student.get("id")
+        student_id = student_key(student)
         if not student_id:
             continue
         
@@ -208,7 +224,9 @@ async def async_setup_entry(
         student_institution_address = student.get("_institution_address")
             
         # Schedule sensors
-        for description in SENSOR_DESCRIPTIONS:
+        for description in (
+            [] if coordinator.module_blocked(student_id, "schedule") else SENSOR_DESCRIPTIONS
+        ):
             entities.append(
                 SchulmanagerOnlineSensor(
                     coordinator=coordinator,
@@ -224,7 +242,9 @@ async def async_setup_entry(
             )
         
         # Homework sensors (if enabled)
-        if config_entry.options.get("include_homework", True):
+        if config_entry.options.get("include_homework", True) and not coordinator.module_blocked(
+            student_id, "homework"
+        ):
             for description in HOMEWORK_SENSOR_DESCRIPTIONS:
                 entities.append(
                     SchulmanagerOnlineSensor(
@@ -241,7 +261,9 @@ async def async_setup_entry(
                 )
         
         # Exam sensors (if enabled)
-        if config_entry.options.get("include_exams", True):
+        if config_entry.options.get("include_exams", True) and not coordinator.module_blocked(
+            student_id, "exams"
+        ):
             for description in EXAM_SENSOR_DESCRIPTIONS:
                 entities.append(
                     SchulmanagerOnlineSensor(
@@ -279,7 +301,53 @@ async def async_setup_entry(
                 )
             )
     
+    # Unread letters and messages belong to the parent's account at a school.
+    for school_id in data["api_instances"]:
+        school_name = next((
+            student.get("_institution_name_short") for student in students
+            if student.get("_institution_id") == school_id
+        ), None)
+        for kind, option in (("letters", "include_letters"), ("messages", "include_messages")):
+            if config_entry.options.get(option, True) and not coordinator.account_source_blocked(
+                f"unread_{kind}", school_id
+            ):
+                entities.append(UnreadCountSensor(
+                    coordinator, config_entry.entry_id, school_id,
+                    school_name if len(data["api_instances"]) > 1 else None, kind,
+                ))
+
     async_add_entities(entities)
+
+
+class UnreadCountSensor(CoordinatorEntity, SensorEntity):
+    """Number of unread letters or messages at one school."""
+
+    def __init__(
+        self,
+        coordinator: SchulmanagerDataUpdateCoordinator,
+        entry_id: str,
+        school_id: Any,
+        school_name: Optional[str],
+        kind: str,
+    ) -> None:
+        """Initialize the sensor."""
+        super().__init__(coordinator)
+        self._school_id = school_id
+        self._kind = kind
+        self._attr_unique_id = f"schulmanager_unread_{kind}_{entry_id}_{school_id}"
+        self._attr_name = f"Unread {kind.capitalize()}" + (f" - {school_name}" if school_name else "")
+        self._attr_icon = "mdi:email-alert-outline" if kind == "letters" else "mdi:message-badge-outline"
+        self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, f"service_{entry_id}")})
+
+    @property
+    def available(self) -> bool:
+        """Unavailable while the count could not be read."""
+        return super().available and self.native_value is not None
+
+    @property
+    def native_value(self) -> Optional[int]:
+        """Return the number of unread items."""
+        return (self.coordinator.data or {}).get("unread", {}).get(self._kind, {}).get(self._school_id)
 
 
 class SchulmanagerOnlineSensor(SchoolBoundEntityMixin, CoordinatorEntity, SensorEntity):
@@ -301,6 +369,7 @@ class SchulmanagerOnlineSensor(SchoolBoundEntityMixin, CoordinatorEntity, Sensor
         super().__init__(coordinator)
         
         self.entity_description = description
+        self._module = _module_of(description.key)
         self.student_id = student_id
         self.student_info = student_info
         self.institution_id = institution_id
@@ -338,7 +407,12 @@ class SchulmanagerOnlineSensor(SchoolBoundEntityMixin, CoordinatorEntity, Sensor
             student_data = _empty_student_data(self.student_info)
 
         # Schedule sensors
-        if self.entity_description.key == SENSOR_CURRENT_LESSON:
+        if self.entity_description.key in (SENSOR_SCHOOL_START, SENSOR_SCHOOL_END):
+            bounds = get_school_day_bounds(student_data, dt_util.now())
+            return bounds[
+                "start_time" if self.entity_description.key == SENSOR_SCHOOL_START else "end_time"
+            ]
+        elif self.entity_description.key == SENSOR_CURRENT_LESSON:
             return schedule_sensors.get_current_lesson_state(student_data)
         elif self.entity_description.key == SENSOR_NEXT_LESSON:
             return schedule_sensors.get_next_lesson_state(student_data)
@@ -387,7 +461,7 @@ class SchulmanagerOnlineSensor(SchoolBoundEntityMixin, CoordinatorEntity, Sensor
             student_data = _empty_student_data(self.student_info)
 
         attributes = {
-            ATTR_STUDENT_ID: self.student_id,
+            ATTR_STUDENT_ID: self.student_info.get("id", self.student_id),
             ATTR_STUDENT_NAME: f"{self.student_info.get('firstname', '')} {self.student_info.get('lastname', '')}",
         }
         
@@ -416,7 +490,12 @@ class SchulmanagerOnlineSensor(SchoolBoundEntityMixin, CoordinatorEntity, Sensor
         attributes["source_status"] = student_data.get("_sources", {})
 
         # Schedule sensors
-        if self.entity_description.key == SENSOR_CURRENT_LESSON:
+        if self.entity_description.key in (SENSOR_SCHOOL_START, SENSOR_SCHOOL_END):
+            bounds = get_school_day_bounds(student_data, dt_util.now())
+            attributes.update(
+                {key: bounds[key] for key in ("school_date", "schedule_source", "lesson_count")}
+            )
+        elif self.entity_description.key == SENSOR_CURRENT_LESSON:
             attributes.update(schedule_sensors.get_current_lesson_attributes(student_data))
         elif self.entity_description.key == SENSOR_NEXT_LESSON:
             attributes.update(schedule_sensors.get_next_lesson_attributes(student_data))

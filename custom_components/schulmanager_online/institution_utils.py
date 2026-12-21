@@ -22,10 +22,10 @@ def build_institution_display_info(
     "Gymnasium MusterstadtMusterstadt"); in that case the city is split off
     and re-joined with a separator so it isn't shown twice.
     """
-    raw_name = institution_data.get("name", fallback_name)
-    city = institution_data.get("city", "")
-    street = institution_data.get("street", "")
-    zipcode = institution_data.get("zipcode", "")
+    raw_name = institution_data.get("name") or fallback_name
+    city = institution_data.get("city") or ""
+    street = institution_data.get("street") or ""
+    zipcode = institution_data.get("zipcode") or ""
 
     if city and city in raw_name:
         name_short = raw_name.replace(city, "").strip()

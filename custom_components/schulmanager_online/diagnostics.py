@@ -18,12 +18,13 @@ BOOLEAN_OPTIONS = (
     "include_homework",
     "include_exams",
     "include_letters",
+    "include_messages",
     "include_grades",
     OPT_SCHEDULE_HIGHLIGHT,
     OPT_SCHEDULE_HIDE_CANCELLED_NO_HIGHLIGHT,
 )
 # Fixed module names: only these are exported, never keys taken from data.
-SOURCE_MODULES = ("schedule", "homework", "grades", "exams", "class_hours", "letters")
+SOURCE_MODULES = ("schedule", "homework", "grades", "exams", "class_hours", "letters", "unread_letters", "unread_messages")
 BUNDLE_SOURCES = (
     "not_detected",
     "detected",
@@ -49,7 +50,7 @@ def _source_api_status_counts(coordinator_data: Any) -> dict[str, dict[str, int]
                     entries[module].append(sources.get(module))
         account_sources = coordinator_data.get("sources")
         if isinstance(account_sources, dict):
-            for module in ("class_hours", "letters"):
+            for module in ("class_hours", "letters", "unread_letters", "unread_messages"):
                 per_school = account_sources.get(module)
                 if isinstance(per_school, dict):
                     entries[module].extend(per_school.values())

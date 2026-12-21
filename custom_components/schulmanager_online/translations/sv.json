@@ -19,12 +19,27 @@
           "include_letters": "Inkludera brev/meddelanden",
           "include_grades": "Inkludera betyg (experimentell)",
           "schedule_highlight": "Markera schemaändringar (använd emojis)",
-          "schedule_hide_cancelled_no_highlight": "Dölj inställda lektioner när markering är av"
+          "schedule_hide_cancelled_no_highlight": "Dölj inställda lektioner när markering är av",
+          "include_messages": "Include unread messages"
         }
       },
       "reauth_confirm": {
-        "title": "Autentisera Schulmanager Online igen",
-        "description": "Schulmanager Online avvisade det sparade lösenordet för {email}. Ange det aktuella lösenordet för att fortsätta.",
+        "title": "Sign in again",
+        "description": "Sign in to {email} again. Leave the password empty to keep the saved one, for example if only a new two-factor code is needed.",
+        "data": {
+          "password": "Lösenord"
+        }
+      },
+      "two_factor": {
+        "title": "Two-factor code",
+        "description": "Schulmanager Online asks for a two-factor code for {account}. Enter the code from the e-mail or your authenticator app. Home Assistant is then remembered as a device, so you normally need this only once.",
+        "data": {
+          "code": "Code"
+        }
+      },
+      "reconfigure": {
+        "title": "Change password or update schools",
+        "description": "Enter a new password for {email}, or leave it empty to keep the saved one. This also finds schools that were added to the account. Entities and history are kept.",
         "data": {
           "password": "Lösenord"
         }
@@ -34,11 +49,21 @@
       "cannot_connect": "Kunde inte ansluta till Schulmanager Online",
       "invalid_auth": "Ogiltig e-post eller lösenord",
       "no_students": "Inga studenter hittades för detta konto",
-      "unknown": "Oväntat fel inträffade"
+      "unknown": "Oväntat fel inträffade",
+      "timeout": "Connection timeout - please try again",
+      "invalid_response": "Received invalid response from server",
+      "invalid_code": "The code was not accepted"
     },
     "abort": {
       "already_configured": "Kontot är redan konfigurerat",
-      "reauth_successful": "Lösenordet har uppdaterats"
+      "reauth_successful": "Signed in again",
+      "reconfigure_successful": "Account updated",
+      "cannot_connect": "Kunde inte ansluta till Schulmanager Online",
+      "invalid_auth": "Ogiltig e-post eller lösenord",
+      "no_students": "Inga studenter hittades för detta konto",
+      "timeout": "Connection timeout - please try again",
+      "invalid_response": "Received invalid response from server",
+      "unknown": "Oväntat fel inträffade"
     }
   },
   "options": {
@@ -53,12 +78,12 @@
           "include_letters": "Inkludera brev/meddelanden",
           "include_grades": "Inkludera betyg (experimentell)",
           "schedule_highlight": "Markera schemaändringar (använd emojis)",
-          "schedule_hide_cancelled_no_highlight": "Dölj inställda lektioner när markering är av"
+          "schedule_hide_cancelled_no_highlight": "Dölj inställda lektioner när markering är av",
+          "include_messages": "Include unread messages"
         }
       }
     }
-  }
-  ,
+  },
   "services": {
     "clear_cache": {
       "name": "Rensa autentiseringscache",
@@ -71,6 +96,12 @@
     "clear_debug": {
       "name": "Radera felsökningsfiler",
       "description": "Tar bort felsökningsdumpar sparade av integrationen på värden."
+    }
+  },
+  "issues": {
+    "school_login_failed": {
+      "title": "Login failed at {school}",
+      "description": "{school} rejected the saved password. The other schools of this account keep working.\n\nEach school can have its own password. Set the same password for all schools of the account in Schulmanager, then open the integration and choose **Reconfigure**."
     }
   }
 }

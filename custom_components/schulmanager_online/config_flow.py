@@ -8,12 +8,11 @@ from typing import Any, Dict, Optional
 import voluptuous as vol
 from homeassistant import config_entries
 from homeassistant.const import CONF_EMAIL, CONF_PASSWORD
-from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResult
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
-from .api import SchulmanagerAPI, SchulmanagerAPIError, failure_reason
-from .institution_utils import build_institution_display_info
+from .accounts import AccountLogin
+from .api import SchulmanagerTwoFactorError, failure_reason
 from .const import (
     CONF_LOOKAHEAD_WEEKS, 
     DEFAULT_LOOKAHEAD_WEEKS, 
@@ -24,6 +23,8 @@ from .const import (
 
 _LOGGER = logging.getLogger(__name__)
 
+CONF_CODE = "code"
+
 STEP_USER_DATA_SCHEMA = vol.Schema(
     {
         vol.Required(CONF_EMAIL): str,
@@ -31,7 +32,9 @@ STEP_USER_DATA_SCHEMA = vol.Schema(
     }
 )
 
-STEP_REAUTH_DATA_SCHEMA = vol.Schema({vol.Required(CONF_PASSWORD): str})
+# An empty password keeps the stored one, for example to enter a new code only.
+STEP_PASSWORD_DATA_SCHEMA = vol.Schema({vol.Optional(CONF_PASSWORD): str})
+STEP_CODE_DATA_SCHEMA = vol.Schema({vol.Required(CONF_CODE): str})
 
 STEP_OPTIONS_DATA_SCHEMA = vol.Schema(
     {
@@ -41,6 +44,7 @@ STEP_OPTIONS_DATA_SCHEMA = vol.Schema(
         vol.Optional("include_homework", default=True): bool,
         vol.Optional("include_exams", default=True): bool,
         vol.Optional("include_letters", default=True): bool,
+        vol.Optional("include_messages", default=True): bool,
         vol.Optional("include_grades", default=False): bool,
         vol.Optional(OPT_SCHEDULE_HIGHLIGHT, default=True): bool,
         vol.Optional(OPT_SCHEDULE_HIDE_CANCELLED_NO_HIGHLIGHT, default=False): bool,
@@ -49,162 +53,12 @@ STEP_OPTIONS_DATA_SCHEMA = vol.Schema(
 )
 
 
-async def validate_input(hass: HomeAssistant, data: Dict[str, Any]) -> Dict[str, Any]:
-    """Validate the user input allows us to connect."""
-    session = async_get_clientsession(hass)
-    api = SchulmanagerAPI(data[CONF_EMAIL], data[CONF_PASSWORD], session)
-    
-    try:
-        # Test authentication
-        await api.authenticate()
-        
-        # Check if this is a multi-school account
-        multiple_accounts = api.get_multiple_accounts()
-        if multiple_accounts:
-            # Multi-school account detected - collect students from ALL schools
-            _LOGGER.info("Multi-school account detected with %d schools", len(multiple_accounts))
-            
-            all_students = []
-            schools = []
-            
-            # Iterate over all schools and collect students
-            for school in multiple_accounts:
-                school_id = school.get("id")
-                school_name = school.get("label", f"School {school_id}")
-                
-                if not school_id:
-                    _LOGGER.warning("Skipping school without an institution ID")
-                    continue
-                
-                try:
-                    _LOGGER.info("Collecting students from a school")
-                    
-                    # Create new API instance for this school
-                    school_api = SchulmanagerAPI(data[CONF_EMAIL], data[CONF_PASSWORD], session)
-                    await school_api.authenticate(institution_id=school_id)
-                    
-                    # Get students from this school
-                    school_students = await school_api.get_students()
-                    
-                    _LOGGER.info("Found %d students at a school", len(school_students))
-                    
-                    # Fetch detailed institution info for this school
-                    institution_name_short = school_name
-                    institution_city = ""
-                    institution_address = ""
-
-                    try:
-                        institution_data = await school_api.get_institution()
-                        info = build_institution_display_info(institution_data, school_name)
-                        school_name = info.name
-                        institution_name_short = info.name_short
-                        institution_city = info.city
-                        institution_address = info.address
-                    except Exception as e:
-                        _LOGGER.warning("Could not fetch institution details (%s)", type(e).__name__)
-
-                    # Add institution info to each student
-                    for student in school_students:
-                        student["_institution_id"] = school_id
-                        student["_institution_name"] = school_name
-                        student["_institution_name_short"] = institution_name_short
-                        student["_institution_city"] = institution_city
-                        student["_institution_address"] = institution_address
-                        all_students.append(student)
-
-                    # Store school info (cached so async_setup_entry doesn't need to
-                    # re-authenticate and re-fetch institution details on every start)
-                    schools.append({
-                        "id": school_id,
-                        "name": school_name,
-                        "name_short": institution_name_short,
-                        "city": institution_city,
-                        "address": institution_address,
-                    })
-                    
-                except Exception as e:
-                    _LOGGER.error("Failed to get students from a school (%s)", type(e).__name__)
-                    # Continue with other schools even if one fails
-                    continue
-            
-            if not all_students:
-                raise SchulmanagerAPIError(
-                    "No students found across any schools for this account", reason="no_students"
-                )
-            
-            _LOGGER.info("Total students collected from all schools: %d", len(all_students))
-            
-            return {
-                "title": "Schulmanager",
-                "students": all_students,
-                "schools": schools,
-                "multi_school": True,
-            }
-        
-        # Single school account - get students to validate
-        students = await api.get_students()
-        
-        if not students:
-            raise SchulmanagerAPIError("No students found for this account", reason="no_students")
-        
-        # For single-school accounts, fetch institution details from API
-        institution_name = f"School {api.institution_id}"  # Fallback
-        institution_name_short = institution_name
-        institution_city = ""
-        institution_address = ""
-        
-        if api.institution_id:
-            try:
-                # Fetch full institution details using the get-institution endpoint
-                institution_data = await api.get_institution()
-                info = build_institution_display_info(institution_data, institution_name)
-                institution_name = info.name
-                institution_name_short = info.name_short
-                institution_city = info.city
-                institution_address = info.address
-
-                _LOGGER.info("Retrieved institution details")
-            except Exception as e:
-                _LOGGER.warning("Could not fetch institution details, using fallback (%s)", type(e).__name__)
-
-            # Add institution info to each student
-            for student in students:
-                student["_institution_id"] = api.institution_id
-                student["_institution_name"] = institution_name
-                student["_institution_name_short"] = institution_name_short
-                student["_institution_city"] = institution_city
-                student["_institution_address"] = institution_address
-
-        return {
-            "title": "Schulmanager",
-            "students": students,
-            # Cached so async_setup_entry doesn't need to re-authenticate and
-            # re-fetch institution details on every Home Assistant start.
-            "schools": [{
-                "id": api.institution_id,
-                "name": institution_name,
-                "name_short": institution_name_short,
-                "city": institution_city,
-                "address": institution_address,
-            }] if api.institution_id else [],
-            "multi_school": False,
-        }
-        
-    except SchulmanagerAPIError:
-        raise
-    except Exception as err:
-        reason = failure_reason(err)
-        raise SchulmanagerAPIError(
-            f"Schulmanager setup failed ({reason})", reason=reason
-        ) from None
-
-
-async def validate_credentials(hass: HomeAssistant, email: str, password: str) -> None:
-    """Check only that the login accepts these credentials (no roster, no schools)."""
-    api = SchulmanagerAPI(email, password, async_get_clientsession(hass))
-    # Multi-school accounts answer with a school list instead of a token; that
-    # still proves the credentials are accepted.
-    await api.authenticate()
+def _error_key(err: Exception) -> str:
+    """Map a failure to a config flow error."""
+    reason = failure_reason(err)
+    if reason in ("invalid_auth", "no_students", "timeout", "invalid_response"):
+        return reason
+    return "unknown" if reason == "unexpected_error" else "cannot_connect"
 
 
 class SchulmanagerOnlineConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
@@ -215,97 +69,142 @@ class SchulmanagerOnlineConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     def __init__(self) -> None:
         """Initialize the config flow."""
         self._data: Dict[str, Any] = {}
-        self._students: list = []
-        self._schools: list[Dict[str, Any]] = []
+        self._login: Optional[AccountLogin] = None
 
     async def async_step_user(
         self, user_input: Optional[Dict[str, Any]] = None
     ) -> FlowResult:
         """Handle the initial step."""
-        if user_input is None:
-            return self.async_show_form(
-                step_id="user", data_schema=STEP_USER_DATA_SCHEMA
-            )
-
-        errors = {}
-
-        try:
-            info = await validate_input(self.hass, user_input)
-        except Exception as err:
-            reason = failure_reason(err)
-            _LOGGER.error("Schulmanager configuration failed (%s)", reason)
-            errors["base"] = "unknown" if reason == "unexpected_error" else reason
-        else:
-            # Store data for next step
-            self._data = user_input
-            self._students = info.get("students", [])
-            self._schools = info.get("schools", [])
-            
-            # Store schools data in config entry data
-            if self._schools:
-                self._data["schools"] = self._schools
-                _LOGGER.info("Storing %d school(s) in config entry", len(self._schools))
-            
-            # Log multi-school info
-            if info.get("multi_school", False):
-                _LOGGER.info("Multi-school account setup completed with %d students from %d schools", 
-                            len(self._students), len(self._schools))
-
-            # Set unique ID based on email
+        errors: Dict[str, str] = {}
+        if user_input is not None:
             await self.async_set_unique_id(user_input[CONF_EMAIL])
             self._abort_if_unique_id_configured()
-            
-            # Show options step
-            return await self.async_step_options()
-        
-        # If there were errors, show the form again
+            self._data = dict(user_input)
+            result = await self._async_log_in(errors)
+            if result is not None:
+                return result
+
         return self.async_show_form(
             step_id="user", data_schema=STEP_USER_DATA_SCHEMA, errors=errors
         )
 
-    async def async_step_reauth(
-        self, entry_data: Mapping[str, Any]
-    ) -> FlowResult:
-        """Start a reauth flow after Schulmanager rejected the stored credentials."""
+    async def async_step_reauth(self, entry_data: Mapping[str, Any]) -> FlowResult:
+        """Ask for the password or code after Schulmanager rejected the login."""
         return await self.async_step_reauth_confirm()
 
     async def async_step_reauth_confirm(
         self, user_input: Optional[Dict[str, Any]] = None
     ) -> FlowResult:
-        """Ask for a new password of the same account and update the entry."""
-        entry = self._get_reauth_entry()
-        errors: Dict[str, str] = {}
+        """Handle the password of the existing account."""
+        return await self._async_step_password(
+            "reauth_confirm", self._get_reauth_entry(), user_input
+        )
 
+    async def async_step_reconfigure(
+        self, user_input: Optional[Dict[str, Any]] = None
+    ) -> FlowResult:
+        """Let the user change the password or look for new schools at any time."""
+        return await self._async_step_password(
+            "reconfigure", self._get_reconfigure_entry(), user_input
+        )
+
+    async def _async_step_password(
+        self,
+        step_id: str,
+        entry: config_entries.ConfigEntry,
+        user_input: Optional[Dict[str, Any]],
+    ) -> FlowResult:
+        errors: Dict[str, str] = {}
         if user_input is not None:
-            try:
-                await validate_credentials(
-                    self.hass, entry.data[CONF_EMAIL], user_input[CONF_PASSWORD]
-                )
-            except Exception as err:
-                reason = failure_reason(err)
-                _LOGGER.error("Schulmanager reauthentication failed (%s)", reason)
-                errors["base"] = "unknown" if reason == "unexpected_error" else reason
-            else:
-                # Only the password changes: entry ID, unique ID, schools and
-                # options stay as they are, so entities and devices are kept.
-                updates = {CONF_PASSWORD: user_input[CONF_PASSWORD]}
-                if not getattr(entry, "update_listeners", None):
-                    # Setup failed, so no update listener is registered: reload here.
-                    return self.async_update_reload_and_abort(entry, data_updates=updates)
-                # A loaded entry has an update listener that reloads it once when the
-                # credentials changed. Only an unchanged password needs an own reload.
-                changed = entry.data.get(CONF_PASSWORD) != updates[CONF_PASSWORD]
-                result = self.async_update_and_abort(entry, data_updates=updates)
-                if not changed:
-                    self.hass.config_entries.async_schedule_reload(entry.entry_id)
+            stored = entry.data[CONF_PASSWORD]
+            self._data = {
+                CONF_EMAIL: entry.data[CONF_EMAIL],
+                CONF_PASSWORD: user_input.get(CONF_PASSWORD) or stored,
+            }
+            result = await self._async_log_in(errors, entry)
+            if result is not None:
                 return result
 
         return self.async_show_form(
-            step_id="reauth_confirm",
-            data_schema=STEP_REAUTH_DATA_SCHEMA,
+            step_id=step_id,
+            data_schema=STEP_PASSWORD_DATA_SCHEMA,
             description_placeholders={"email": entry.data[CONF_EMAIL]},
             errors=errors,
         )
+
+    async def _async_log_in(
+        self, errors: Dict[str, str], entry: Optional[config_entries.ConfigEntry] = None
+    ) -> Optional[FlowResult]:
+        """Log in to all schools; None if the form must be shown again."""
+        known = entry.data if entry else {}
+        self._login = AccountLogin(
+            async_get_clientsession(self.hass),
+            self._data[CONF_EMAIL],
+            self._data[CONF_PASSWORD],
+            known_schools=known.get("schools"),
+            # A remembered device logs in without the password, so it must not
+            # be used to check a new one.
+            use_known_devices=self._data[CONF_PASSWORD] == known.get(CONF_PASSWORD),
+        )
+        try:
+            await self._login.async_advance()
+        except Exception as err:
+            _LOGGER.warning("Schulmanager login failed (%s)", failure_reason(err))
+            errors["base"] = _error_key(err)
+            return None
+        return await self._async_continue()
+
+    async def _async_continue(self) -> FlowResult:
+        """Ask for the next code, or finish."""
+        assert self._login is not None
+        if self._login.pending is not None:
+            return self._show_code_form()
+        self._data["schools"] = self._login.schools
+        if self.source == config_entries.SOURCE_REAUTH:
+            return self._update_entry(self._get_reauth_entry(), "reauth_successful")
+        if self.source == config_entries.SOURCE_RECONFIGURE:
+            return self._update_entry(self._get_reconfigure_entry(), "reconfigure_successful")
+        return await self.async_step_options()
+
+    def _show_code_form(self, errors: Optional[Dict[str, str]] = None) -> FlowResult:
+        assert self._login is not None and self._login.pending is not None
+        return self.async_show_form(
+            step_id="two_factor",
+            data_schema=STEP_CODE_DATA_SCHEMA,
+            description_placeholders={
+                "account": self._login.pending["name"] or self._data[CONF_EMAIL]
+            },
+            errors=errors or {},
+        )
+
+    async def async_step_two_factor(
+        self, user_input: Optional[Dict[str, Any]] = None
+    ) -> FlowResult:
+        """Log in to one school account with its two-factor code."""
+        assert self._login is not None
+        if user_input is None:
+            return self._show_code_form()
+        waiting = self._login.pending
+        try:
+            await self._login.async_submit_code(user_input[CONF_CODE].strip())
+        except SchulmanagerTwoFactorError:
+            return self._show_code_form({"base": "invalid_code"})
+        except Exception as err:
+            _LOGGER.warning("Login with two-factor code failed (%s)", failure_reason(err))
+            if waiting is not None and self._login.pending is waiting:
+                return self._show_code_form({"base": _error_key(err)})
+            return self.async_abort(reason=_error_key(err))
+        return await self._async_continue()
+
+    def _update_entry(self, entry: config_entries.ConfigEntry, reason: str) -> FlowResult:
+        """Store password, schools and devices; entities and options stay."""
+        password_changed = entry.data.get(CONF_PASSWORD) != self._data[CONF_PASSWORD]
+        loaded = bool(getattr(entry, "update_listeners", None))
+        self.hass.config_entries.async_update_entry(entry, data={**entry.data, **self._data})
+        # A loaded entry reloads through its update listener when the password changed.
+        if not (loaded and password_changed):
+            self.hass.config_entries.async_schedule_reload(entry.entry_id)
+        return self.async_abort(reason=reason)
 
     async def async_step_options(
         self, user_input: Optional[Dict[str, Any]] = None
@@ -314,7 +213,7 @@ class SchulmanagerOnlineConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         if user_input is None:
             # Build student list with school names for multi-school accounts
             student_list = []
-            for s in self._students:
+            for s in (self._login.students if self._login else []):
                 name = f"{s.get('firstname', '')} {s.get('lastname', '')}"
                 school = s.get('_institution_name')
                 if school:
@@ -332,7 +231,7 @@ class SchulmanagerOnlineConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
         # Create the config entry
         return self.async_create_entry(
-            title="Schulmanager",
+            title=f"Schulmanager ({self._data[CONF_EMAIL]})",
             data=self._data,
             options=user_input,
         )
@@ -381,6 +280,10 @@ class SchulmanagerOnlineOptionsFlow(config_entries.OptionsFlow):
                 vol.Optional(
                     "include_letters",
                     default=current_options.get("include_letters", True)
+                ): bool,
+                vol.Optional(
+                    "include_messages",
+                    default=current_options.get("include_messages", True)
                 ): bool,
                 vol.Optional(
                     "include_grades",

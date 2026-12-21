@@ -19,6 +19,7 @@ from .const import (
 )
 from .coordinator import SchulmanagerDataUpdateCoordinator
 from .entity_utils import SchoolBoundEntityMixin
+from .student_utils import student_key
 from .response_utils import homework_subject, homework_text, items_or_empty
 from .free_hours_utils import is_free_hour, resolve_period_times
 
@@ -39,22 +40,25 @@ async def async_setup_entry(
     # Create calendar entities for each student
     students = coordinator.get_all_students()
     for student in students:
-        student_id = student["id"]
+        student_id = student_key(student)
         student_name = f"{student.get('firstname', '')} {student.get('lastname', '')}".strip()
         
         # Create schedule calendar
-        entities.append(
-            SchulmanagerOnlineCalendar(
-                coordinator=coordinator,
-                student_id=student_id,
-                student_name=student_name,
-                institution_id=student.get("_institution_id"),
-                calendar_type="schedule",
+        if not coordinator.module_blocked(student_id, "schedule"):
+            entities.append(
+                SchulmanagerOnlineCalendar(
+                    coordinator=coordinator,
+                    student_id=student_id,
+                    student_name=student_name,
+                    institution_id=student.get("_institution_id"),
+                    calendar_type="schedule",
+                )
             )
-        )
         
         # Create homework calendar if enabled
-        if coordinator.options.get("include_homework", True):
+        if coordinator.options.get("include_homework", True) and not coordinator.module_blocked(
+            student_id, "homework"
+        ):
             entities.append(
                 SchulmanagerOnlineCalendar(
                     coordinator=coordinator,
@@ -66,7 +70,9 @@ async def async_setup_entry(
             )
         
         # Create exams calendar if enabled
-        if coordinator.options.get("include_exams", True):
+        if coordinator.options.get("include_exams", True) and not coordinator.module_blocked(
+            student_id, "exams"
+        ):
             entities.append(
                 SchulmanagerOnlineCalendar(
                     coordinator=coordinator,
@@ -96,6 +102,7 @@ class SchulmanagerOnlineCalendar(SchoolBoundEntityMixin, CoordinatorEntity, Cale
         self.student_id = student_id
         self.student_name = student_name
         self.calendar_type = calendar_type
+        self._module = calendar_type
         
         # Set entity attributes
         calendar_names = {

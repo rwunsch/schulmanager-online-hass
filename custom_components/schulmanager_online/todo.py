@@ -2,31 +2,29 @@
 from __future__ import annotations
 
 import hashlib
-import logging
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List
 
-from homeassistant.components.todo import TodoItem, TodoItemStatus, TodoListEntity
-from homeassistant.components.todo.const import TodoListEntityFeature
+from homeassistant.components.todo import (
+    TodoItem,
+    TodoItemStatus,
+    TodoListEntity,
+    TodoListEntityFeature,
+)
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
 from .coordinator import SchulmanagerDataUpdateCoordinator
 from .entity_utils import SchoolBoundEntityMixin
+from .homework_store import homework_store
+from .response_utils import homework_subject, homework_text, items_or_empty
+from .student_utils import student_key
 
-_LOGGER = logging.getLogger(__name__)
-
-
-def _make_homework_uid(student_id: int, item: Dict[str, Any]) -> str:
-    """Generate unique ID for homework item using MD5."""
-    date = item.get("date", "")
-    subject = item.get("subject", "") or ""
-    homework = item.get("homework", "") or item.get("description", "") or ""
-    key = f"{student_id}_{date}_{subject}_{homework}"
-    return hashlib.md5(key.encode("utf-8")).hexdigest()
+SAVE_DELAY = 1
 
 
 async def async_setup_entry(
@@ -34,183 +32,101 @@ async def async_setup_entry(
     config_entry: ConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
-    """Set up Schulmanager Online todo list entities."""
-    _LOGGER.debug("Setting up Schulmanager todo entities")
-    
-    coordinator = hass.data[DOMAIN][config_entry.entry_id]["coordinator"]
-    students = hass.data[DOMAIN][config_entry.entry_id]["students"]
-    
-    entities: List[TodoListEntity] = []
-    
-    for student in students:
-        student_id = student.get("id")
-        if not student_id:
-            continue
-        
-        entities.append(
-            HomeworkTodoList(
-                coordinator=coordinator,
-                student_id=student_id,
-                student_info=student,
-            )
-        )
-    
-    _LOGGER.debug("Adding %d todo entities", len(entities))
-    async_add_entities(entities, update_before_add=True)
+    """Set up one homework list per student."""
+    if not config_entry.options.get("include_homework", True):
+        return
+    data = hass.data[DOMAIN][config_entry.entry_id]
+    coordinator = data["coordinator"]
+    store = homework_store(hass, config_entry.entry_id)
+    completed = await store.async_load() or {}
+    async_add_entities(
+        HomeworkTodoList(coordinator, student, store, completed)
+        for student in data["students"]
+        if not coordinator.module_blocked(student_key(student), "homework")
+    )
 
 
-class HomeworkTodoList(SchoolBoundEntityMixin, CoordinatorEntity[SchulmanagerDataUpdateCoordinator], TodoListEntity):
-    """Todo list entity for student homework."""
-    
-    _attr_has_entity_name = True
+class HomeworkTodoList(
+    SchoolBoundEntityMixin,
+    CoordinatorEntity[SchulmanagerDataUpdateCoordinator],
+    TodoListEntity,
+):
+    """Homework of one student. Items can be ticked off, in Home Assistant only."""
+
     _attr_supported_features = TodoListEntityFeature.UPDATE_TODO_ITEM
     _attr_icon = "mdi:clipboard-check-multiple-outline"
-    
+    _module = "homework"
+
     def __init__(
         self,
         coordinator: SchulmanagerDataUpdateCoordinator,
-        student_id: int,
-        student_info: Dict[str, Any],
+        student: Dict[str, Any],
+        store: Store[dict[str, list[str]]],
+        completed: Dict[str, List[str]],
     ) -> None:
-        """Initialize a homework todo list entity for a student."""
+        """Initialize the list of a student."""
         super().__init__(coordinator)
-        self.student_id = student_id
-        self.student_info = student_info
-        self._attr_unique_id = f"schulmanager_homework_todo_{student_id}"
-        self._attr_name = "Homework"
-        self._attr_todo_items: Optional[List[TodoItem]] = None
-        
-    
+        self.student_id = student_key(student)
+        self.student_info = student
+        self._store = store
+        self._all_completed = completed  # shared by all lists of the entry
+        name = f"{student.get('firstname', '')} {student.get('lastname', '')}".strip()
+        self._attr_unique_id = f"schulmanager_homework_todo_{self.student_id}"
+        self._attr_name = f"Homework List - {name}"
+        self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, str(self.student_id))})
+        self._update_items()
+
     @property
-    def device_info(self) -> DeviceInfo:
-        """Return device information."""
-        student_name = f"{self.student_info.get('firstname', '')} {self.student_info.get('lastname', '')}"
-        return DeviceInfo(
-            identifiers={(DOMAIN, str(self.student_id))},
-            name=f"Schulmanager - {student_name}",
-            manufacturer="Schulmanager Online",
-            model="Student Schedule",
-        )
-    
+    def _completed(self) -> List[str]:
+        return self._all_completed.get(str(self.student_id), [])
+
+    def _uid(self, item: Dict[str, Any]) -> str:
+        content = (self.student_id, item.get("date"), homework_subject(item), homework_text(item))
+        return hashlib.sha256(repr(content).encode()).hexdigest()[:32]
+
+    @callback
+    def _update_items(self) -> None:
+        student_data = self.coordinator.get_student_data(
+            self.student_id, self._entity_institution_id()
+        ) or {}
+        items: Dict[str, TodoItem] = {}
+        for homework in items_or_empty(student_data.get("homework"), "homeworks"):
+            if not isinstance(homework, dict):
+                continue
+            subject, text = homework_subject(homework).strip(), homework_text(homework).strip()
+            if not (subject or text):
+                continue
+            uid = self._uid(homework)
+            title = ": ".join(filter(None, (subject, text)))
+            if homework.get("date"):
+                title = f"[{homework['date']}] {title}"
+            items[uid] = TodoItem(
+                uid=uid,
+                summary=title[:255],
+                description=text if len(title) > 255 else None,
+                status=(
+                    TodoItemStatus.COMPLETED if uid in self._completed
+                    else TodoItemStatus.NEEDS_ACTION
+                ),
+            )
+        self._attr_todo_items = list(items.values())
+
     @callback
     def _handle_coordinator_update(self) -> None:
-        """Handle updated data from the coordinator."""
-        student_data = self.coordinator.get_student_data(self.student_id, self.student_info.get("_institution_id"))
-        if not student_data:
-            self._attr_todo_items = []
-            super()._handle_coordinator_update()
-            return
-        
-        homework_data = student_data.get("homework", {}) or {}
-        homeworks = homework_data.get("homeworks", []) or []
-        
-        _LOGGER.debug(
-            "Updating homework list with %d items",
-            len(homeworks),
-        )
-        
-        # Create a map of existing items by UID for status preservation
-        existing_items: Dict[str, TodoItem] = {}
-        if self._attr_todo_items:
-            existing_items = {
-                item.uid: item
-                for item in self._attr_todo_items
-                if item.uid
-            }
-        
-        if not homeworks:
-            self._attr_todo_items = []
-        else:
-            todo_items: List[TodoItem] = []
-            
-            for item in homeworks:
-                uid = _make_homework_uid(self.student_id, item)
-                
-                # Build title from subject and homework
-                subject = (item.get("subject") or "").strip()
-                homework = (item.get("homework") or item.get("description") or "").strip()
-                date = (item.get("date") or "").strip()
-                
-                # Create title with various fallback formats
-                if subject and homework:
-                    if date:
-                        title = f"[{date}] {subject}: {homework}"
-                    else:
-                        title = f"{subject}: {homework}"
-                elif homework:
-                    title = homework
-                elif subject:
-                    title = f"{subject}: (Homework)"
-                else:
-                    title = "Homework"
-                
-                # Limit title length
-                title = title[:255]
-                
-                # Preserve existing status if item already exists
-                existing_item = existing_items.get(uid)
-                status = (
-                    existing_item.status
-                    if existing_item
-                    else TodoItemStatus.NEEDS_ACTION
-                )
-                
-                todo_items.append(
-                    TodoItem(
-                        summary=title,
-                        uid=uid,
-                        status=status,
-                    )
-                )
-                
-            self._attr_todo_items = todo_items
-        
-        _LOGGER.debug(
-            "Updated %d todo items",
-            len(self._attr_todo_items or []),
-        )
+        """Show the homework of the latest refresh."""
+        self._update_items()
         super()._handle_coordinator_update()
-    
-    async def async_create_todo_item(self, item: TodoItem) -> None:
-        """Create a new todo item."""
-        raise NotImplementedError(
-            "Cannot create items in a homework list from Schulmanager Online"
-        )
-    
-    async def async_update_todo_item(self, item: TodoItem) -> None:
-        """Update an existing todo item (status changes only)."""
-        if not item.uid or not self._attr_todo_items:
-            return
-        
-        # Find and update the item in our local list
-        for i, existing_item in enumerate(self._attr_todo_items):
-            if existing_item.uid == item.uid:
-                # Only allow status updates, preserve other fields from original
-                updated_item = TodoItem(
-                    summary=existing_item.summary,
-                    uid=existing_item.uid,
-                    status=item.status or existing_item.status,
-                    due=existing_item.due,
-                    description=existing_item.description,
-                )
-                self._attr_todo_items[i] = updated_item
-                
-                _LOGGER.debug("Updated todo item status")
-                
-                # Notify Home Assistant of the state change
-                self.async_write_ha_state()
-                return
-        
-        _LOGGER.warning("Todo item not found for update")
-    
-    async def async_delete_todo_items(self, uids: List[str]) -> None:
-        """Delete todo items."""
-        raise NotImplementedError(
-            "Cannot delete homework items from Schulmanager Online"
-        )
-    
-    @property
-    def should_poll(self) -> bool:
-        """No polling needed, coordinator handles updates."""
-        return False
 
+    async def async_update_todo_item(self, item: TodoItem) -> None:
+        """Tick an item off or reopen it; the text comes from the school."""
+        listed = {known.uid for known in self._attr_todo_items or []}
+        # Homework the school no longer lists does not need to be remembered.
+        completed = {uid for uid in self._completed if uid in listed}
+        if item.status == TodoItemStatus.COMPLETED and item.uid in listed:
+            completed.add(item.uid)
+        else:
+            completed.discard(item.uid)
+        self._all_completed[str(self.student_id)] = sorted(completed)
+        self._store.async_delay_save(lambda: self._all_completed, SAVE_DELAY)
+        self._update_items()
+        self.async_write_ha_state()

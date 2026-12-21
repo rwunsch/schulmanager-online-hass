@@ -6,11 +6,17 @@ import base64
 import logging
 import re
 from datetime import date, datetime, timedelta
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 import aiohttp
 
-from .const import API_BASE_URL, CALLS_URL, LOGIN_URL
+from .const import (
+    API_BASE_URL,
+    CALLS_URL,
+    DELETE_DEVICE_URL,
+    DEVICE_LOGIN_URL,
+    LOGIN_URL,
+)
 from .bundle import BundleDetectionError, detect_bundle_version
 from .grades_utils import (
     build_grades_payload,
@@ -71,6 +77,19 @@ class SchulmanagerAuthError(SchulmanagerAPIError):
         super().__init__(message, reason="invalid_auth", retryable=False)
 
 
+class SchulmanagerTwoFactorError(SchulmanagerAuthError):
+    """The password was accepted, but the account asks for a two-factor code.
+
+    ``method`` is "email" or "totp". Every password login of an account with
+    e-mail codes sends a new e-mail, so no further login is attempted on its own.
+    """
+
+    def __init__(self, method: str) -> None:
+        super().__init__("Login needs a two-factor code")
+        self.reason = "two_factor_required"
+        self.method = method
+
+
 def is_temporary_connection_error(error: Exception) -> bool:
     """Recognize retryable failures without inspecting exception text or causes."""
     if isinstance(error, SchulmanagerAPIError):
@@ -105,8 +124,20 @@ def failure_reason(error: Exception) -> str:
 class SchulmanagerAPI:
     """API client for Schulmanager Online."""
 
-    def __init__(self, email: str, password: str, session: aiohttp.ClientSession):
-        """Initialize the API client."""
+    def __init__(
+        self,
+        email: str,
+        password: str,
+        session: aiohttp.ClientSession,
+        *,
+        user_device: Optional[Dict[str, Any]] = None,
+        on_device_update: Optional[Callable[[Optional[Dict[str, Any]]], None]] = None,
+    ):
+        """Initialize the API client.
+
+        ``user_device`` is the device remembered after a two-factor login. The
+        server may renew or revoke it; ``on_device_update`` gets every change.
+        """
         self.email = email
         self.password = password
         self.session = session
@@ -120,7 +151,12 @@ class SchulmanagerAPI:
         self._bundle_lock = asyncio.Lock()
         # Multi-school support
         self.institution_id: Optional[int] = None
+        self.user_id: Optional[int] = None
         self.multiple_accounts: Optional[List[Dict[str, Any]]] = None
+        # Two-factor support
+        self.user_device = user_device
+        self._on_device_update = on_device_update
+        self.two_factor_required = False
         # Set once the login was rejected: no further login is attempted with the
         # same credentials. A new instance (after reauth/reload) starts clean.
         self._auth_rejected = False
@@ -173,8 +209,17 @@ class SchulmanagerAPI:
         """True after the server confirmed that these credentials are rejected."""
         return self._auth_rejected
 
-    async def authenticate(self, *, institution_id: Optional[int] = None) -> None:
+    async def authenticate(
+        self,
+        *,
+        institution_id: Optional[int] = None,
+        user_id: Optional[int] = None,
+        two_factor_code: Optional[str] = None,
+    ) -> None:
         """Authenticate via HTTPS login, selecting a school when required.
+
+        The ids in ``multipleAccounts`` are user ids, so a school of such an
+        account is selected with ``user_id``.
 
         The current web client sends the password directly to /api/login.
         The former /api/get-salt endpoint has been removed (HTTP 404).
@@ -183,7 +228,22 @@ class SchulmanagerAPI:
         if self._auth_rejected:
             raise SchulmanagerAuthError("Login skipped, credentials were rejected")
         try:
-            await self._login(institution_id=institution_id)
+            if two_factor_code is None and self.user_device and await self._login_with_device(
+                institution_id=institution_id, user_id=user_id
+            ):
+                return
+            await self._login(
+                institution_id=institution_id,
+                user_id=user_id,
+                two_factor_code=two_factor_code,
+            )
+        except SchulmanagerTwoFactorError:
+            self._auth_rejected = True
+            self.two_factor_required = True
+            self.token = None
+            self.token_expires = None
+            _LOGGER.warning("Schulmanager asks for a two-factor code")
+            raise
         except SchulmanagerAuthError:
             self._auth_rejected = True
             self.token = None
@@ -201,7 +261,66 @@ class SchulmanagerAPI:
                 message, reason=reason, retryable=is_temporary_connection_error(err)
             ) from None
 
-    async def _login(self, *, institution_id: Optional[int] = None) -> None:
+    async def _reauthenticate(self) -> None:
+        """Log in again as the same school account."""
+        await self.authenticate(
+            institution_id=None if self.user_id is not None else self.institution_id,
+            user_id=self.user_id,
+        )
+
+    async def login_with_device(self) -> bool:
+        """Log in with the remembered device only; never falls back to the password."""
+        return bool(self.user_device) and await self._login_with_device(
+            institution_id=None, user_id=None
+        )
+
+    async def _login_with_device(
+        self, *, institution_id: Optional[int], user_id: Optional[int]
+    ) -> bool:
+        """Log in with the remembered device; False if it was revoked."""
+        payload = {"device": self.user_device, "reason": "detected-logged-out"}
+        async with self.session.post(DEVICE_LOGIN_URL, json=payload) as response:
+            if response.status == 401:
+                _LOGGER.warning("Schulmanager no longer accepts the remembered device")
+                self._set_user_device(None)
+                return False
+            if response.status != 200:
+                raise SchulmanagerAPIError(
+                    f"Device login failed (HTTP {response.status})",
+                    retryable=response.status in RETRYABLE_LOGIN_STATUSES,
+                )
+            data = await response.json()
+        if not isinstance(data, dict) or not data.get("jwt"):
+            raise SchulmanagerAPIError(
+                "Device login response contained no token", reason="invalid_response"
+            )
+        self._apply_login(data, institution_id=institution_id, user_id=user_id)
+        return True
+
+    def _set_user_device(self, device: Optional[Dict[str, Any]]) -> None:
+        if device != self.user_device:
+            self.user_device = device
+            if self._on_device_update is not None:
+                self._on_device_update(device)
+
+    async def delete_user_device(self, device: Dict[str, Any]) -> None:
+        """Remove a remembered device from the Schulmanager account."""
+        headers = {"Authorization": f"Bearer {self.token}"}
+        async with self.session.post(
+            DELETE_DEVICE_URL, json={"device": device}, headers=headers
+        ) as response:
+            if response.status != 200:
+                raise SchulmanagerAPIError(
+                    f"Removing the device failed (HTTP {response.status})"
+                )
+
+    async def _login(
+        self,
+        *,
+        institution_id: Optional[int] = None,
+        user_id: Optional[int] = None,
+        two_factor_code: Optional[str] = None,
+    ) -> None:
         """Use the current web app login payload without obsolete salt/hash fields."""
         payload = {
             "emailOrUsername": self.email,
@@ -209,7 +328,14 @@ class SchulmanagerAPI:
             "mobileApp": False,
             "institutionId": institution_id,
         }
-        
+        if user_id is not None:
+            payload["userId"] = user_id
+        if two_factor_code is not None:
+            # Only a mobile app login returns a device to remember. Without a code
+            # it would add another device to the account on every login.
+            payload["twoFactorCode"] = two_factor_code
+            payload["mobileApp"] = True
+
         async with self.session.post(LOGIN_URL, json=payload) as response:
             if response.status in (401, 403):
                 raise SchulmanagerAuthError(f"Login failed (HTTP {response.status})")
@@ -234,28 +360,39 @@ class SchulmanagerAPI:
                     _LOGGER.info("Multi-school account detected with %d schools", len(accounts))
                     return
             
-            self.token = data.get("jwt") or data.get("token")  # Try both jwt and token
-            
-            if not self.token:
+            if data.get("requireTwoFactorEmailCode"):
+                raise SchulmanagerTwoFactorError("email")
+            if data.get("requireTOTP"):
+                raise SchulmanagerTwoFactorError("totp")
+
+            if not (data.get("jwt") or data.get("token")):
                 raise SchulmanagerAPIError("Login response contained no token or schools", reason="invalid_response")
             
-            # Store user data for later use
-            self.user_data = data.get("user", {})
-            
-            # Set token expiration (1 hour from now)
-            self._token_issued = datetime.now()
-            self.token_expires = self._token_issued + timedelta(hours=1)
-            
-            # Persist institution id if present in response and not passed explicitly
-            if institution_id is not None:
-                self.institution_id = institution_id
-            else:
-                try:
-                    self.institution_id = int(self.user_data.get("institutionId")) if self.user_data.get("institutionId") is not None else None
-                except Exception:
-                    self.institution_id = None
-            
-            _LOGGER.debug("Login successful")
+            self._apply_login(data, institution_id=institution_id, user_id=user_id)
+
+    def _apply_login(
+        self, data: Dict[str, Any], *, institution_id: Optional[int], user_id: Optional[int]
+    ) -> None:
+        """Store token, school and user data of a successful login."""
+        self.token = data.get("jwt") or data.get("token")
+        user = data.get("user")
+        self.user_data = user if isinstance(user, dict) else {}
+        self._token_issued = datetime.now()
+        self.token_expires = self._token_issued + timedelta(hours=1)
+        self.user_id = user_id
+        self.two_factor_required = False
+
+        if institution_id is not None:
+            self.institution_id = institution_id
+        else:
+            try:
+                self.institution_id = int(self.user_data["institutionId"])
+            except (KeyError, TypeError, ValueError):
+                self.institution_id = None
+
+        if isinstance(data.get("userDevice"), dict):
+            self._set_user_device(data["userDevice"])
+        _LOGGER.debug("Login successful")
 
     def get_multiple_accounts(self) -> Optional[List[Dict[str, Any]]]:
         """Return multipleAccounts list if the account has multiple schools."""
@@ -264,13 +401,13 @@ class SchulmanagerAPI:
     async def _ensure_authenticated(self) -> None:
         """Ensure we have a valid token."""
         if not self.token or not self.token_expires:
-            await self.authenticate(institution_id=self.institution_id)
+            await self._reauthenticate()
             return
         
         # Check if token is about to expire (refresh 5 minutes early)
         if datetime.now() >= (self.token_expires - timedelta(minutes=5)):
             _LOGGER.debug("Token expiring soon, refreshing...")
-            await self.authenticate(institution_id=self.institution_id)
+            await self._reauthenticate()
 
     async def _detect_bundle_version(self) -> str:
         """Discover from the public app; raise on failure, never return a fallback."""
@@ -385,7 +522,7 @@ class SchulmanagerAPI:
                 if relogin:
                     self.token = None
                     self.token_expires = None
-                    await self.authenticate(institution_id=self.institution_id)
+                    await self._reauthenticate()
                 continue
             if status != 200 or auth_rejected or version_rejected:
                 # Login worked a moment ago, so a remaining 401/403 is a module or
@@ -825,6 +962,20 @@ class SchulmanagerAPI:
             raise SchulmanagerAPIError(
                 f"Failed to get letters ({reason})", reason=reason
             ) from None
+
+    async def get_unread_letters(self) -> List[Dict[str, Any]]:
+        """Letters the school marks as unread; reading the list does not open them."""
+        response = await self._make_api_call(
+            [{"moduleName": "letters", "endpointName": "get-unread-letters-for-widget"}]
+        )
+        return self._result_data(response, 0, "unread letters", list)
+
+    async def get_unread_message_count(self) -> int:
+        """Number of unread messenger messages; no message content is requested."""
+        response = await self._make_api_call(
+            [{"moduleName": "messenger", "endpointName": "count-new-messages"}]
+        )
+        return self._result_data(response, 0, "unread messages", int)
 
     async def get_letter_details(self, letter_id: int, student_id: int) -> Dict[str, Any]:
         """Get detailed information for a specific letter including attachments."""

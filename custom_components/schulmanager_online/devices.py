@@ -6,6 +6,7 @@ import logging
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceRegistry
 
 from .const import DOMAIN
+from .student_utils import student_key
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -26,7 +27,7 @@ def async_register_devices(registry: DeviceRegistry, entry_id: str, students: li
         entry_type=DeviceEntryType.SERVICE,
     )
     for student in students:
-        sid = student.get("id")
+        sid = student_key(student)
         if sid is None:
             _LOGGER.warning("Skipping device registration for student without ID")
             continue

@@ -15,6 +15,7 @@ from homeassistant.util import dt as dt_util
 from .api import (
     SchulmanagerAPIError,
     SchulmanagerAuthError,
+    SchulmanagerTwoFactorError,
     failure_api_status,
     failure_reason,
     is_temporary_connection_error,
@@ -24,11 +25,13 @@ from .const import DEFAULT_LOOKAHEAD_WEEKS, DOMAIN, UPDATE_INTERVAL
 from .response_utils import homework_subject, homework_text, items_or_empty
 from .free_hours_utils import (
     add_free_hours_to_schedule,
+    class_hour_for_date,
+    find_class_hour,
     find_period_times,
     is_active_lesson,
     is_free_hour,
 )
-from .student_utils import get_api_for_student
+from .student_utils import get_api_for_student, student_key
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -76,6 +79,9 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
         # Schools that failed temporarily at setup, and the probe that can resume one.
         self.pending_school_ids: set = set()
         self.rejected_school_ids: set = set()
+        # Schools whose login was rejected: {school ID: "password" or "two_factor"}.
+        self.login_problems: Dict[Any, str] = {}
+        self.report_login_problems: Optional[Callable[[Dict[Any, str]], None]] = None
         self.resume_school: Optional[Callable[[Any], Awaitable[bool]]] = None
         self._last_class_hours: Dict[Any, Any] = {}
         self._last_letters: Dict[Any, List[Dict[str, Any]]] = {}
@@ -162,6 +168,7 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
                 if not student_id:
                     continue
 
+                key = student_key(student)
                 cache_key = self._student_key(student)
                 previous = self._last_successful_student_data.get(cache_key)
                 sources = copy.deepcopy((previous or {}).get("_sources", {}))
@@ -284,13 +291,13 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
                         )
 
                 student_data["_sources"] = sources
-                if student_id in data["students"] and not self._duplicate_student_id_logged:
+                if key in data["students"] and not self._duplicate_student_id_logged:
                     # The published mapping is keyed by student ID; entities and devices
                     # rely on it. Caches stay separate per school, but one ID shown twice
                     # can only be published once (the later school wins).
                     self._duplicate_student_id_logged = True
                     _LOGGER.warning("The same student ID occurs at more than one school")
-                data["students"][student_id] = student_data
+                data["students"][key] = student_data
                 self._last_successful_student_data[cache_key] = copy.deepcopy(student_data)
 
             # Get letters (Elternbriefe) - these are account-wide, not per student.
@@ -318,6 +325,8 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
                 data["letters"] = {"data": all_letters}
                 _LOGGER.debug("Retrieved %d letters across all schools", len(all_letters))
 
+            data["unread"] = await self._async_get_unread_counts(include_letters)
+
             data["sources"] = {
                 **copy.deepcopy(self._account_sources),
                 "pending_schools": sorted(self.pending_school_ids),
@@ -327,6 +336,7 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
             # A rejected login for every school is no partial failure: do not publish
             # stale fallback data as a successful update, ask for new credentials.
             self._raise_if_auth_rejected()
+            self._report_login_problems()
 
             # Detect new homework/grades after the first successful refresh only
             try:
@@ -405,6 +415,66 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
             self._record_source(sources, module, reason, failure_api_status(e))
             self._mark_student_data_partial(student_data, f"{module}: API request failed ({reason})")
 
+    def _report_login_problems(self) -> None:
+        """Pass on which schools rejected the login while others still work."""
+        for school_id, api in self.api_instances.items():
+            if getattr(api, "auth_rejected", False) is True:
+                self.login_problems[school_id] = (
+                    "two_factor" if getattr(api, "two_factor_required", False) is True
+                    else "password"
+                )
+        if self.report_login_problems is not None:
+            self.report_login_problems(self.login_problems)
+
+    async def _async_get_unread_counts(self, include_letters: bool) -> Dict[str, Dict[Any, int]]:
+        """Unread letters and messages per school; a failed count is left out."""
+        counts: Dict[str, Dict[Any, int]] = {"letters": {}, "messages": {}}
+        include_messages = self.options.get("include_messages", True)
+        for school_id, api in self.api_instances.items():
+            for kind, enabled in (("letters", include_letters), ("messages", include_messages)):
+                if not enabled:
+                    continue
+                source = f"unread_{kind}"
+                try:
+                    if kind == "letters":
+                        counts[kind][school_id] = len(await api.get_unread_letters())
+                    else:
+                        counts[kind][school_id] = await api.get_unread_message_count()
+                    self._record_account_source(source, school_id, None)
+                except Exception as e:
+                    _LOGGER.debug("Failed to get %s (%s)", source, failure_reason(e))
+                    self._record_account_source(
+                        source, school_id, failure_reason(e), failure_api_status(e)
+                    )
+                    if _is_connection_outage(e):
+                        break  # do not wait for a second timeout
+        return counts
+
+    @staticmethod
+    def _is_blocked(source: Any) -> bool:
+        return (
+            isinstance(source, dict)
+            and source.get("status") == "not_loaded"
+            and source.get("last_api_status") == 403
+        )
+
+    def account_source_blocked(self, name: str, school_id: Any) -> bool:
+        """True when the school did not enable an account-wide module."""
+        return self._is_blocked(self._account_sources.get(name, {}).get(school_id))
+
+    def module_blocked(self, key: Any, module: str) -> bool:
+        """True when the school did not enable a module for this student."""
+        return self._is_blocked(self._module_source(key, module))
+
+    def module_loaded(self, key: Any, module: str) -> bool:
+        """False when a module was requested but never delivered data."""
+        source = self._module_source(key, module)
+        return not isinstance(source, dict) or source.get("status") != "not_loaded"
+
+    def _module_source(self, key: Any, module: str) -> Any:
+        student_data = (self.data or {}).get("students", {}).get(key) or {}
+        return student_data.get("_sources", {}).get(module)
+
     async def _async_resume_pending_schools(self) -> None:
         """Probe schools that failed temporarily at setup; reload once one is back."""
         if (
@@ -420,12 +490,15 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
                     _LOGGER.info("A school that was unavailable at setup is reachable again; reloading")
                     self.hass.config_entries.async_schedule_reload(self.config_entry.entry_id)
                     return
-            except SchulmanagerAuthError:
+            except SchulmanagerAuthError as err:
                 # Confirmed rejection: stop probing this school. Reauth is not needed
                 # while other schools work; a reload re-evaluates the school.
                 _LOGGER.warning("A school that was unavailable at setup rejected the login")
                 self.pending_school_ids.discard(school_id)
                 self.rejected_school_ids.add(school_id)
+                self.login_problems[school_id] = (
+                    "two_factor" if isinstance(err, SchulmanagerTwoFactorError) else "password"
+                )
             except Exception as e:
                 _LOGGER.debug("School still unavailable (%s)", failure_reason(e))
 
@@ -437,7 +510,7 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
         last_error: str,
     ) -> Dict[str, Any]:
         """Build a complete student data payload with stable keys."""
-        student_id = student.get("id")
+        student_id = student_key(student)
         return {
             "info": student,
             "schedule": processed_schedule,
@@ -592,6 +665,16 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
             original_subject = self._get_named_value(original_subject_data)
             original_room = self._get_named_value(original_room_data)
             is_cancelled = lesson_type == "cancelledLesson"
+            # A lesson names its period with the normal times. The school's grid may
+            # have other times for this weekday.
+            grid_hour = find_class_hour(class_hours, class_hour_num) if class_hour_num else None
+            weekday_times = class_hour_for_date(grid_hour, lesson.get("date")) if grid_hour else {}
+            if grid_hour:
+                class_hour = {**class_hour, **{
+                    field: weekday_times[field] for field in ("from", "until")
+                    if weekday_times.get(field) != grid_hour.get(field)
+                    and class_hour.get(field) in (None, "", grid_hour.get(field))
+                }}
             display_subject = event_title or subject_data.get("name", "")
             
             processed = {
@@ -800,7 +883,9 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
         """
         hour_number = lesson.get("class_hour_number")
         if hour_number and (not lesson.get("start_time") or not lesson.get("end_time")):
-            start_time, end_time = self._calculate_times_for_hour(hour_number, class_hours)
+            start_time, end_time = self._calculate_times_for_hour(
+                hour_number, class_hours, lesson.get("date")
+            )
             lesson["start_time"] = lesson.get("start_time") or start_time
             lesson["end_time"] = lesson.get("end_time") or end_time
 
@@ -820,7 +905,8 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
         return all_lessons
         
     def _calculate_times_for_hour(
-        self, hour_number, class_hours: Optional[List[Dict[str, Any]]] = None
+        self, hour_number, class_hours: Optional[List[Dict[str, Any]]] = None,
+        lesson_date: Any = None,
     ) -> tuple[str, str]:
         """Start and end time of an hour from the given school's class hours.
 
@@ -838,7 +924,7 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
         except (ValueError, TypeError):
             hour_number = 1
 
-        return find_period_times(class_hours, hour_number)
+        return find_period_times(class_hours, hour_number, lesson_date)
 
     def _assign_correct_hour_numbers(
         self, lessons: List[Dict[str, Any]], class_hours: Optional[List[Dict[str, Any]]] = None

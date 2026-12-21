@@ -28,11 +28,13 @@ DEFAULT_BACKOFF_FACTOR: Final = 2
 # free_hours_utils.DEFAULT_PERIOD_TIMES is only the fallback for hours the grid lacks.
 
 # Platforms
-PLATFORMS: Final = [Platform.SENSOR, Platform.CALENDAR, Platform.BUTTON, Platform.TODO]
+PLATFORMS: Final = [Platform.SENSOR, Platform.CALENDAR, Platform.TODO]
 
 # API Configuration
 API_BASE_URL: Final = "https://login.schulmanager-online.de"
 LOGIN_URL: Final = f"{API_BASE_URL}/api/login"
+DEVICE_LOGIN_URL: Final = f"{API_BASE_URL}/api/login-with-user-device"
+DELETE_DEVICE_URL: Final = f"{API_BASE_URL}/api/delete-user-device"
 CALLS_URL: Final = f"{API_BASE_URL}/api/calls"
 
 # Token and session management
@@ -44,6 +46,8 @@ ENTITY_TYPE_SENSOR: Final = "sensor"
 ENTITY_TYPE_CALENDAR: Final = "calendar"
 
 # Sensor types (with schulmanager prefix for clarity)
+SENSOR_SCHOOL_START: Final = "school_start"
+SENSOR_SCHOOL_END: Final = "school_end"
 SENSOR_CURRENT_LESSON: Final = "lesson_current"
 SENSOR_NEXT_LESSON: Final = "lesson_next"
 SENSOR_TODAY_LESSONS: Final = "lessons_today"

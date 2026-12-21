@@ -34,7 +34,8 @@ def load_modules():
                  "homeassistant.helpers.device_registry", "homeassistant.config_entries",
                  "homeassistant.core", "homeassistant.helpers.update_coordinator",
                  "homeassistant.exceptions", "homeassistant.helpers.entity_registry",
-                 "homeassistant.helpers.aiohttp_client", "homeassistant.util", "homeassistant.util.json",
+                 "homeassistant.helpers.aiohttp_client", "homeassistant.helpers.issue_registry",
+                 "homeassistant.helpers.storage",
                  f"{package}.coordinator"):
         modules[name] = ModuleType(name)
     modules["homeassistant.const"].Platform = SimpleNamespace(
@@ -50,14 +51,12 @@ def load_modules():
     modules["homeassistant.exceptions"].ConfigEntryAuthFailed = type(
         "ConfigEntryAuthFailed", (Exception,), {}
     )
-    modules["homeassistant.exceptions"].ConfigEntryError = type(
-        "ConfigEntryError", (Exception,), {}
-    )
-    modules["homeassistant.util.json"].load_json = Mock()
+    modules["homeassistant.helpers.storage"].Store = Mock()
     modules["homeassistant.helpers.aiohttp_client"].async_get_clientsession = Mock()
     modules[f"{package}.coordinator"].SchulmanagerDataUpdateCoordinator = Mock()
     modules["homeassistant.config_entries"].ConfigEntry = object
     modules["homeassistant.core"].HomeAssistant = object
+    modules["homeassistant.core"].callback = lambda function: function
     modules["homeassistant.helpers.update_coordinator"].UpdateFailed = type(
         "UpdateFailed", (Exception,), {}
     )
@@ -255,207 +254,6 @@ class Session:
         if isinstance(reply, Exception):
             raise reply
         return reply
-
-
-class RegistryMigrationTests(unittest.IsolatedAsyncioTestCase):
-    short_student = {"id": 101, "firstname": "Lena", "lastname": "Müller"}
-    long_student = {"id": 102, "firstname": "Anna Lena", "lastname": "Müller"}
-
-    def login(self, *students):
-        return Response(data={
-            "jwt": "offline-token",
-            "user": {"associatedParents": [{"student": student} for student in students]},
-        })
-
-    def row(self, entity_id, unique_id, *, device_id=None):
-        return SimpleNamespace(
-            id=f"uuid-{entity_id}", entity_id=entity_id, unique_id=unique_id,
-            domain=entity_id.split(".")[0], platform=integration.DOMAIN,
-            config_entry_id="entry", device_id=device_id,
-            name="User label", disabled_by="user", options={"test": {"custom": True}},
-        )
-
-    def prepare(self, rows, replies=(), *, version=2, schools=(), devices=None):
-        entry = SimpleNamespace(
-            entry_id="entry", version=version, options={"include_homework": False},
-            data={"email": "demo@example.invalid", "password": "synthetic", "schools": schools},
-        )
-        expected_version = version
-        session = Session(replies=replies)
-        registry = Mock()
-        online_rows = {row.entity_id: row for row in rows}
-        persisted = {}
-
-        def update_entity(entity_id, *, new_unique_id):
-            self.assertEqual(entry.version, expected_version)
-            online_rows[entity_id].unique_id = new_unique_id
-
-        def update_entry(target, *, version):
-            self.assertIs(target, entry)
-            self.assertEqual(version, 3)
-            target.version = version
-
-        async def save(data):
-            self.assertEqual(entry.version, expected_version)
-            persisted.update(data)
-
-        async def read(executor, path):
-            self.assertEqual(path, "synthetic-registry")
-            return {"data": persisted}
-
-        registry.async_get_entity_id.side_effect = lambda domain, platform, uid: next((
-            row.entity_id for row in rows
-            if (row.domain, row.platform, row.unique_id) == (domain, platform, uid)
-        ), None)
-        registry.async_update_entity.side_effect = update_entity
-        registry._data_to_save.side_effect = lambda: {
-            "entities": [{"id": row.id, "unique_id": row.unique_id} for row in rows]
-        }
-        registry._store = SimpleNamespace(path="synthetic-registry", async_save=AsyncMock(side_effect=save))
-        hass = SimpleNamespace(
-            config_entries=SimpleNamespace(async_update_entry=Mock(side_effect=update_entry)),
-            async_add_executor_job=AsyncMock(side_effect=read),
-        )
-        if devices is None:
-            devices = {}
-        self.enterContext(patch.multiple(
-            integration, async_get_clientsession=Mock(return_value=session),
-            async_get_device_registry=Mock(return_value=SimpleNamespace(async_get=devices.get)),
-        ))
-        self.enterContext(patch.multiple(
-            integration.er, create=True,
-            async_get=Mock(return_value=registry),
-            async_entries_for_config_entry=Mock(
-                side_effect=lambda _, entry_id: [row for row in rows if row.config_entry_id == entry_id]
-            ),
-        ))
-        return hass, entry, registry, session
-
-    async def test_v1_to_v3_uses_exact_name_and_updates_only_unique_id(self):
-        sensor = self.row("sensor.user_sensor", "schulmanager_lessons_today_anna_lena_müller", device_id="device-a")
-        calendar = self.row("calendar.user_calendar", "schulmanager_schedule_lena_müller")
-        unrelated = self.row("sensor.grades", "schulmanager_grades_avg_101_lena_müller")
-        hass, entry, registry, _ = self.prepare(
-            [sensor, calendar, unrelated], [self.login(self.short_student, self.long_student)],
-            version=1, devices={"device-a": SimpleNamespace(identifiers={(integration.DOMAIN, "102")})},
-        )
-        self.assertTrue(await integration.async_migrate_entry(hass, entry))
-        self.assertEqual(entry.version, 3)
-        self.assertEqual(entry.options, {"include_homework": False})
-        self.assertEqual(sensor.unique_id, "schulmanager_lessons_today_102")
-        self.assertEqual(calendar.unique_id, "schulmanager_schedule_101")
-        self.assertEqual(unrelated.unique_id, "schulmanager_grades_avg_101_lena_müller")
-        self.assertEqual(sensor.device_id, "device-a")
-        self.assertEqual(sensor.name, "User label")
-        self.assertEqual(sensor.disabled_by, "user")
-        registry._store.async_save.assert_awaited_once()
-
-    async def test_v2_without_legacy_ids_does_not_log_in(self):
-        current = self.row("sensor.user_sensor", "schulmanager_lessons_today_101")
-        hass, entry, registry, session = self.prepare([current])
-        self.assertTrue(await integration.async_migrate_entry(hass, entry))
-        self.assertEqual(entry.version, 3)
-        registry.async_update_entity.assert_not_called()
-        self.assertEqual(session.posts, [])
-
-    async def test_school_outage_leaves_all_rows_and_version_for_retry(self):
-        rows = [
-            self.row("sensor.school_a", "schulmanager_lessons_today_lena_müller"),
-            self.row("sensor.school_b", "schulmanager_lessons_today_anna_lena_müller"),
-        ]
-        school_a, school_b = self.login(self.short_student), self.login(self.long_student)
-        hass, entry, registry, _ = self.prepare(
-            rows, [school_a, Response(status=503), school_a, school_b],
-            schools=[{"id": 21}, {"id": 22}],
-        )
-        with self.assertRaises(integration.ConfigEntryNotReady):
-            await integration.async_migrate_entry(hass, entry)
-        self.assertEqual(entry.version, 2)
-        registry.async_update_entity.assert_not_called()
-        self.assertTrue(await integration.async_migrate_entry(hass, entry))
-        self.assertEqual([row.unique_id for row in rows], [
-            "schulmanager_lessons_today_101", "schulmanager_lessons_today_102",
-        ])
-
-    async def test_successful_empty_school_does_not_hide_unmatched_legacy_rows(self):
-        row = self.row("calendar.user_calendar", "schulmanager_schedule_lena_müller")
-        hass, entry, registry, _ = self.prepare([row], [self.login()])
-        with self.assertRaisesRegex(integration.ConfigEntryError, "unresolved"):
-            await integration.async_migrate_entry(hass, entry)
-        self.assertEqual(entry.version, 2)
-        registry.async_update_entity.assert_not_called()
-
-    async def test_successful_empty_school_allows_verified_matches_in_another_school(self):
-        row = self.row("calendar.user_calendar", "schulmanager_schedule_lena_müller")
-        hass, entry, _, session = self.prepare(
-            [row], [self.login(), self.login(self.short_student)],
-            schools=[{"id": 21}, {"id": 22}],
-        )
-        self.assertTrue(await integration.async_migrate_entry(hass, entry))
-        self.assertEqual(entry.version, 3)
-        self.assertEqual(row.unique_id, "schulmanager_schedule_101")
-        self.assertEqual([post[1]["json"]["institutionId"] for post in session.posts], [21, 22])
-
-    async def test_ambiguous_names_leave_registry_untouched(self):
-        row = self.row("calendar.user_calendar", "schulmanager_schedule_lena_müller")
-        other = dict(self.short_student, id=102, firstname="LENA")
-        hass, entry, registry, _ = self.prepare(
-            [row], [self.login(self.short_student), self.login(other)],
-            schools=[{"id": 21}, {"id": 22}],
-        )
-        with self.assertRaisesRegex(integration.ConfigEntryError, "ambiguous"):
-            await integration.async_migrate_entry(hass, entry)
-        self.assertEqual(entry.version, 2)
-        registry.async_update_entity.assert_not_called()
-
-    async def test_target_owned_by_another_entry_blocks_all_updates(self):
-        first = self.row("calendar.user_calendar", "schulmanager_schedule_lena_müller")
-        second = self.row("sensor.user_sensor", "schulmanager_lessons_today_lena_müller")
-        occupied = self.row("sensor.other_entry", "schulmanager_lessons_today_101")
-        occupied.config_entry_id = "other"
-        hass, entry, registry, _ = self.prepare([first, second, occupied], [self.login(self.short_student)])
-        with self.assertRaisesRegex(integration.ConfigEntryError, "occupied"):
-            await integration.async_migrate_entry(hass, entry)
-        self.assertEqual(entry.version, 2)
-        registry.async_update_entity.assert_not_called()
-
-    async def test_retries_partial_write_and_skips_updated_rows(self):
-        first = self.row("calendar.user_calendar", "schulmanager_schedule_lena_müller")
-        second = self.row("sensor.user_sensor", "schulmanager_lessons_today_lena_müller")
-        response = self.login(self.short_student)
-        hass, entry, registry, _ = self.prepare([first, second], [response, response])
-        update = registry.async_update_entity.side_effect
-
-        def fail_second(entity_id, *, new_unique_id):
-            if entity_id == second.entity_id:
-                raise RuntimeError("synthetic write failure")
-            update(entity_id, new_unique_id=new_unique_id)
-
-        registry.async_update_entity.side_effect = fail_second
-        with self.assertRaises(integration.ConfigEntryNotReady):
-            await integration.async_migrate_entry(hass, entry)
-        self.assertEqual(entry.version, 2)
-        self.assertEqual(first.unique_id, "schulmanager_schedule_101")
-        self.assertEqual(second.unique_id, "schulmanager_lessons_today_lena_müller")
-        registry.async_update_entity.reset_mock(side_effect=True)
-        registry.async_update_entity.side_effect = update
-        self.assertTrue(await integration.async_migrate_entry(hass, entry))
-        registry.async_update_entity.assert_called_once_with(second.entity_id, new_unique_id="schulmanager_lessons_today_101")
-
-    async def test_silent_store_failure_keeps_version_until_registry_is_durable(self):
-        row = self.row("calendar.user_calendar", "schulmanager_schedule_lena_müller")
-        hass, entry, registry, session = self.prepare([row], [self.login(self.short_student)])
-        save = registry._store.async_save.side_effect
-        registry._store.async_save.side_effect = None
-        with self.assertRaises(integration.ConfigEntryNotReady):
-            await integration.async_migrate_entry(hass, entry)
-        self.assertEqual(entry.version, 2)
-        self.assertEqual(row.unique_id, "schulmanager_schedule_101")
-        registry._store.async_save.side_effect = save
-        self.assertTrue(await integration.async_migrate_entry(hass, entry))
-        self.assertEqual(entry.version, 3)
-        self.assertEqual(len(session.posts), 1)
-        registry.async_update_entity.assert_called_once()
 
 
 class SetupRetryTests(unittest.IsolatedAsyncioTestCase):
@@ -949,28 +747,26 @@ class ReauthTests(unittest.IsolatedAsyncioTestCase):
             kept = integration._resolve_student_owners(hass, entry, students, incomplete)
         return kept, hass, entry
 
-    def test_duplicate_id_without_recorded_owner_is_ambiguous_on_new_and_old_entries(self):
-        for existing in ((), (7,)):
-            with self.subTest(existing=existing), self.assertLogs(integration._LOGGER, "WARNING") as logs:
-                kept, hass, _ = self.resolve(
-                    [self.student(7, 11), self.student(7, 22), self.student(8, 11)], existing=existing
-                )
-            self.assertEqual(kept, [self.student(8, 11)])
-            saved = hass.config_entries.async_update_entry.call_args.kwargs["data"]["student_schools"]
-            self.assertEqual(saved, {"8": 11})            # the ambiguous ID is never recorded
-            self.assertNotIn("7", "".join(logs.output))
+    def keys(self, students):
+        return [(student["_institution_id"], student.get("_key", student["id"])) for student in students]
 
-    def test_recorded_owner_keeps_its_id_and_the_other_school_is_withheld(self):
-        with self.assertLogs(integration._LOGGER, "WARNING"):
-            kept, hass, _ = self.resolve([self.student(7, 22), self.student(7, 11)], recorded={"7": 11})
-        self.assertEqual(kept, [self.student(7, 11)])
+    def test_shared_id_without_recorded_owner_gives_nobody_the_plain_id(self):
+        kept, hass, _ = self.resolve([self.student(7, 11), self.student(7, 22), self.student(8, 11)])
+        self.assertEqual(self.keys(kept), [(11, "11-7"), (22, "22-7"), (11, 8)])
+        saved = hass.config_entries.async_update_entry.call_args.kwargs["data"]["student_schools"]
+        self.assertEqual(saved, {"7": "shared", "8": 11})
+        # The next start gives the same keys, also while one school is unreachable.
+        kept, _, _ = self.resolve([self.student(7, 22)], recorded=saved, incomplete=True)
+        self.assertEqual(self.keys(kept), [(22, "22-7")])
+
+    def test_recorded_owner_keeps_its_id_and_the_other_school_gets_an_own_key(self):
+        kept, hass, _ = self.resolve([self.student(7, 22), self.student(7, 11)], recorded={"7": 11})
+        self.assertEqual(self.keys(kept), [(22, "22-7"), (11, 7)])
         hass.config_entries.async_update_entry.assert_not_called()
 
     def test_entity_never_switches_to_another_school_after_outage_or_restart(self):
-        # School 11 owned ID 7. After an outage only school 22 delivers ID 7: withheld.
-        with self.assertLogs(integration._LOGGER, "WARNING"):
-            kept, hass, _ = self.resolve([self.student(7, 22)], recorded={"7": 11}, incomplete=True)
-        self.assertEqual(kept, [])
+        kept, hass, _ = self.resolve([self.student(7, 22)], recorded={"7": 11}, incomplete=True)
+        self.assertEqual(self.keys(kept), [(22, "22-7")])
         hass.config_entries.async_update_entry.assert_not_called()   # owner never overwritten
 
     def test_existing_entities_without_owner_wait_for_all_schools_before_an_owner_is_recorded(self):
@@ -1182,7 +978,7 @@ class APIMaintenanceTests(unittest.IsolatedAsyncioTestCase):
         client.token = None
         client.institution_id = 42
         await client._ensure_authenticated()
-        client.authenticate.assert_awaited_once_with(institution_id=42)
+        client.authenticate.assert_awaited_once_with(institution_id=42, user_id=None)
 
     async def test_real_authentication_and_multi_school_login_paths(self):
         client = api_module.SchulmanagerAPI("synthetic-user", "synthetic-password", Session(replies=[

@@ -19,12 +19,27 @@
           "include_letters": "Includi lettere/messaggi",
           "include_grades": "Includi voti (sperimentale)",
           "schedule_highlight": "Evidenzia modifiche orario (usa emoji)",
-          "schedule_hide_cancelled_no_highlight": "Nascondi cancellazioni quando evidenziazione disattivata"
+          "schedule_hide_cancelled_no_highlight": "Nascondi cancellazioni quando evidenziazione disattivata",
+          "include_messages": "Include unread messages"
         }
       },
       "reauth_confirm": {
-        "title": "Autentica di nuovo Schulmanager Online",
-        "description": "Schulmanager Online ha rifiutato la password salvata per {email}. Inserisci la password attuale per continuare.",
+        "title": "Sign in again",
+        "description": "Sign in to {email} again. Leave the password empty to keep the saved one, for example if only a new two-factor code is needed.",
+        "data": {
+          "password": "Password"
+        }
+      },
+      "two_factor": {
+        "title": "Two-factor code",
+        "description": "Schulmanager Online asks for a two-factor code for {account}. Enter the code from the e-mail or your authenticator app. Home Assistant is then remembered as a device, so you normally need this only once.",
+        "data": {
+          "code": "Code"
+        }
+      },
+      "reconfigure": {
+        "title": "Change password or update schools",
+        "description": "Enter a new password for {email}, or leave it empty to keep the saved one. This also finds schools that were added to the account. Entities and history are kept.",
         "data": {
           "password": "Password"
         }
@@ -34,11 +49,21 @@
       "cannot_connect": "Impossibile connettersi a Schulmanager Online",
       "invalid_auth": "Email o password non validi",
       "no_students": "Nessuno studente trovato per questo account",
-      "unknown": "Errore imprevisto"
+      "unknown": "Errore imprevisto",
+      "timeout": "Connection timeout - please try again",
+      "invalid_response": "Received invalid response from server",
+      "invalid_code": "The code was not accepted"
     },
     "abort": {
       "already_configured": "Account già configurato",
-      "reauth_successful": "Password aggiornata correttamente"
+      "reauth_successful": "Signed in again",
+      "reconfigure_successful": "Account updated",
+      "cannot_connect": "Impossibile connettersi a Schulmanager Online",
+      "invalid_auth": "Email o password non validi",
+      "no_students": "Nessuno studente trovato per questo account",
+      "timeout": "Connection timeout - please try again",
+      "invalid_response": "Received invalid response from server",
+      "unknown": "Errore imprevisto"
     }
   },
   "options": {
@@ -53,12 +78,12 @@
           "include_letters": "Includi lettere/messaggi",
           "include_grades": "Includi voti (sperimentale)",
           "schedule_highlight": "Evidenzia modifiche orario (usa emoji)",
-          "schedule_hide_cancelled_no_highlight": "Nascondi cancellazioni quando evidenziazione disattivata"
+          "schedule_hide_cancelled_no_highlight": "Nascondi cancellazioni quando evidenziazione disattivata",
+          "include_messages": "Include unread messages"
         }
       }
     }
-  }
-  ,
+  },
   "services": {
     "clear_cache": {
       "name": "Svuota cache di autenticazione",
@@ -71,6 +96,12 @@
     "clear_debug": {
       "name": "Cancella file di debug",
       "description": "Elimina i dump di debug salvati dall'integrazione sull'host."
+    }
+  },
+  "issues": {
+    "school_login_failed": {
+      "title": "Login failed at {school}",
+      "description": "{school} rejected the saved password. The other schools of this account keep working.\n\nEach school can have its own password. Set the same password for all schools of the account in Schulmanager, then open the integration and choose **Reconfigure**."
     }
   }
 }
