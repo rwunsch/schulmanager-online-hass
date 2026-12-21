@@ -13,7 +13,7 @@
  * - Teacher names with abbreviation fallback
  * - Substitution and change highlighting
  * - ResizeObserver for dynamic column sizing
- * - Real sensor data integration with fallback to sample data
+ * - Real sensor data integration with explicit empty states
  * 
  * @version 3.1.0
  * @author Fixed for column flow and sensor data
@@ -24,7 +24,6 @@ class SchulmanagerScheduleCard extends HTMLElement {
     super();
     this._config = null;
     this._hass = null;
-    this._studentData = null;
     this._scheduleData = [];
     this._isInitialized = false;
     this._renderTimeout = null;
@@ -105,7 +104,11 @@ class SchulmanagerScheduleCard extends HTMLElement {
       ...config
     };
 
-    console.log('🔧 Config set:', this._config);
+    const student = this._extractStudentFromEntity();
+    this._scheduleEntityIds = student
+      ? ['this_week', 'schedule', 'lessons'].map(type => `sensor.schulmanager_${student}_${type}`)
+      : [];
+    if (this._hass) this._scheduleData = this._extractScheduleData();
     this._isInitialized = true;
     this._scheduleRender();
   }
@@ -117,13 +120,14 @@ class SchulmanagerScheduleCard extends HTMLElement {
   set hass(hass) {
     const oldHass = this._hass;
     this._hass = hass;
+    if (!this._config) return;
     
     // Update column size first
     this._updateColumnSize();
     
     // Check if relevant entities changed
     if (this._hasRelevantChanges(oldHass, hass)) {
-      this._updateData();
+      this._scheduleData = this._extractScheduleData();
       this._scheduleRender();
     }
   }
@@ -135,18 +139,18 @@ class SchulmanagerScheduleCard extends HTMLElement {
    * @returns {boolean} True if relevant changes detected
    */
   _hasRelevantChanges(oldHass, newHass) {
-    if (!oldHass || !this._config) return true;
-    
-    const entityId = this._config.entity;
-    const oldEntity = oldHass.states[entityId];
-    const newEntity = newHass.states[entityId];
-    
-    if (!oldEntity && !newEntity) return false;
-    if (!oldEntity || !newEntity) return true;
-    
-    // Check if state or attributes changed
-    return oldEntity.state !== newEntity.state || 
-           JSON.stringify(oldEntity.attributes) !== JSON.stringify(newEntity.attributes);
+    if (!oldHass) return true;
+
+    const entityIds = new Set([this._config.entity, ...this._scheduleEntityIds]);
+    return [...entityIds].some(entityId => {
+      const oldEntity = oldHass.states[entityId];
+      const newEntity = newHass.states[entityId];
+
+      if (oldEntity === newEntity) return false;
+      if (!oldEntity || !newEntity) return true;
+      return oldEntity.state !== newEntity.state ||
+        JSON.stringify(oldEntity.attributes) !== JSON.stringify(newEntity.attributes);
+    });
   }
 
   /**
@@ -240,47 +244,6 @@ class SchulmanagerScheduleCard extends HTMLElement {
   }
 
   /**
-   * Update internal data from Home Assistant
-   */
-  _updateData() {
-    if (!this._hass || !this._config) return;
-    
-    try {
-      // Get student name from entity
-      const student = this._extractStudentFromEntity();
-      if (!student) {
-        console.warn('🔧 No student found');
-        this._studentData = null;
-        this._scheduleData = this._generateSampleData();
-        return;
-      }
-      
-      // Get all student sensors
-      this._studentData = this._getStudentSensors(student);
-      
-      // Check if we have the required sensors
-      if (!this._studentData || Object.keys(this._studentData).length === 0) {
-        console.warn('🔧 No student sensors found, using sample data');
-        this._scheduleData = this._generateSampleData();
-        return;
-      }
-      
-      // Extract schedule data from sensors
-      this._scheduleData = this._extractScheduleData();
-      
-      console.log(`🔧 Updated data for student: ${student}`, {
-        sensors: Object.keys(this._studentData),
-        lessons: this._scheduleData?.length || 0
-      });
-      
-    } catch (error) {
-      console.error('🔧 Error updating data:', error);
-      this._studentData = null;
-      this._scheduleData = this._generateSampleData();
-    }
-  }
-
-  /**
    * Extract student name from configured entity
    * @returns {string|null} Student name
    */
@@ -301,128 +264,54 @@ class SchulmanagerScheduleCard extends HTMLElement {
       }
     }
     
-    console.warn(`🔧 Could not extract student from entity: ${entityId}`);
     return null;
   }
 
-  /**
-   * Get all sensors for a student
-   * @param {string} student - Student name
-   * @returns {Object} Student sensors
-   */
-  _getStudentSensors(student) {
-    const sensors = {};
-    const sensorTypes = ['this_week', 'schedule', 'lessons', 'current_lesson', 'next_lesson', 'lessons_today'];
-    
-    for (const type of sensorTypes) {
-      const entityId = `sensor.schulmanager_${student}_${type}`;
-      const entity = this._hass.states[entityId];
-      
-      if (entity) {
-        sensors[type] = entity;
-        console.log(`🔧 Found sensor: ${entityId}`);
-      }
-    }
-    
-    console.log(`🔧 Found ${Object.keys(sensors).length} sensors for student: ${student}`);
-    return sensors;
+  _isUnavailable(entity) {
+    return entity.state === 'unavailable' || entity.state === 'unknown';
   }
 
   /**
-   * Extract schedule data from sensors with enhanced data parsing
-   * @returns {Array} Schedule data array
+   * Use the first available source with usable lessons in the existing priority order.
    */
   _extractScheduleData() {
-    if (!this._studentData) {
-      console.warn('🔧 No student data available');
-      return this._generateSampleData();
-    }
+    for (const entityId of this._scheduleEntityIds) {
+      const sensor = this._hass.states[entityId];
+      if (!sensor?.attributes || this._isUnavailable(sensor)) continue;
 
-    // Try different sensor sources in order of preference
-    const possibleSensors = [
-      this._studentData.this_week,
-      this._studentData.schedule,
-      this._studentData.lessons
-    ].filter(sensor => sensor && sensor.attributes);
-
-    for (const sensor of possibleSensors) {
-      // Try different attribute names that might contain lesson data
-      const possibleAttributes = ['lessons', 'schedule', 'data', 'items'];
-      
-      for (const attrName of possibleAttributes) {
+      for (const attrName of ['lessons', 'schedule', 'data', 'items']) {
         const lessons = sensor.attributes[attrName];
-        
-        if (Array.isArray(lessons) && lessons.length > 0) {
-          console.log(`🔧 Found ${lessons.length} lessons in sensor attribute '${attrName}'`);
-          console.log('🔧 Sample lesson data:', lessons[0]);
-          
-          const parsedLessons = lessons.map((lesson, index) => {
-            const parsedLesson = {
-              // Basic info
-              date: lesson.date,
-              day: this._convertDateToDay(lesson.date),
-              hour: this._parseHour(lesson),
-              
-              // Subject info
-              subject: lesson.subject || lesson.name || lesson.title || 'Unknown',
-              subject_abbreviation: lesson.subject_abbreviation || lesson.abbreviation || lesson.short || this._createAbbreviation(lesson.subject || lesson.name),
-              
-              // Teacher info
-              teacher: this._getTeacherName(lesson),
-              teacher_abbreviation: lesson.teacher_abbreviation || lesson.teacher_short || lesson.teacher || '',
-              teacher_firstname: lesson.teacher_firstname || lesson.teacher_first || '',
-              teacher_lastname: lesson.teacher_lastname || lesson.teacher_last || '',
-              
-              // Location and timing
-              room: lesson.room || lesson.classroom || lesson.location || '',
-              time: lesson.time || lesson.period || '',
-              start_time: lesson.start_time || lesson.start || '',
-              end_time: lesson.end_time || lesson.end || '',
-              
-              // Status
-              type: lesson.type || lesson.kind || 'regularLesson',
-              is_substitution: lesson.is_substitution || lesson.substitution || lesson.is_replacement || false,
-              comment: lesson.comment || lesson.note || lesson.remark || '',
-              
-              // Internal
-              class_hour: lesson.class_hour || lesson.hour || lesson.period_number || null
-            };
-            
-            // Debug first few lessons
-            if (index < 3) {
-              console.log(`🔧 Parsed lesson ${index + 1}:`, parsedLesson);
-            }
-            
-            return parsedLesson;
-          }).filter(lesson => lesson.day && lesson.subject !== 'Unknown'); // Filter out invalid lessons
-          
-          if (parsedLessons.length > 0) {
-            console.log(`🔧 Successfully parsed ${parsedLessons.length} real lessons`);
-            return parsedLessons;
-          }
-        }
+        if (!Array.isArray(lessons)) continue;
+
+        const parsedLessons = lessons.map(lesson => this._parseLesson(lesson)).filter(Boolean);
+        if (parsedLessons.length > 0) return parsedLessons;
       }
     }
-    
-    console.warn('🔧 No valid lesson data found in sensors, using sample data');
-    console.log('🔧 Available sensors:', Object.keys(this._studentData));
-    
-    // Log sensor contents for debugging
-    Object.entries(this._studentData).forEach(([key, sensor]) => {
-      if (sensor && sensor.attributes) {
-        console.log(`🔧 Sensor ${key} attributes:`, Object.keys(sensor.attributes));
-        Object.entries(sensor.attributes).forEach(([attrKey, attrValue]) => {
-          if (Array.isArray(attrValue)) {
-            console.log(`🔧 ${key}.${attrKey}: array with ${attrValue.length} items`);
-            if (attrValue.length > 0) {
-              console.log(`🔧 ${key}.${attrKey}[0]:`, attrValue[0]);
-            }
-          }
-        });
-      }
-    });
-    
-    return this._generateSampleData();
+
+    return [];
+  }
+
+  _parseLesson(lesson) {
+    if (!lesson || typeof lesson !== 'object') return null;
+
+    const day = this._convertDateToDay(lesson.date);
+    const subject = lesson.subject || lesson.name || lesson.title;
+    if (!day || typeof subject !== 'string' || subject === 'Unknown') return null;
+
+    return {
+      day,
+      hour: this._parseHour(lesson),
+      subject,
+      subject_abbreviation: lesson.subject_abbreviation || lesson.abbreviation || lesson.short ||
+        this._createAbbreviation(lesson.subject || lesson.name),
+      teacher: this._getTeacherName(lesson),
+      teacher_abbreviation: lesson.teacher_abbreviation || lesson.teacher_short || lesson.teacher || '',
+      room: lesson.room || lesson.classroom || lesson.location || '',
+      time: lesson.time || lesson.period || '',
+      type: lesson.type || lesson.kind || 'regularLesson',
+      is_substitution: lesson.is_substitution || lesson.substitution || lesson.is_replacement || false,
+      comment: lesson.comment || lesson.note || lesson.remark || ''
+    };
   }
 
   /**
@@ -431,75 +320,12 @@ class SchulmanagerScheduleCard extends HTMLElement {
    * @returns {string} Teacher name
    */
   _getTeacherName(lesson) {
-    if (lesson.teacher_firstname && lesson.teacher_lastname) {
+    if (typeof lesson.teacher_firstname === 'string' && lesson.teacher_firstname &&
+        typeof lesson.teacher_lastname === 'string' && lesson.teacher_lastname) {
       return `${lesson.teacher_firstname} ${lesson.teacher_lastname}`;
     }
     
     return lesson.teacher || lesson.teacher_name || lesson.instructor || '';
-  }
-
-  /**
-   * Generate sample data for testing when no real data is available
-   * @returns {Array} Sample lesson data
-   */
-  _generateSampleData() {
-    const days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'];
-    const subjects = [
-      { name: 'Mathematics', abbr: 'Math' },
-      { name: 'English', abbr: 'Eng' },
-      { name: 'Science', abbr: 'Sci' },
-      { name: 'History', abbr: 'Hist' },
-      { name: 'Physical Education', abbr: 'PE' },
-      { name: 'German', abbr: 'Ger' },
-      { name: 'Biology', abbr: 'Bio' },
-      { name: 'Chemistry', abbr: 'Chem' }
-    ];
-    const teachers = [
-      { first: 'John', last: 'Smith', abbr: 'JS' },
-      { first: 'Mary', last: 'Johnson', abbr: 'MJ' },
-      { first: 'David', last: 'Brown', abbr: 'DB' },
-      { first: 'Sarah', last: 'Wilson', abbr: 'SW' },
-      { first: 'Michael', last: 'Davis', abbr: 'MD' }
-    ];
-    
-    const sampleLessons = [];
-    const today = new Date();
-    const monday = new Date(today.setDate(today.getDate() - today.getDay() + 1));
-    
-    days.forEach((day, dayIndex) => {
-      const lessonDate = new Date(monday);
-      lessonDate.setDate(monday.getDate() + dayIndex);
-      
-      for (let hour = 1; hour <= 6; hour++) {
-        if (Math.random() > 0.2) { // 80% chance of having a lesson
-          const subject = subjects[Math.floor(Math.random() * subjects.length)];
-          const teacher = teachers[Math.floor(Math.random() * teachers.length)];
-          
-          sampleLessons.push({
-            date: lessonDate.toISOString().split('T')[0],
-            day: day,
-            hour: hour,
-            subject: subject.name,
-            subject_abbreviation: subject.abbr,
-            teacher: `${teacher.first} ${teacher.last}`,
-            teacher_abbreviation: teacher.abbr,
-            teacher_firstname: teacher.first,
-            teacher_lastname: teacher.last,
-            room: `Room ${Math.floor(Math.random() * 30) + 101}`,
-            time: `${7 + hour}:00-${8 + hour}:00`,
-            start_time: `${7 + hour}:00`,
-            end_time: `${8 + hour}:00`,
-            type: 'regularLesson',
-            is_substitution: Math.random() > 0.9,
-            comment: Math.random() > 0.8 ? 'Sample note' : '',
-            class_hour: hour
-          });
-        }
-      }
-    });
-    
-    console.log('🔧 Generated sample data with', sampleLessons.length, 'lessons');
-    return sampleLessons;
   }
 
   /**
@@ -508,16 +334,11 @@ class SchulmanagerScheduleCard extends HTMLElement {
    * @returns {string|null} Day name
    */
   _convertDateToDay(dateStr) {
-    if (!dateStr) return null;
-    
-    try {
-      const date = new Date(dateStr);
-      const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-      return days[date.getDay()];
-    } catch (error) {
-      console.warn(`🔧 Could not convert date: ${dateStr}`);
-      return null;
-    }
+    if (!dateStr || (typeof dateStr !== 'string' && typeof dateStr !== 'number')) return null;
+
+    const date = new Date(dateStr);
+    const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+    return days[date.getDay()];
   }
 
   /**
@@ -530,13 +351,15 @@ class SchulmanagerScheduleCard extends HTMLElement {
     const hourFields = ['hour', 'class_hour', 'period', 'period_number'];
     
     for (const field of hourFields) {
-      if (lesson[field] && !isNaN(lesson[field])) {
-        return parseInt(lesson[field]);
+      const value = lesson[field];
+      if ((typeof value === 'string' || typeof value === 'number') && value && !isNaN(value)) {
+        const hour = parseInt(value);
+        if (Number.isFinite(hour)) return hour;
       }
     }
     
     // Try to extract from time string
-    if (lesson.time) {
+    if (typeof lesson.time === 'string') {
       const match = lesson.time.match(/(\d+)/);
       if (match) {
         return parseInt(match[1]);
@@ -552,7 +375,7 @@ class SchulmanagerScheduleCard extends HTMLElement {
    * @returns {string} Abbreviation
    */
   _createAbbreviation(subject) {
-    if (!subject) return '';
+    if (typeof subject !== 'string') return '';
     
     // Split by spaces and take first letter of each word
     return subject
@@ -560,6 +383,13 @@ class SchulmanagerScheduleCard extends HTMLElement {
       .map(word => word.charAt(0).toUpperCase())
       .join('')
       .substring(0, 4); // Max 4 characters
+  }
+
+  // Escape external values before inserting them into HTML text or quoted attributes.
+  _escapeHtml(value) {
+    if (typeof value !== 'string' && typeof value !== 'number') return '';
+    const entities = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+    return String(value).replace(/[&<>"']/g, character => entities[character]);
   }
 
   /**
@@ -607,7 +437,7 @@ class SchulmanagerScheduleCard extends HTMLElement {
           <div class="card-content error">
             <div class="error-message">
               <h3>Error rendering schedule card</h3>
-              <p>${error.message}</p>
+              <p>${this._escapeHtml(error.message)}</p>
               <small>Check the browser console for more details</small>
             </div>
           </div>
@@ -637,21 +467,24 @@ class SchulmanagerScheduleCard extends HTMLElement {
       return '<div class="loading">Loading Home Assistant...</div>';
     }
     
-    if (!this._scheduleData || this._scheduleData.length === 0) {
-      return `
-        <div class="no-data">
-          <h3>No schedule data available</h3>
-          <p>Make sure the Schulmanager integration is configured and the entity "${this._config.entity}" exists.</p>
-          <small>Using sample data for demonstration</small>
-        </div>
-      `;
+    const configuredEntity = this._hass.states[this._config.entity];
+    const entityId = this._escapeHtml(this._config.entity);
+    let notice = '';
+    if (!configuredEntity) {
+      notice = `<div class="no-data" role="status">Configured entity "${entityId}" was not found.</div>`;
+    } else if (this._isUnavailable(configuredEntity)) {
+      notice = `<div class="no-data" role="status">Configured entity "${entityId}" is unavailable.</div>`;
     }
-    
-    const viewMode = this._config.view || 'weekly_matrix';
-    
-    switch (viewMode) {
-      case 'weekly_matrix':
-        return this._renderWeeklyMatrix();
+
+    if (this._scheduleData.length === 0) {
+      return notice || '<div class="no-data" role="status">No lessons available.</div>';
+    }
+
+    return notice + this._renderView();
+  }
+
+  _renderView() {
+    switch (this._config.view) {
       case 'weekly_list':
         return this._renderWeeklyList();
       case 'daily_list':
@@ -674,7 +507,7 @@ class SchulmanagerScheduleCard extends HTMLElement {
     
     let html = `
       <div class="schedule-header">
-        <h2>${this._config.title}</h2>
+        <h2>${this._escapeHtml(this._config.title)}</h2>
         <div class="week-info">${this._getCurrentWeek()}</div>
       </div>
       <div class="weekly-matrix">
@@ -683,7 +516,7 @@ class SchulmanagerScheduleCard extends HTMLElement {
     `;
     
     timeSlots.forEach(hour => {
-      html += `<div class="time-slot" data-hour="${hour}">${hour}.</div>`;
+      html += `<div class="time-slot" data-hour="${this._escapeHtml(hour)}">${this._escapeHtml(hour)}.</div>`;
     });
     
     html += '</div>';
@@ -715,7 +548,7 @@ class SchulmanagerScheduleCard extends HTMLElement {
    */
   _renderMatrixCell(lesson, day, hour) {
     if (!lesson) {
-      return `<div class="lesson-cell empty" data-day="${day}" data-hour="${hour}"></div>`;
+      return `<div class="lesson-cell empty" data-day="${day}" data-hour="${this._escapeHtml(hour)}"></div>`;
     }
     
     const classes = ['lesson-cell'];
@@ -723,17 +556,17 @@ class SchulmanagerScheduleCard extends HTMLElement {
     if (lesson.type === 'break') classes.push('break');
     
     return `
-      <div class="${classes.join(' ')}" data-day="${day}" data-hour="${hour}">
+      <div class="${classes.join(' ')}" data-day="${day}" data-hour="${this._escapeHtml(hour)}">
         <div class="lesson-subject">
-          <span class="full-name">${lesson.subject}</span>
-          <span class="abbreviation">${lesson.subject_abbreviation}</span>
+          <span class="full-name">${this._escapeHtml(lesson.subject)}</span>
+          <span class="abbreviation">${this._escapeHtml(lesson.subject_abbreviation)}</span>
         </div>
         <div class="lesson-teacher">
-          <span class="full-name">${lesson.teacher}</span>
-          <span class="abbreviation">${lesson.teacher_abbreviation}</span>
+          <span class="full-name">${this._escapeHtml(lesson.teacher)}</span>
+          <span class="abbreviation">${this._escapeHtml(lesson.teacher_abbreviation)}</span>
         </div>
-        <div class="lesson-room">${lesson.room}</div>
-        ${lesson.comment ? `<div class="lesson-comment">${lesson.comment}</div>` : ''}
+        <div class="lesson-room">${this._escapeHtml(lesson.room)}</div>
+        ${lesson.comment ? `<div class="lesson-comment">${this._escapeHtml(lesson.comment)}</div>` : ''}
       </div>
     `;
   }
@@ -806,7 +639,7 @@ class SchulmanagerScheduleCard extends HTMLElement {
     
     let html = `
       <div class="schedule-header">
-        <h2>${this._config.title}</h2>
+        <h2>${this._escapeHtml(this._config.title)}</h2>
         <div class="week-info">${this._getCurrentWeek()}</div>
       </div>
       <div class="weekly-list">
@@ -868,20 +701,20 @@ class SchulmanagerScheduleCard extends HTMLElement {
     
     return `
       <div class="${classes.join(' ')}">
-        <div class="lesson-time">${lesson.time || lesson.hour + '.'}</div>
+        <div class="lesson-time">${this._escapeHtml(lesson.time || lesson.hour + '.')}</div>
         <div class="lesson-info">
           <div class="lesson-subject">
-            <span class="full-name">${lesson.subject}</span>
-            <span class="abbreviation">${lesson.subject_abbreviation}</span>
+            <span class="full-name">${this._escapeHtml(lesson.subject)}</span>
+            <span class="abbreviation">${this._escapeHtml(lesson.subject_abbreviation)}</span>
           </div>
           <div class="lesson-details">
             <span class="teacher">
-              <span class="full-name">${lesson.teacher}</span>
-              <span class="abbreviation">${lesson.teacher_abbreviation}</span>
+              <span class="full-name">${this._escapeHtml(lesson.teacher)}</span>
+              <span class="abbreviation">${this._escapeHtml(lesson.teacher_abbreviation)}</span>
             </span>
-            ${lesson.room ? `<span class="room">${lesson.room}</span>` : ''}
+            ${lesson.room ? `<span class="room">${this._escapeHtml(lesson.room)}</span>` : ''}
           </div>
-          ${lesson.comment ? `<div class="comment">${lesson.comment}</div>` : ''}
+          ${lesson.comment ? `<div class="comment">${this._escapeHtml(lesson.comment)}</div>` : ''}
         </div>
       </div>
     `;
@@ -897,7 +730,7 @@ class SchulmanagerScheduleCard extends HTMLElement {
     
     let html = `
       <div class="schedule-header">
-        <h2>${this._config.title}</h2>
+        <h2>${this._escapeHtml(this._config.title)}</h2>
         <div class="day-info">Today - ${today}</div>
       </div>
       <div class="daily-list">
@@ -928,20 +761,20 @@ class SchulmanagerScheduleCard extends HTMLElement {
     
     return `
       <div class="${classes.join(' ')}">
-        <div class="lesson-time">${lesson.time || lesson.hour + '.'}</div>
+        <div class="lesson-time">${this._escapeHtml(lesson.time || lesson.hour + '.')}</div>
         <div class="lesson-content">
           <div class="subject-teacher">
             <span class="subject">
-              <span class="full-name">${lesson.subject}</span>
-              <span class="abbreviation">${lesson.subject_abbreviation}</span>
+              <span class="full-name">${this._escapeHtml(lesson.subject)}</span>
+              <span class="abbreviation">${this._escapeHtml(lesson.subject_abbreviation)}</span>
             </span>
             <span class="teacher">
-              <span class="full-name">${lesson.teacher}</span>
-              <span class="abbreviation">${lesson.teacher_abbreviation}</span>
+              <span class="full-name">${this._escapeHtml(lesson.teacher)}</span>
+              <span class="abbreviation">${this._escapeHtml(lesson.teacher_abbreviation)}</span>
             </span>
           </div>
-          ${lesson.room ? `<div class="room">${lesson.room}</div>` : ''}
-          ${lesson.comment ? `<div class="comment">${lesson.comment}</div>` : ''}
+          ${lesson.room ? `<div class="room">${this._escapeHtml(lesson.room)}</div>` : ''}
+          ${lesson.comment ? `<div class="comment">${this._escapeHtml(lesson.comment)}</div>` : ''}
         </div>
       </div>
     `;
@@ -958,7 +791,7 @@ class SchulmanagerScheduleCard extends HTMLElement {
     
     let html = `
       <div class="compact-header">
-        <h3>${this._config.title}</h3>
+        <h3>${this._escapeHtml(this._config.title)}</h3>
       </div>
       <div class="compact-lessons">
     `;
@@ -972,10 +805,10 @@ class SchulmanagerScheduleCard extends HTMLElement {
         
         html += `
           <div class="${classes.join(' ')}">
-            <span class="time">${lesson.time || lesson.hour + '.'}</span>
-            <span class="subject">${lesson.subject_abbreviation || lesson.subject}</span>
-            <span class="teacher">${lesson.teacher_abbreviation || lesson.teacher}</span>
-            ${lesson.room ? `<span class="room">${lesson.room}</span>` : ''}
+            <span class="time">${this._escapeHtml(lesson.time || lesson.hour + '.')}</span>
+            <span class="subject">${this._escapeHtml(lesson.subject_abbreviation || lesson.subject)}</span>
+            <span class="teacher">${this._escapeHtml(lesson.teacher_abbreviation || lesson.teacher)}</span>
+            ${lesson.room ? `<span class="room">${this._escapeHtml(lesson.room)}</span>` : ''}
           </div>
         `;
       });

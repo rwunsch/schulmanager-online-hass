@@ -15,7 +15,7 @@ KID={1:{"id":101,"firstname":"Anna","lastname":"Test","classId":1},2:{"id":202,"
 class World:
     blocked=set(); fail=set()
 W=World()
-async def login(self,*,institution_id=None): self.token="t"; self.institution_id=institution_id; self.token_expires=dt_util.now().replace(tzinfo=None)+timedelta(hours=9)
+async def login(self,*,institution_id=None,user_id=None): self.token="t"; self.institution_id=institution_id; self.token_expires=dt_util.now().replace(tzinfo=None)+timedelta(hours=9)
 async def students(self): return [dict(KID[self.institution_id])]
 def days():
     d=dt_util.now().date(); m=d-timedelta(days=d.weekday()); return [m+timedelta(days=x) for x in range(14) if x%7<5]

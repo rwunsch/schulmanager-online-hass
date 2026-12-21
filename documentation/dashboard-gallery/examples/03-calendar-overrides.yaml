@@ -1,0 +1,78 @@
+# Paste into a fresh dashboard's raw configuration editor.
+# Install 03-calendar-bridge.yaml first; replace sensor.example_lessons_today.
+title: Schule – Kalenderregeln
+views:
+  - title: Persönlicher Tagesplan
+    path: schule-kalenderregeln
+    cards:
+      - type: markdown
+        title: Tagesplan mit lokalen Kalenderregeln
+        content: |-
+          {% set source = 'sensor.example_lessons_today' %}
+          {% set helper = 'sensor.schulmanager_gallery_calendar_rules' %}
+          {% set rows = state_attr(source, 'lessons') %}
+          {% set rule_ready = is_state(helper, 'ready') and state_attr(helper, 'date') == now().date().isoformat() %}
+          {% set rules = (state_attr(helper, 'rules') or []) if rule_ready else [] %}
+          {% set display = namespace(rows=[], hidden=[], applied=[], seen=[]) %}
+          {% if not rule_ready %}
+          **Kalenderregeln sind nicht verfügbar.** Der Schulplan bleibt sichtbar.
+          {% endif %}
+          {% if has_value(source) and rows is not none %}
+          {% if state_attr(source, 'data_status') == 'stale' %}
+          **Hinweis:** Schulplan aus den zuletzt geladenen Daten.
+          {% endif %}
+          {% for row in rows if row.date == now().date().isoformat() %}
+            {% set hour = row.class_hour | default(0, true) | int(0) %}
+            {% set selected = namespace(rule=none) %}
+            {% for rule in rules if rule.action in ['hide', 'replace'] and rule.first <= hour <= rule.last %}
+              {% if selected.rule is none %}{% set selected.rule = rule %}{% endif %}
+            {% endfor %}
+            {% if selected.rule is none %}
+              {% set display.rows = display.rows + [{
+                'hour': hour, 'time': row.time | default('–', true), 'start': (row.time | default('99:99', true))[:5],
+                'title': row.subject | default('Freistunde' if row.type == 'freeHour' else '–', true),
+                'room': row.room | default('', true), 'teacher': row.teacher | default('', true),
+                'status': '🔴 Ausfall' if row.type == 'cancelledLesson' else '🟠 Änderung' if row.type == 'changedLesson' or row.is_substitution | default(false) else '🔵 Schultermin' if row.type == 'event' else 'Schulplan'
+              }] %}
+            {% elif hour not in display.seen %}
+              {% set display.seen = display.seen + [hour] %}
+              {% if selected.rule.action == 'hide' %}
+                {% set display.hidden = display.hidden + [hour] %}
+              {% elif selected.rule not in display.applied %}
+                {% set display.applied = display.applied + [selected.rule] %}
+                {% set display.rows = display.rows + [{
+                  'hour': selected.rule.first ~ '–' ~ selected.rule.last if selected.rule.first != selected.rule.last else selected.rule.first,
+                  'time': selected.rule.time, 'start': selected.rule.start,
+                  'title': selected.rule.title, 'room': selected.rule.room, 'teacher': selected.rule.teacher,
+                  'status': '🔵 Ersetzt'
+                }] %}
+              {% endif %}
+            {% endif %}
+          {% endfor %}
+          {% else %}
+          **Schulplan nicht verfügbar.** Es werden nur lokale Zusatztermine angezeigt.
+          {% endif %}
+          {% for rule in rules if rule.action == 'add' %}
+            {% set display.rows = display.rows + [{
+              'hour': rule.first, 'time': rule.time, 'start': rule.start, 'title': rule.title,
+              'room': rule.room, 'teacher': rule.teacher, 'status': '🟢 Zusatz'
+            }] %}
+          {% endfor %}
+
+          🔵 Ersetzt · 🟢 Zusatz{% if display.hidden %} · Ausgeblendet: {{ display.hidden | sort | join(', ') }}{% endif %}
+
+          {% filter replace('\n', ' ') %}<table>
+          <thead><tr><th>Zeit / Stunde</th><th>Termin</th><th>Raum / Lehrkraft</th><th>Quelle</th></tr></thead>
+          <tbody>
+          {% for row in display.rows | sort(attribute='start') %}
+          <tr>
+          <td>{{ row.time | e }}{% if row.hour %}<br>Std. {{ row.hour | e }}{% endif %}</td>
+          <td><strong>{{ row.title | e }}</strong></td>
+          <td>{{ row.room | default('–', true) | e }}{% if row.teacher %}<br>{{ row.teacher | e }}{% endif %}</td>
+          <td>{{ row.status | e }}</td>
+          </tr>
+          {% else %}
+          <tr><td colspan="4">Keine Einträge für heute.</td></tr>
+          {% endfor %}
+          </tbody>
+          </table>{% endfilter %}

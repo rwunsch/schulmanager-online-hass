@@ -14,24 +14,32 @@
         "description": "Настройте интеграцию Schulmanager Online.\n\nНайденные студенты: {students}",
         "data": {
           "lookahead_weeks": "Недели вперед (1-4)",
-          "include_homework": "Включить календарь домашних заданий",
+          "include_homework": "Включить домашние задания",
           "include_exams": "Включить экзамены/тесты",
           "include_letters": "Включить письма/сообщения",
           "include_grades": "Включить оценки (экспериментально)",
           "schedule_highlight": "Выделять изменения расписания (использовать эмодзи)",
-          "schedule_hide_cancelled_no_highlight": "Скрыть отмены при выключенном выделении"
+          "schedule_hide_cancelled_no_highlight": "Скрыть отмены при выключенном выделении",
+          "include_messages": "Include unread messages"
         }
       },
       "reauth_confirm": {
-        "title": "New password",
-        "description": "Enter the current Schulmanager Online password for {email}. Your entities and settings are kept.",
+        "title": "Sign in again",
+        "description": "Sign in to {email} again. Leave the password empty to keep the saved one, for example if only a new two-factor code is needed.",
         "data": {
           "password": "Пароль"
         }
       },
+      "two_factor": {
+        "title": "Two-factor code",
+        "description": "Schulmanager Online asks for a two-factor code for {account}. Enter the code from the e-mail or your authenticator app. Home Assistant is then remembered as a device, so you normally need this only once.",
+        "data": {
+          "code": "Code"
+        }
+      },
       "reconfigure": {
-        "title": "New password",
-        "description": "Enter the current Schulmanager Online password for {email}. Your entities and settings are kept.",
+        "title": "Change password or update schools",
+        "description": "Enter a new password for {email}, or leave it empty to keep the saved one. This also finds schools that were added to the account. Entities and history are kept.",
         "data": {
           "password": "Пароль"
         }
@@ -42,12 +50,20 @@
       "invalid_auth": "Неверная электронная почта или пароль",
       "no_students": "Студенты не найдены для этой учетной записи",
       "unknown": "Произошла неожиданная ошибка",
-      "two_factor": "This account uses two-factor login, which is not supported yet"
+      "timeout": "Connection timeout - please try again",
+      "invalid_response": "Received invalid response from server",
+      "invalid_code": "The code was not accepted"
     },
     "abort": {
       "already_configured": "Учетная запись уже настроена",
-      "reauth_successful": "The password was updated",
-      "reconfigure_successful": "The password was updated"
+      "reauth_successful": "Signed in again",
+      "reconfigure_successful": "Account updated",
+      "cannot_connect": "Не удалось подключиться к Schulmanager Online",
+      "invalid_auth": "Неверная электронная почта или пароль",
+      "no_students": "Студенты не найдены для этой учетной записи",
+      "timeout": "Connection timeout - please try again",
+      "invalid_response": "Received invalid response from server",
+      "unknown": "Произошла неожиданная ошибка"
     }
   },
   "options": {
@@ -57,12 +73,13 @@
         "description": "Обновить настройки интеграции",
         "data": {
           "lookahead_weeks": "Недели вперед (1-4)",
-          "include_homework": "Включить календарь домашних заданий",
+          "include_homework": "Включить домашние задания",
           "include_exams": "Включить экзамены/тесты",
           "include_letters": "Включить письма/сообщения",
           "include_grades": "Включить оценки (экспериментально)",
           "schedule_highlight": "Выделять изменения расписания (использовать эмодзи)",
-          "schedule_hide_cancelled_no_highlight": "Скрыть отмены при выключенном выделении"
+          "schedule_hide_cancelled_no_highlight": "Скрыть отмены при выключенном выделении",
+          "include_messages": "Include unread messages"
         }
       }
     }
@@ -79,6 +96,12 @@
     "clear_debug": {
       "name": "Очистить файлы отладки",
       "description": "Удаляет файлы отладки, сохраненные интеграцией на хосте."
+    }
+  },
+  "issues": {
+    "school_login_failed": {
+      "title": "Login failed at {school}",
+      "description": "{school} rejected the saved password. The other schools of this account keep working.\n\nEach school can have its own password. Set the same password for all schools of the account in Schulmanager, then open the integration and choose **Reconfigure**."
     }
   }
 }

@@ -6,10 +6,12 @@ This document describes the implementation of free hours detection and handling 
 
 ## What are Free Hours?
 
-Free hours are periods in the school schedule where no lesson is scheduled, but the time slot is available. For example:
-- Tomorrow (Sep 15) the first lesson is free
-- Every day the 7th lesson is free  
-- Any period where no subject is scheduled but the school has defined class hours
+Free hours are empty periods in the school's class-hour grid between the first
+and last active numbered entries of a day. If lessons occupy periods 2 and 4,
+the integration fills period 3 when the grid defines it. Empty periods before
+or after the lessons, days with no lessons and days with only cancellations
+receive no generated gaps. A cancellation already occupying a period remains
+visible in the timetable.
 
 ## Key Changes Made
 
@@ -25,8 +27,6 @@ A new utility module was created to centralize all free hours logic and eliminat
 - `get_teachers_from_lessons()` - Extracts teachers excluding free hours
 - `format_lesson_summary()` - Creates consistent summary strings
 - `add_free_hours_to_schedule()` - Adds free hours to processed schedules
-- `parse_time_to_minutes()` - Centralized time parsing
-- `format_minutes_to_time()` - Centralized time formatting
 
 ### 2. Updated Coordinator (`coordinator.py`)
 
@@ -42,8 +42,8 @@ A new utility module was created to centralize all free hours logic and eliminat
 **Free Hours Detection Logic:**
 1. Get available periods from class hours API
 2. Group existing lessons by date
-3. Identify unoccupied periods for each school day
-4. Create free hour objects for empty periods
+3. Find the first and last active numbered entries of each day
+4. Create free hour objects for unoccupied grid periods between them
 5. Sort all lessons (including free hours) by date and time
 
 ### 3. Updated Schedule Sensors (`schedule_sensors.py`)
@@ -138,16 +138,9 @@ A new utility module was created to centralize all free hours logic and eliminat
 
 ## Example Usage
 
-For a day with lessons in periods 2-6 and free hours in periods 1 and 7:
-
-**Before:** 
-- Sensor state: "7 lessons, 5 subjects" (incorrect - counted free hours as lessons)
-- Calendar: Missing time slots (free hours not represented)
-
-**After:**
-- Sensor state: "5 lessons, 5 subjects" (correct - actual lessons only)  
-- Sensor attributes: `total_lessons: 5, free_hours: 2`
-- Calendar: Proper gaps for free hours, events only for actual lessons
+With lessons in periods 2, 3 and 5, the Lessons Today sensor reports `3`.
+Its attributes include `total_lessons: 3`, `free_hours: 1` and a
+`freeHour` row for period 4. The calendar shows the three lessons.
 
 ## Critical Bug Fix
 
@@ -168,7 +161,7 @@ The original implementation had a critical bug in the `_assign_correct_hour_numb
 
 **After Fix:**
 - Lessons keep original periods 2, 3, 4, 5, 6
-- Free hours detected in periods 1, 7-11 (correct!)
+- There are no interior gaps
 - Calendar shows first lesson at 8:50 AM (period 2 time)
 
 ### Solution
@@ -181,7 +174,6 @@ The original implementation had a critical bug in the `_assign_correct_hour_numb
 The implementation was verified with comprehensive unit tests covering:
 - Free hour detection accuracy
 - Lesson filtering and counting
-- Time utilities functionality  
 - Schedule processing with free hours
 - Summary formatting
 - **Critical**: Period number preservation and correct time calculation

@@ -55,11 +55,11 @@ Content-Type: application/json
     "associatedParents": [
       {
         "student": {
-          "id": 4333047,
-          "firstname": "Marc Cedric",
-          "lastname": "Wunsch",
+          "id": 1234567,
+          "firstname": "Max",
+          "lastname": "Mustermann",
           "sex": "Male",
-          "classId": 444612
+          "classId": 100001
         }
       }
     ]
@@ -85,11 +85,11 @@ Content-Type: application/json
       "endpointName": "get-actual-lessons",
       "parameters": {
         "student": {
-          "id": 4333047,
-          "firstname": "Marc Cedric",
-          "lastname": "Wunsch",
+          "id": 1234567,
+          "firstname": "Max",
+          "lastname": "Mustermann",
           "sex": "Male",
-          "classId": 444612
+          "classId": 100001
         },
         "start": "2025-09-08",
         "end": "2025-09-14"
@@ -112,7 +112,7 @@ Content-Type: application/json
       "moduleName": "classbook",
       "endpointName": "get-homework",
       "parameters": {
-        "student": {"id": 4333047}
+        "student": {"id": 1234567}
       }
     }
   ]
@@ -132,7 +132,7 @@ Content-Type: application/json
       "moduleName": "exams",
       "endpointName": "get-exams",
       "parameters": {
-        "student": {"id": 4333047},
+        "student": {"id": 1234567},
         "start": "2025-09-14",
         "end": "2025-10-25"
       }
@@ -207,7 +207,7 @@ def _generate_salted_hash(self, password: str, salt: str) -> str:
 - **`get-exams`**: Get exams/tests for a student
 
 ### Grades Module (Experimental)
-- **`get-grades`**: Get grades for a student
+- **`get-grading-information-for-student`**: Get a student's grades for a term and grading period. There is no `get-grades` endpoint; see [Grades and homework](Grades_API_Documentation.md).
 
 ### Available Parameters
 - **`student`**: Student object with ID, name, gender, class ID

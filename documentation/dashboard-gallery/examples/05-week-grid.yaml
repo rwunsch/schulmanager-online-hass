@@ -1,0 +1,110 @@
+# Paste into a fresh dashboard's raw configuration editor.
+# Replace sensor.example_*; the exam sensor is optional.
+title: Schule – Wochentafel
+views:
+  - title: Wochentafel
+    path: schule-wochentafel
+    cards:
+      - type: markdown
+        title: Stundenplan · Diese Woche
+        content: |-
+          {% set source = 'sensor.example_lessons_this_week' %}
+          {% set rows = state_attr(source, 'lessons') %}
+          {% set exams = state_attr('sensor.example_exams_this_week', 'exams') or [] %}
+          {% set fresh = state_attr(source, 'data_status') != 'stale' %}
+          {% set current = now() %}
+          {% set today = current.date() %}
+          {% set monday = today - timedelta(days=today.weekday()) %}
+          {% set first = monday.isoformat() %}
+          {% set last = (monday + timedelta(days=4)).isoformat() %}
+          {% set weekday_names = ['Mo', 'Di', 'Mi', 'Do', 'Fr'] %}
+          {% set min_periods = 7 %}
+          {% set max_periods = 24 %}
+          {% macro slot(row) %}
+            {% set period = row.class_hour | default(0, true) | int(0) %}
+            {% set kind = row.type %}
+            {% set time = row.time | default('', true) | replace('–', '-') %}
+            {% set times = time.split('-') %}
+            {% set running = fresh and kind not in ['freeHour', 'cancelledLesson'] and row.date == today.isoformat()
+              and times | count == 2 and times[0] | length >= 5 and times[1] | length >= 5
+              and times[0][:5] <= current.strftime('%H:%M') < times[1][:5] %}
+            {% if kind == 'freeHour' %}
+              Frei
+            {% else %}
+              <strong>{{ row.subject | default('–', true) | e }}</strong>
+              {% if time %}<br>{{ time | e }}{% endif %}
+              {% if row.room | default('', true) or row.teacher | default('', true) %}<br>{{ row.room | default('', true) | e }}{{ ' · ' if row.room | default('', true) and row.teacher | default('', true) else '' }}{{ row.teacher | default('', true) | e }}{% endif %}
+              {% if kind == 'cancelledLesson' %}<br>🔴 Ausfall
+              {% elif kind == 'changedLesson' or row.is_substitution | default(false) %}
+                <br>🟠 Geändert
+                {% if row.original_subject | default('', true) and row.original_subject != row.subject %}<br>Vorher: {{ row.original_subject | e }}{% endif %}
+                {% if row.original_room | default('', true) and row.original_room != row.room %}<br>Raum vorher: {{ row.original_room | e }}{% endif %}
+                {% if row.original_teacher | default('', true) and row.original_teacher != row.teacher | default('') %}<br>Lehrkraft vorher: {{ row.original_teacher | e }}{% endif %}
+              {% elif kind == 'event' %}<br>🔵 Schultermin
+              {% endif %}
+              {% if kind not in ['cancelledLesson', 'event'] and period > 0 %}
+                {% for exam in exams if exam.date == row.date and exam.subject == row.subject and exam.class_hour | default(0, true) | int(0) == period %}
+                <br>🟣 Prüfung: {{ exam.title | default(exam.subject, true) | e }}
+                {% endfor %}
+              {% endif %}
+              {% if running %}<br>🟢 Jetzt{% endif %}
+            {% endif %}
+          {% endmacro %}
+          {% if not has_value(source) or rows is none or state_attr(source, 'data_status') == 'not_loaded' %}
+          Keine Stundenplandaten verfügbar.
+          {% else %}
+          {% set week = namespace(rows=[], periods=min_periods, extras=false) %}
+          {% for row in rows if first <= row.date <= last %}
+            {% set period = row.class_hour | default(0, true) | int(0) %}
+            {% set week.rows = week.rows + [row] %}
+            {% if 0 < period <= max_periods %}
+              {% set week.periods = [week.periods, period] | max %}
+            {% else %}
+              {% set week.extras = true %}
+            {% endif %}
+          {% endfor %}
+          {% if state_attr(source, 'data_status') == 'stale' %}
+          **Hinweis:** Anzeige der zuletzt geladenen Daten.
+
+          {% endif %}
+          {% if not week.rows %}
+          Für diese Schulwoche sind keine Einträge vorhanden.
+          {% else %}
+          🟢 Jetzt · 🟠 Geändert · 🔴 Ausfall · 🟣 Prüfung · 🔵 Schultermin
+
+          {% filter replace('\n', ' ') %}<table>
+          <thead><tr><th>Std.</th>
+          {% for weekday in weekday_names %}
+            {% set date = monday + timedelta(days=loop.index0) %}
+            <th>{{ weekday }} {{ date.strftime('%d.%m.') }}{% if date == today %}<br>Heute{% endif %}</th>
+          {% endfor %}
+          </tr></thead>
+          <tbody>
+          {% for period in range(1, week.periods + 1) %}
+          <tr><th>{{ period }}</th>
+          {% for offset in range(5) %}
+            {% set day = (monday + timedelta(days=offset)).isoformat() %}
+            <td>
+            {% for row in week.rows if row.date == day and row.class_hour | default(0, true) | int(0) == period %}
+              {% if not loop.first %}<br><br>{% endif %}{{ slot(row) }}
+            {% else %}–{% endfor %}
+            </td>
+          {% endfor %}
+          </tr>
+          {% endfor %}
+          {% if week.extras %}
+          <tr><th>Weitere</th>
+          {% for offset in range(5) %}
+            {% set day = (monday + timedelta(days=offset)).isoformat() %}
+            <td>
+            {% for row in week.rows if row.date == day and not (0 < row.class_hour | default(0, true) | int(0) <= max_periods) %}
+              {% if not loop.first %}<br><br>{% endif %}{{ slot(row) }}
+            {% else %}–{% endfor %}
+            </td>
+          {% endfor %}
+          </tr>
+          {% endif %}
+          </tbody>
+          </table>{% endfilter %}
+          {% endif %}
+          {% endif %}

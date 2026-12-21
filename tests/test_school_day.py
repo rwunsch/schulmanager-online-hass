@@ -55,15 +55,15 @@ class SchoolDayTests(unittest.TestCase):
         cls=next(n for n in tree.body if isinstance(n,ast.ClassDef) and n.name=='SchulmanagerOnlineSensor')
         native=next(n for n in cls.body if isinstance(n,ast.FunctionDef) and n.name=='native_value')
         native.decorator_list=[]
-        ns=dict(Optional=__import__('typing').Optional, SENSOR_SCHOOL_START='school_start', SENSOR_SCHOOL_END='school_end', get_school_day_bounds=bounds,dt_util=SimpleNamespace(now=lambda:datetime(2030,1,7,8)))
+        ns=dict(_empty_student_data=lambda info: {}, Optional=__import__('typing').Optional, SENSOR_SCHOOL_START='school_start', SENSOR_SCHOOL_END='school_end', get_school_day_bounds=bounds,dt_util=SimpleNamespace(now=lambda:datetime(2030,1,7,8)))
         exec(compile(ast.Module(body=[native],type_ignores=[]),'sensor.py','exec'),ns)
-        obj=SimpleNamespace(student_id=1,coordinator=SimpleNamespace(get_student_data=lambda _: {'today_lessons':[lesson()]}))
+        obj=SimpleNamespace(student_id=1,institution_id=None,student_info={},coordinator=SimpleNamespace(get_student_data=lambda *_: {'today_lessons':[lesson()]}))
         for key,expected in [('school_start','09:00'),('school_end','09:45')]:
             obj.entity_description=SimpleNamespace(key=key)
             self.assertEqual(ns['native_value'](obj),expected)
-        obj.coordinator.get_student_data=lambda _: {'today_lessons':[]}
-        self.assertEqual(ns['native_value'](obj),'No lessons')
-        obj.coordinator.get_student_data=lambda _: None
+        obj.coordinator.get_student_data=lambda *_: {'today_lessons':[]}
+        self.assertIsNone(ns['native_value'](obj))
+        obj.coordinator.get_student_data=lambda *_: None
         self.assertIsNone(ns['native_value'](obj))
 
 if __name__ == '__main__': unittest.main(verbosity=2)

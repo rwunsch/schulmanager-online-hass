@@ -14,24 +14,32 @@
         "description": "Configureer uw Schulmanager Online integratie.\n\nGevonden studenten: {students}",
         "data": {
           "lookahead_weeks": "Weken vooruit (1-4)",
-          "include_homework": "Huiswerk kalender opnemen",
+          "include_homework": "Huiswerk opnemen",
           "include_exams": "Toetsen/examens opnemen",
           "include_letters": "Brieven/berichten opnemen",
           "include_grades": "Cijfers opnemen (experimenteel)",
           "schedule_highlight": "Roosterwijzigingen markeren (emoji's gebruiken)",
-          "schedule_hide_cancelled_no_highlight": "Geannuleerde lessen verbergen wanneer markering uit staat"
+          "schedule_hide_cancelled_no_highlight": "Geannuleerde lessen verbergen wanneer markering uit staat",
+          "include_messages": "Include unread messages"
         }
       },
       "reauth_confirm": {
-        "title": "New password",
-        "description": "Enter the current Schulmanager Online password for {email}. Your entities and settings are kept.",
+        "title": "Sign in again",
+        "description": "Sign in to {email} again. Leave the password empty to keep the saved one, for example if only a new two-factor code is needed.",
         "data": {
           "password": "Wachtwoord"
         }
       },
+      "two_factor": {
+        "title": "Two-factor code",
+        "description": "Schulmanager Online asks for a two-factor code for {account}. Enter the code from the e-mail or your authenticator app. Home Assistant is then remembered as a device, so you normally need this only once.",
+        "data": {
+          "code": "Code"
+        }
+      },
       "reconfigure": {
-        "title": "New password",
-        "description": "Enter the current Schulmanager Online password for {email}. Your entities and settings are kept.",
+        "title": "Change password or update schools",
+        "description": "Enter a new password for {email}, or leave it empty to keep the saved one. This also finds schools that were added to the account. Entities and history are kept.",
         "data": {
           "password": "Wachtwoord"
         }
@@ -42,12 +50,20 @@
       "invalid_auth": "Ongeldig e-mail of wachtwoord",
       "no_students": "Geen studenten gevonden voor dit account",
       "unknown": "Onverwachte fout opgetreden",
-      "two_factor": "This account uses two-factor login, which is not supported yet"
+      "timeout": "Connection timeout - please try again",
+      "invalid_response": "Received invalid response from server",
+      "invalid_code": "The code was not accepted"
     },
     "abort": {
       "already_configured": "Account is al geconfigureerd",
-      "reauth_successful": "The password was updated",
-      "reconfigure_successful": "The password was updated"
+      "reauth_successful": "Signed in again",
+      "reconfigure_successful": "Account updated",
+      "cannot_connect": "Kan geen verbinding maken met Schulmanager Online",
+      "invalid_auth": "Ongeldig e-mail of wachtwoord",
+      "no_students": "Geen studenten gevonden voor dit account",
+      "timeout": "Connection timeout - please try again",
+      "invalid_response": "Received invalid response from server",
+      "unknown": "Onverwachte fout opgetreden"
     }
   },
   "options": {
@@ -57,12 +73,13 @@
         "description": "Integratie instellingen bijwerken",
         "data": {
           "lookahead_weeks": "Weken vooruit (1-4)",
-          "include_homework": "Huiswerk kalender opnemen",
+          "include_homework": "Huiswerk opnemen",
           "include_exams": "Toetsen/examens opnemen",
           "include_letters": "Brieven/berichten opnemen",
           "include_grades": "Cijfers opnemen (experimenteel)",
           "schedule_highlight": "Roosterwijzigingen markeren (emoji's gebruiken)",
-          "schedule_hide_cancelled_no_highlight": "Geannuleerde lessen verbergen wanneer markering uit staat"
+          "schedule_hide_cancelled_no_highlight": "Geannuleerde lessen verbergen wanneer markering uit staat",
+          "include_messages": "Include unread messages"
         }
       }
     }
@@ -79,6 +96,12 @@
     "clear_debug": {
       "name": "Debugbestanden verwijderen",
       "description": "Verwijdert door de integratie opgeslagen debugdumps op de host."
+    }
+  },
+  "issues": {
+    "school_login_failed": {
+      "title": "Login failed at {school}",
+      "description": "{school} rejected the saved password. The other schools of this account keep working.\n\nEach school can have its own password. Set the same password for all schools of the account in Schulmanager, then open the integration and choose **Reconfigure**."
     }
   }
 }

@@ -19,7 +19,7 @@ All student sensors now include two new attributes:
 
 | Attribute | Type | Description | Example |
 |-----------|------|-------------|---------|
-| `institution_id` | int | Unique ID of the school | `13309` |
+| `institution_id` | int | Unique ID of the school | `10001` |
 | `institution_name` | string | Name of the school | `"Gymnasium München"` |
 
 ### Where These Appear
@@ -91,12 +91,12 @@ automation:
 
 # Check institution ID
 {{ state_attr('sensor.lesson_current_alice', 'institution_id') }}
-# Returns: 13309
+# Returns: 10001
 
 # Create a list of students by school
 {% for entity in states.sensor 
    if 'lesson_current' in entity.entity_id 
-   and state_attr(entity.entity_id, 'institution_id') == 13309 %}
+   and state_attr(entity.entity_id, 'institution_id') == 10001 %}
   - {{ state_attr(entity.entity_id, 'student_name') }}
 {% endfor %}
 ```
@@ -128,9 +128,9 @@ entities:
 {
   "state": "Math",
   "attributes": {
-    "student_id": 4333047,
-    "student_name": "Marc Cedric Wunsch",
-    "institution_id": 13309,
+    "student_id": 1234567,
+    "student_name": "Max Mustermann",
+    "institution_id": 10001,
     "institution_name": null,
     "subject": "Math",
     "teacher": "Mr. Smith",
@@ -149,7 +149,7 @@ entities:
   "attributes": {
     "student_id": 5001,
     "student_name": "Alice Johnson",
-    "institution_id": 13309,
+    "institution_id": 10001,
     "institution_name": "Gymnasium München",
     "subject": "English",
     "teacher": "Mrs. Brown",
@@ -228,8 +228,8 @@ Step 1: Add Integration (ONE TIME ONLY)
 Result:
   - 1 config entry in Home Assistant (not 2!)
   - All 3 students included
-  - Alice: _institution_id=13309, _institution_name="Gymnasium München"
-  - Bob: _institution_id=13309, _institution_name="Gymnasium München"
+  - Alice: _institution_id=10001, _institution_name="Gymnasium München"
+  - Bob: _institution_id=10001, _institution_name="Gymnasium München"
   - Carol: _institution_id=14520, _institution_name="Realschule Berlin"
   - All 3 students have their school info in attributes ✅
 ```
@@ -296,7 +296,7 @@ Create a dedicated sensor showing only institution information:
 sensor.student_alice_school
   State: "Gymnasium München"
   Attributes:
-    - institution_id: 13309
+    - institution_id: 10001
     - institution_name: "Gymnasium München"
     - student_count: 2
     - last_update: 2025-10-29T10:00:00
@@ -306,7 +306,7 @@ sensor.student_alice_school
 
 Create a school device (parent of student devices):
 ```
-Device: Gymnasium München (ID: 13309)
+Device: Gymnasium München (ID: 10001)
   ├── Student: Alice
   └── Student: Bob
 ```
@@ -330,8 +330,8 @@ Device: Gymnasium München (ID: 13309)
 1. **Check Existing Integration:**
    ```python
    # In Developer Tools → Template:
-   {{ state_attr('sensor.lesson_current_marc_cedric_wunsch', 'institution_id') }}
-   {{ state_attr('sensor.lesson_current_marc_cedric_wunsch', 'institution_name') }}
+   {{ state_attr('sensor.lesson_current_max_mustermann', 'institution_id') }}
+   {{ state_attr('sensor.lesson_current_max_mustermann', 'institution_name') }}
    ```
 
 2. **For Multi-School Accounts:**

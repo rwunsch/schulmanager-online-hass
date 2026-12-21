@@ -125,7 +125,7 @@ async def test_login_response():
                     {
                         "moduleName": "classbook",
                         "endpointName": "get-homework",
-                        "parameters": {"student": {"id": 4333047}}
+                        "parameters": {"student": {"id": 1234567}}
                     }
                 ]
             }
@@ -152,7 +152,7 @@ async def test_login_response():
                     {
                         "moduleName": "classbook",
                         "endpointName": "get-homework",
-                        "parameters": {"student": {"id": 4333047}}
+                        "parameters": {"student": {"id": 1234567}}
                     }
                 ]
             }

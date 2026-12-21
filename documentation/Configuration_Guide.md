@@ -21,7 +21,7 @@ This guide walks you through the complete configuration of the Schulmanager Onli
 
 After successful setup, you should see:
 - ✅ **Integration successfully added**
-- ✅ **Student detected**: "Marc Cedric Wunsch" (or your student)
+- ✅ **Student detected**: "Max Mustermann" (or your student)
 - ✅ **Sensors created**: 8 sensors per student
 
 ### 3. Initial Check
@@ -104,7 +104,7 @@ initial_view: listWeek
 ```yaml
 # Simple Entity Card
 type: entities
-title: "Schulmanager - Marc Cedric"
+title: "Schulmanager - Max"
 entities:
   - entity: sensor.name_of_child_current_lesson
     name: "Current Lesson"
@@ -138,7 +138,7 @@ entities:
 type: custom:schulmanager-schedule-card
 entity: sensor.name_of_child_current_lesson
 view: weekly_matrix
-title: "Schedule Marc Cedric"
+title: "Schedule Max"
 show_header: true
 show_breaks: true
 ```
@@ -269,16 +269,16 @@ homeassistant:
 type: vertical-stack
 cards:
   - type: entities
-    title: "Marc Cedric"
+    title: "Max"
     entities:
       - sensor.name_of_child_current_lesson
       - sensor.name_of_child_next_lesson
   
   - type: entities
-    title: "Anna Wunsch"  # Second child
+    title: "Anna Mustermann"  # Second child
     entities:
-      - sensor.anna_wunsch_current_lesson
-      - sensor.anna_wunsch_next_lesson
+      - sensor.anna_mustermann_current_lesson
+      - sensor.anna_mustermann_next_lesson
 ```
 
 ### Timezone Configuration

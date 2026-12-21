@@ -1,0 +1,99 @@
+# Paste into a fresh dashboard's raw configuration editor.
+# Replace sensor.example_*; exam sensors are optional.
+title: Schule – Tag und Woche
+views:
+  - title: Tagesplan
+    path: schule-tag
+    cards:
+      - type: markdown
+        title: Tagesplan mit Änderungen
+        content: |-
+          {% set source = 'sensor.example_lessons_today' %}
+          {% set rows = state_attr(source, 'lessons') %}
+          {% set exams = state_attr('sensor.example_exams_today', 'exams') or [] %}
+          {% if not has_value(source) or rows is none %}
+          Keine Stundenplandaten verfügbar.
+          {% else %}
+          {% if state_attr(source, 'data_status') == 'stale' %}
+          **Hinweis:** Anzeige der zuletzt geladenen Daten.
+          {% endif %}
+
+          🟠 Änderung · 🔴 Ausfall · 🟣 Prüfung
+
+          {% filter replace('\n', ' ') %}<table>
+          <thead><tr><th>Zeit / Stunde</th><th>Fach</th><th>Raum / Lehrkraft</th><th>Status</th></tr></thead>
+          <tbody>
+          {% for row in rows %}
+          {% set hour = row.class_hour | default('', true) | string %}
+          {% set matches = exams | selectattr('date', 'eq', row.date) | selectattr('subject', 'eq', row.subject) | list %}
+          <tr>
+          <td>{{ row.time | default('–', true) | e }}{% if hour %}<br>{{ hour | e }}. Stunde{% endif %}</td>
+          <td><strong>{{ row.subject | default('Freistunde' if row.type == 'freeHour' else '–', true) | e }}</strong>
+          {% if row.original_subject | default('', true) and row.original_subject != row.subject %}<br>Vorher: {{ row.original_subject | e }}{% endif %}</td>
+          <td>{{ row.room | default('–', true) | e }}{% if row.original_room | default('', true) and row.original_room != row.room %} (vorher {{ row.original_room | e }}){% endif %}
+          {% if row.teacher | default('', true) %}<br>{{ row.teacher | e }}{% endif %}
+          {% if row.original_teacher | default('', true) and row.original_teacher != row.teacher %}<br>Vorher: {{ row.original_teacher | e }}{% endif %}</td>
+          <td>
+          {% if row.type == 'cancelledLesson' %}🔴 Ausfall
+          {% elif row.type == 'changedLesson' or row.is_substitution | default(false) %}🟠 Änderung
+          {% elif row.type == 'event' %}🔵 Schultermin
+          {% elif row.type == 'freeHour' %}Freistunde
+          {% else %}Regulär{% endif %}
+          {% if row.type not in ['cancelledLesson', 'freeHour', 'event'] and hour %}
+          {% for exam in matches if exam.class_hour | default('', true) | string == hour %}
+          <br>🟣 Prüfung: {{ exam.title | default(exam.subject, true) | e }}
+          {% endfor %}
+          {% endif %}
+          </td>
+          </tr>
+          {% else %}
+          <tr><td colspan="4">Für heute sind keine Einträge vorhanden.</td></tr>
+          {% endfor %}
+          </tbody>
+          </table>{% endfilter %}
+          {% endif %}
+  - title: Wochenplan
+    path: schule-woche
+    cards:
+      - type: markdown
+        title: Die Woche im Überblick
+        content: |-
+          {% set source = 'sensor.example_lessons_this_week' %}
+          {% set rows = state_attr(source, 'lessons') %}
+          {% set exams = state_attr('sensor.example_exams_this_week', 'exams') or [] %}
+          {% if not has_value(source) or rows is none %}
+          Keine Stundenplandaten verfügbar.
+          {% elif not rows %}
+          Diese Woche enthält keine Einträge.
+          {% else %}
+          {% if state_attr(source, 'data_status') == 'stale' %}
+          **Hinweis:** Anzeige der zuletzt geladenen Daten.
+          {% endif %}
+
+          🟠 Änderung · 🔴 Ausfall · 🟣 Prüfung · 🔵 Schultermin
+
+          {% filter replace('\n', ' ') %}<table>
+          <thead><tr><th>Tag</th><th>Stundenplan</th></tr></thead>
+          <tbody>
+          {% set weekdays = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'] %}
+          {% for date, day in rows | groupby('date', default='') if date %}
+          {% set dt = as_datetime(date, none) %}
+          <tr><td><strong>{% if dt %}{{ weekdays[dt.weekday()] }} {{ dt.strftime('%d.%m.') }}{% else %}{{ date | e }}{% endif %}</strong></td>
+          <td>
+          {% for row in day | sort(attribute='time') %}
+          {% set hour = row.class_hour | default('', true) | string %}
+          {% set matches = exams | selectattr('date', 'eq', date) | selectattr('subject', 'eq', row.subject) | list %}
+          {% if row.type == 'cancelledLesson' %}🔴 Ausfall ·
+          {% elif row.type == 'changedLesson' or row.is_substitution | default(false) %}🟠 Änderung ·
+          {% elif row.type == 'event' %}🔵 Schultermin ·
+          {% endif %}
+          {% if hour %}{{ hour | e }}. {% else %}{{ row.time | default('–', true) | e }} · {% endif %}{{ row.subject | default('Freistunde' if row.type == 'freeHour' else '–', true) | e }}
+          {% if row.type not in ['cancelledLesson', 'freeHour', 'event'] and hour %}
+          {% for exam in matches if exam.class_hour | default('', true) | string == hour %} · 🟣 Prüfung{% endfor %}
+          {% endif %}{% if not loop.last %}<br>{% endif %}
+          {% endfor %}
+          </td></tr>
+          {% endfor %}
+          </tbody>
+          </table>{% endfilter %}
+          {% endif %}

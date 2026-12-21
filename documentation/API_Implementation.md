@@ -1,5 +1,7 @@
 # API Implementation - Python Client
 
+> **Outdated in parts:** the login with a salt described here no longer exists. See the [authentication guide](Authentication_Guide.md) for the current login.
+
 ## 🎯 Overview
 
 The `SchulmanagerAPI` class is the central Python client for communication with the Schulmanager Online API. It implements all necessary functions for authentication, data retrieval, and session management.
@@ -295,39 +297,12 @@ async def get_exams(self, student_id: int, start_date: datetime.date, end_date: 
 
 ### 5. Get Grades (Experimental)
 
-```python
-async def get_grades(self, student_id: int) -> Dict[str, Any]:
-    """Get grades for a student (experimental feature)."""
-    requests = [
-        {
-            "moduleName": "grades",
-            "endpointName": "get-grades",
-            "parameters": {"student": {"id": student_id}}
-        }
-    ]
-    
-    try:
-        response = await self._make_api_call(requests)
-        responses = response.get("responses", [])
-        
-        if not responses:
-            raise SchulmanagerAPIError("No grades response")
-        
-        grades_data = responses[0]
-        
-        if grades_data.get("status") != 200:
-            raise SchulmanagerAPIError(f"Grades request failed: {grades_data.get('status')}")
-        
-        grades = grades_data.get("grades", grades_data.get("data", []))
-        
-        _LOGGER.debug("Found %d grades for student %d", len(grades), student_id)
-        
-        return grades_data
-        
-    except Exception as e:
-        _LOGGER.error("Failed to get grades for student %d: %s", student_id, e)
-        raise SchulmanagerAPIError(f"Failed to get grades: {e}") from e
-```
+The web client has no `get-grades` endpoint. Grades are requested with
+`grades/get-grading-information-for-student` for the school's current term and the
+grading period of the student. The term, the periods, the student's grade level and
+branch and the subject names come from separate requests. See
+[Grades and homework](Grades_API_Documentation.md) for the request sequence, the
+period selection and the grade format; `SchulmanagerAPI.get_grades` implements it.
 
 ### 3. Generic API Calls
 

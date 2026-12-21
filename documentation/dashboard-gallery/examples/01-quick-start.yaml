@@ -1,0 +1,42 @@
+# Paste the whole file into a fresh dashboard's raw configuration editor.
+# Replace sensor.example_* with the actual Schulmanager entities.
+title: Schule – Einstieg
+views:
+  - title: Heute
+    path: schule-einstieg
+    cards:
+      - type: markdown
+        title: Jetzt und danach
+        content: |-
+          {% set current = 'sensor.example_current_lesson' %}
+          {% set upcoming = 'sensor.example_next_lesson' %}
+          {% set rows = state_attr('sensor.example_lessons_today', 'lessons') %}
+          {% filter replace('\n', ' ') %}<table><thead><tr><th>Jetzt</th><th>Danach</th></tr></thead>
+          <tbody><tr><td>{{ (state_attr(current, 'subject') or states(current)) | replace('|', '/') | replace('\n', ' ') | e if has_value(current) else 'Keine Daten' }}</td><td>{{ (state_attr(upcoming, 'subject') or states(upcoming)) | replace('|', '/') | replace('\n', ' ') | e if has_value(upcoming) else 'Keine Daten' }}</td></tr></tbody></table>{% endfilter %}
+
+          {% if not has_value('sensor.example_lessons_today') or rows is none %}
+          Zeitplan nicht verfügbar. Prüfe den Stundenplansensor.
+          {% else %}
+          **Heute:** {{ rows | rejectattr('type', 'in', ['cancelledLesson', 'freeHour', 'event']) | list | count }} aktive Unterrichtseinträge
+          {% endif %}
+      - type: markdown
+        title: Stunden am heutigen Schultag
+        content: |-
+          {% set source = 'sensor.example_lessons_today' %}
+          {% set rows = state_attr(source, 'lessons') %}
+          {% if not has_value(source) or rows is none %}
+          Keine Stundenplandaten verfügbar.
+          {% elif not rows %}
+          Für heute sind keine Einträge vorhanden.
+          {% else %}
+          {% filter replace('\n', ' ') %}<table>
+          <thead><tr><th>Uhrzeit</th><th>Fach</th><th>Raum</th></tr></thead>
+          <tbody>
+          {% for row in rows if row.type not in ['freeHour', 'cancelledLesson'] %}
+          <tr><td>{{ row.time | default('–', true) | e }}</td><td>{{ row.subject | default('–', true) | e }}</td><td>{{ row.room | default('–', true) | e }}</td></tr>
+          {% else %}
+          <tr><td colspan="3">Keine aktiven Einträge.</td></tr>
+          {% endfor %}
+          </tbody>
+          </table>{% endfilter %}
+          {% endif %}

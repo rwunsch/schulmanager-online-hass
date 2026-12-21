@@ -37,11 +37,11 @@ Login successful, token expires at 2025-09-14 12:25:14.052476
     'endpointName': 'get-actual-lessons',
     'parameters': {
       'student': {
-        'id': 4333047, 
-        'firstname': 'Marc Cedric', 
-        'lastname': 'Wunsch', 
+        'id': 1234567, 
+        'firstname': 'Max', 
+        'lastname': 'Mustermann', 
         'sex': 'Male', 
-        'classId': 444612
+        'classId': 100001
       },
       'start': '2025-09-08', 
       'end': '2025-09-22'
@@ -61,7 +61,7 @@ Login successful, token expires at 2025-09-14 12:25:14.052476
     'moduleName': 'classbook',
     'endpointName': 'get-homework', 
     'parameters': {
-      'student': {'id': 4333047}
+      'student': {'id': 1234567}
     }
   }]
 }
@@ -81,11 +81,11 @@ All following variations were tested and failed with identical 400 responses:
   "endpointName": "get-actual-lessons",
   "parameters": {
     "student": {
-      "id": 4333047,
-      "firstname": "Marc Cedric", 
-      "lastname": "Wunsch",
+      "id": 1234567,
+      "firstname": "Max", 
+      "lastname": "Mustermann",
       "sex": "Male",
-      "classId": 444612
+      "classId": 100001
     },
     "start": "2025-09-08",
     "end": "2025-09-22"
@@ -99,7 +99,7 @@ All following variations were tested and failed with identical 400 responses:
   "moduleName": "schedules",
   "endpointName": "get-actual-lessons", 
   "parameters": {
-    "student": {"id": 4333047},
+    "student": {"id": 1234567},
     "start": "2025-09-08",
     "end": "2025-09-22"
   }
@@ -112,7 +112,7 @@ All following variations were tested and failed with identical 400 responses:
   "moduleName": "schedules",
   "endpointName": "get-lessons",
   "parameters": {
-    "student": {"id": 4333047},
+    "student": {"id": 1234567},
     "start": "2025-09-08", 
     "end": "2025-09-22"
   }
@@ -125,7 +125,7 @@ All following variations were tested and failed with identical 400 responses:
   "moduleName": "schedules",
   "endpointName": "get-actual-lessons",
   "parameters": {
-    "student": {"id": 4333047}
+    "student": {"id": 1234567}
   }
 }
 ```
@@ -135,7 +135,7 @@ All following variations were tested and failed with identical 400 responses:
 {
   "method": "schedules/get-actual-lessons",
   "data": {
-    "studentId": 4333047,
+    "studentId": 1234567,
     "start": "2025-09-08",
     "end": "2025-09-22"
   }
@@ -293,14 +293,14 @@ Etag: W/"b-EFiDB1U+dmqzx9Mo2UjcZ1SJPO8"
             "teachers": [
               {
                 "id": 370267,
-                "abbreviation": "VolN",
-                "firstname": "Nicole",
-                "lastname": "Vollmer"
+                "abbreviation": "LehP",
+                "firstname": "Petra",
+                "lastname": "Lehmann"
               }
             ],
             "classes": [
               {
-                "id": 444612,
+                "id": 100001,
                 "name": "7f"
               }
             ],
@@ -308,7 +308,7 @@ Etag: W/"b-EFiDB1U+dmqzx9Mo2UjcZ1SJPO8"
               {
                 "id": 3575180,
                 "name": "7f",
-                "classId": 444612
+                "classId": 100001
               }
             ],
             "subjectLabel": "D",

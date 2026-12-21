@@ -24,14 +24,17 @@ DEFAULT_ATTEMPTS: Final = 3
 DEFAULT_BACKOFF_FACTOR: Final = 2
 
 # NOTE: Default timing values removed - API provides authoritative class hours
-# See coordinator.py _calculate_times_for_hour() for API-based time calculation
+# See coordinator.py _calculate_times_for_hour() for API-based time calculation;
+# free_hours_utils.DEFAULT_PERIOD_TIMES is only the fallback for hours the grid lacks.
 
 # Platforms
-PLATFORMS: Final = [Platform.SENSOR, Platform.CALENDAR, Platform.BUTTON, Platform.TODO]
+PLATFORMS: Final = [Platform.SENSOR, Platform.CALENDAR, Platform.TODO]
 
 # API Configuration
 API_BASE_URL: Final = "https://login.schulmanager-online.de"
 LOGIN_URL: Final = f"{API_BASE_URL}/api/login"
+DEVICE_LOGIN_URL: Final = f"{API_BASE_URL}/api/login-with-user-device"
+DELETE_DEVICE_URL: Final = f"{API_BASE_URL}/api/delete-user-device"
 CALLS_URL: Final = f"{API_BASE_URL}/api/calls"
 
 # Token and session management
@@ -43,6 +46,8 @@ ENTITY_TYPE_SENSOR: Final = "sensor"
 ENTITY_TYPE_CALENDAR: Final = "calendar"
 
 # Sensor types (with schulmanager prefix for clarity)
+SENSOR_SCHOOL_START: Final = "school_start"
+SENSOR_SCHOOL_END: Final = "school_end"
 SENSOR_CURRENT_LESSON: Final = "lesson_current"
 SENSOR_NEXT_LESSON: Final = "lesson_next"
 SENSOR_TODAY_LESSONS: Final = "lessons_today"
@@ -51,8 +56,6 @@ SENSOR_TOMORROW_LESSONS: Final = "lessons_tomorrow"
 SENSOR_THIS_WEEK: Final = "lessons_this_week"
 SENSOR_NEXT_WEEK: Final = "lessons_next_week"
 SENSOR_NEXT_SCHOOL_DAY: Final = "lessons_next_school_day"
-SENSOR_SCHOOL_START: Final = "school_start"
-SENSOR_SCHOOL_END: Final = "school_end"
 SENSOR_CHANGES_DETECTED: Final = "changes_detected"
 SENSOR_HOMEWORK_DUE_TODAY: Final = "homework_due_today"
 SENSOR_HOMEWORK_DUE_TOMORROW: Final = "homework_due_tomorrow"
@@ -68,13 +71,6 @@ SENSOR_EXAMS_UPCOMING: Final = "exams_upcoming"
 CALENDAR_SCHEDULE: Final = "schedule"
 CALENDAR_HOMEWORK: Final = "homework"
 CALENDAR_EXAMS: Final = "exams"
-
-# Schulmanager modules a school may not have enabled for an account.
-# If the API answers with status 403 for one of them, the coordinator
-# stops requesting it and no entities are created for it.
-MODULE_SCHEDULE: Final = "schedule"
-MODULE_HOMEWORK: Final = "homework"
-MODULE_EXAMS: Final = "exams"
 
 # Calendar display options
 OPT_SCHEDULE_HIGHLIGHT: Final = "schedule_highlight"

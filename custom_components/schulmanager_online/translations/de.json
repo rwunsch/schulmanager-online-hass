@@ -14,21 +14,30 @@
         "description": "Konfigurieren Sie Ihre Schulmanager Online Integration.\n\nGefundene Schüler: {students}",
         "data": {
           "lookahead_weeks": "Wochen im Voraus (1-4)",
-          "include_homework": "Hausaufgaben-Kalender einbeziehen",
+          "include_homework": "Hausaufgaben einbeziehen",
           "include_exams": "Klassenarbeiten/Tests einbeziehen",
-          "include_grades": "Noten einbeziehen (experimentell)"
+          "include_letters": "Briefe/Nachrichten einbeziehen",
+          "include_grades": "Noten einbeziehen (experimentell)",
+          "include_messages": "Ungelesene Nachrichten einbeziehen"
         }
       },
       "reauth_confirm": {
-        "title": "Neues Passwort",
-        "description": "Geben Sie das aktuelle Schulmanager-Online-Passwort für {email} ein. Entitäten und Einstellungen bleiben erhalten.",
+        "title": "Erneut anmelden",
+        "description": "Melde dich mit {email} erneut an. Lass das Passwort leer, um das gespeicherte zu behalten, zum Beispiel wenn nur ein neuer Zwei-Faktor-Code nötig ist.",
         "data": {
           "password": "Passwort"
         }
       },
+      "two_factor": {
+        "title": "Zwei-Faktor-Code",
+        "description": "Schulmanager Online verlangt für {account} einen Zwei-Faktor-Code. Gib den Code aus der E-Mail oder deiner Authenticator-App ein. Home Assistant wird danach als Gerät gemerkt, du brauchst das also normalerweise nur einmal.",
+        "data": {
+          "code": "Code"
+        }
+      },
       "reconfigure": {
-        "title": "Neues Passwort",
-        "description": "Geben Sie das aktuelle Schulmanager-Online-Passwort für {email} ein. Entitäten und Einstellungen bleiben erhalten.",
+        "title": "Passwort ändern oder Schulen aktualisieren",
+        "description": "Gib ein neues Passwort für {email} ein oder lass es leer, um das gespeicherte zu behalten. Dabei werden auch neu hinzugekommene Schulen gefunden. Entitäten und Verlauf bleiben erhalten.",
         "data": {
           "password": "Passwort"
         }
@@ -39,12 +48,20 @@
       "invalid_auth": "Ungültige E-Mail oder Passwort",
       "no_students": "Keine Schüler für dieses Konto gefunden",
       "unknown": "Unerwarteter Fehler aufgetreten",
-      "two_factor": "Dieses Konto nutzt die Zwei-Faktor-Anmeldung, die noch nicht unterstützt wird"
+      "timeout": "Connection timeout - please try again",
+      "invalid_response": "Received invalid response from server",
+      "invalid_code": "Der Code wurde nicht angenommen"
     },
     "abort": {
       "already_configured": "Konto ist bereits konfiguriert",
-      "reauth_successful": "Das Passwort wurde aktualisiert",
-      "reconfigure_successful": "Das Passwort wurde aktualisiert"
+      "reauth_successful": "Erneut angemeldet",
+      "reconfigure_successful": "Konto aktualisiert",
+      "cannot_connect": "Verbindung zu Schulmanager Online fehlgeschlagen",
+      "invalid_auth": "Ungültige E-Mail oder Passwort",
+      "no_students": "Keine Schüler für dieses Konto gefunden",
+      "timeout": "Connection timeout - please try again",
+      "invalid_response": "Received invalid response from server",
+      "unknown": "Unerwarteter Fehler aufgetreten"
     }
   },
   "options": {
@@ -54,12 +71,13 @@
         "description": "Aktualisieren Sie Ihre Integrationseinstellungen",
         "data": {
           "lookahead_weeks": "Wochen im Voraus (1-4)",
-          "include_homework": "Hausaufgaben-Kalender einbeziehen",
+          "include_homework": "Hausaufgaben einbeziehen",
           "include_exams": "Klassenarbeiten/Tests einbeziehen",
           "include_letters": "Briefe/Nachrichten einbeziehen",
           "include_grades": "Noten einbeziehen (experimentell)",
           "schedule_highlight": "Stundenplanänderungen hervorheben (Emojis verwenden)",
-          "schedule_hide_cancelled_no_highlight": "Ausfälle ausblenden wenn Hervorhebung aus"
+          "schedule_hide_cancelled_no_highlight": "Ausfälle ausblenden wenn Hervorhebung aus",
+          "include_messages": "Ungelesene Nachrichten einbeziehen"
         }
       }
     }
@@ -76,6 +94,12 @@
     "clear_debug": {
       "name": "Debug-Dateien löschen",
       "description": "Löscht von der Integration erstellte Debug-Dumps auf dem Host."
+    }
+  },
+  "issues": {
+    "school_login_failed": {
+      "title": "Anmeldung bei {school} fehlgeschlagen",
+      "description": "{school} hat das gespeicherte Passwort abgelehnt. Die anderen Schulen dieses Kontos funktionieren weiter.\n\nJede Schule kann ein eigenes Passwort haben. Setze im Schulmanager für alle Schulen des Kontos dasselbe Passwort. Öffne danach die Integration und wähle **Neu konfigurieren**."
     }
   }
 }

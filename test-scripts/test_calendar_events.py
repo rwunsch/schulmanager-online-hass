@@ -25,7 +25,7 @@ def test_calendar_events():
                 "actualLesson": {
                     "room": {"id": 131134, "name": "RD205"},
                     "subject": {"id": 255645, "abbreviation": "D", "name": "Deutsch"},
-                    "teachers": [{"id": 370267, "abbreviation": "VolN", "firstname": "Nicole", "lastname": "Vollmer"}]
+                    "teachers": [{"id": 370267, "abbreviation": "LehP", "firstname": "Petra", "lastname": "Lehmann"}]
                 }
             },
             {
@@ -69,13 +69,13 @@ def test_calendar_events():
             return student_data
     
     # Test calendar creation
-    student_info = {"firstname": "Marc Cedric", "lastname": "Wunsch"}
+    student_info = {"firstname": "Max", "lastname": "Mustermann"}
     
     # Test schedule calendar
     print("=== Testing Schedule Calendar ===")
     schedule_calendar = SchulmanagerOnlineCalendar(
         coordinator=MockCoordinator(),
-        student_id=4333047,
+        student_id=1234567,
         student_info=student_info,
         calendar_type="schedule"
     )
@@ -100,7 +100,7 @@ def test_calendar_events():
     print("\n=== Testing Homework Calendar ===")
     homework_calendar = SchulmanagerOnlineCalendar(
         coordinator=MockCoordinator(),
-        student_id=4333047,
+        student_id=1234567,
         student_info=student_info,
         calendar_type="homework"
     )
@@ -119,7 +119,7 @@ def test_calendar_events():
     print("\n=== Testing Exam Calendar ===")
     exam_calendar = SchulmanagerOnlineCalendar(
         coordinator=MockCoordinator(),
-        student_id=4333047,
+        student_id=1234567,
         student_info=student_info,
         calendar_type="exams"
     )

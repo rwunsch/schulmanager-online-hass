@@ -98,7 +98,7 @@ Retrieves detailed information for a specific letter, including attachments and 
                 {
                   "association": "studentStatuses",
                   "required": true,
-                  "where": {"studentId": {"$in": [4333047]}},
+                  "where": {"studentId": {"$in": [1234567]}},
                   "include": [{"association": "student", "required": true}]
                 }
               ]
@@ -140,14 +140,14 @@ Retrieves detailed information for a specific letter, including attachments and 
         ],
         "studentStatuses": [
           {
-            "studentId": 4333047,
+            "studentId": 1234567,
             "read": true,
             "confirmed": false,
             "readAt": "2024-01-15T14:20:00Z",
             "student": {
-              "id": 4333047,
-              "firstname": "Marc Cedric",
-              "lastname": "Wunsch"
+              "id": 1234567,
+              "firstname": "Max",
+              "lastname": "Mustermann"
             }
           }
         ]

@@ -25,12 +25,19 @@ class Server:
     def __init__(self, users=(901, 902)):
         self.users, self.password, self.logins = users, "old", []
         self.expired, self.down, self.odd_lesson = set(), False, False
+        self.down_users, self.two_factor, self.passwords = set(), {}, {}
+        self.no_institution, self.rotate, self.device_status = False, False, 401
+        self.devices, self.device_logins, self.deleted, self.blocked = {}, [], [], set()
+        self.students = {uid: dict(ACCOUNTS[uid][1]) for uid in ACCOUNTS}
 
     def login(self, body):
         self.logins.append(body)
         if self.down:
             return 503, {}
-        if body["password"] != self.password:
+        uid = body.get("userId")
+        if uid in self.down_users:
+            return 503, {}
+        if body["password"] != self.passwords.get(uid, self.password):
             return 401, {}
         uid, inst = body.get("userId"), body.get("institutionId")
         if uid is None and inst is None and len(self.users) > 1:
@@ -39,9 +46,34 @@ class Server:
             uid = next((u for u in self.users if inst in (None, ACCOUNTS[u][0])), None)
         if uid not in self.users:
             return 401, {}
+        if uid in self.two_factor:
+            code = body.get("twoFactorCode")
+            if code != self.two_factor[uid]:
+                return 200, {"requireTwoFactorEmailCode": True}
+            assert body["mobileApp"] is True
+            device = {"id": f"device{uid}-{len(self.devices)}"}
+            self.devices[device["id"]] = uid
+            return 200, {**self.session(uid), "userDevice": device}
+        assert body["mobileApp"] is False
+        return 200, self.session(uid)
+
+    def device_login(self, body):
+        self.device_logins.append(body)
+        uid = self.devices.get(body["device"]["id"])
+        if self.down or uid in self.down_users:
+            return 503, {}
+        if uid is None:
+            return self.device_status, {}
+        if self.rotate:
+            del self.devices[body["device"]["id"]]
+            device = {"id": body["device"]["id"] + "x"}; self.devices[device["id"]] = uid
+            return 200, {**self.session(uid), "userDevice": device}
+        return 200, self.session(uid)
+
+    def session(self, uid):
         self.expired.discard(uid)
-        return 200, {"jwt": f"tok{uid}", "user": {"id": uid, "institutionId": ACCOUNTS[uid][0],
-                     "associatedParents": [{"student": dict(ACCOUNTS[uid][1])}], "associatedStudent": None}}
+        return {"jwt": f"tok{uid}", "user": {"id": uid, "institutionId": None if self.no_institution else ACCOUNTS[uid][0],
+                     "associatedParents": [{"student": dict(self.students[uid])}] if self.students[uid] else [], "associatedStudent": None}}
 
     def call(self, uid, body):
         inst, _, start = ACCOUNTS[uid]
@@ -53,8 +85,16 @@ class Server:
             name = req.get("endpointName")
             if uid in self.expired:
                 out.append({"status": 401}); continue
+            if name in self.blocked:
+                out.append({"status": 403}); continue
             data = []
-            if name == "get-class-hours":
+            if name == "get-homework":
+                data = [{"date": today.isoformat(), "subject": "Mathe", "homework": "S. 1"}]
+            elif name == "count-new-messages":
+                data = uid - 900
+            elif name == "get-unread-letters-for-widget":
+                data = [{"id": 1}] * (uid - 900)
+            elif name == "get-class-hours":
                 data = [{"id": 1, "number": "1", "from": start, "until": "10:00:00"}]
             elif name == "get-institution":
                 data = {"id": inst, "name": f"Schule {inst}", "city": ""}
@@ -77,12 +117,19 @@ def server(aioclient_mock, enable_custom_integrations):
         headers = aioclient_mock.mock_calls[-1][3] or {}
         if url.path == "/api/login":
             status, body = srv.login(data)
+        elif url.path == "/api/login-with-user-device":
+            status, body = srv.device_login(data)
+        elif url.path == "/api/delete-user-device":
+            srv.deleted.append(data["device"]["id"]); srv.devices.pop(data["device"]["id"], None)
+            status, body = 200, {}
         else:
             status, body = srv.call(int(headers["Authorization"].removeprefix("Bearer tok")), data)
         return AiohttpClientMockResponse(method, url, status=status, json=body)
 
     aioclient_mock.post(f"{BASE}/api/login", side_effect=handle)
     aioclient_mock.post(f"{BASE}/api/calls", side_effect=handle)
+    aioclient_mock.post(f"{BASE}/api/login-with-user-device", side_effect=handle)
+    aioclient_mock.post(f"{BASE}/api/delete-user-device", side_effect=handle)
     aioclient_mock.get(BASE, text="<html></html>")
     with patch(f"custom_components.{DOMAIN}._register_custom_cards"):
         yield srv
@@ -108,7 +155,7 @@ def ids(hass, entry):
 async def test_two_schools_from_setup_to_entities(hass, server):
     entry = await add(hass)
     assert entry.state is ConfigEntryState.LOADED
-    assert entry.data["schools"] == [{"id": 1, "user_id": 901, "name": "Schule 1"}, {"id": 2, "user_id": 902, "name": "Schule 2"}]
+    assert [(s["id"], s["user_id"], s["name"]) for s in entry.data["schools"]] == [(1, 901, "Schule 1"), (2, 902, "Schule 2")]
     assert set(coordinator(hass, entry).data["students"]) == {101, 202}
     assert {b.get("userId") for b in server.logins} == {None, 901, 902}
     assert all(b["institutionId"] is None for b in server.logins)
