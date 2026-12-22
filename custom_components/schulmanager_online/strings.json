@@ -216,15 +216,16 @@
       },
       "exams": {
         "name": "Exams"
+      },
+      "school_calendar": {
+        "name": "School Calendar"
       }
     },
     "todo": {
       "homework_list": {
         "name": "Homework List"
       }
-    }
-  },
-  "entity": {
+    },
     "binary_sensor": {
       "school_today": {
         "name": "School Today"
@@ -239,11 +240,6 @@
     "button": {
       "refresh": {
         "name": "Refresh"
-      }
-    },
-    "calendar": {
-      "school_calendar": {
-        "name": "School Calendar"
       }
     }
   },
