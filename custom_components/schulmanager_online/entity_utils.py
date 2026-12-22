@@ -11,6 +11,8 @@ class SchoolBoundEntityMixin:
     to the entity's school (or publishes data of another school), the entity is
     unavailable instead of showing someone else's data. The same applies while
     the module of the entity never delivered data: "0 exams" would be a guess.
+    A module the school is known not to offer or release is no such guess: the
+    entity stays available with the empty value and an ``availability`` attribute.
     """
 
     _module: str | None = None

@@ -132,7 +132,8 @@ class GateTests(unittest.TestCase):
     def test_release_settings_block_only_when_explicitly_false(self):
         m = self.m
         active = frozenset({"grades", "classbook"})
-        self.assertEqual(m.gate("homework", active, settings_map(homework=False)), m.NOT_RELEASED)
+        # homeworkIsVisibleForStudents is reported only, never a gate (unproven, see module docs).
+        self.assertIsNone(m.gate("homework", active, settings_map(homework=False)))
         self.assertIsNone(m.gate("homework", active, settings_map(homework=True)))
         self.assertIsNone(m.gate("homework", active, settings_map()))                    # unknown
         self.assertIsNone(m.gate("homework", active, settings_map(homework="false")))    # not a boolean
@@ -193,7 +194,7 @@ class ModuleSchool(School):
 
 
 class ApiTests(grades_tests.ApiTestCase):
-    async def test_availability_is_read_with_two_independent_calls(self):
+    async def test_availability_is_read_in_one_batch_with_independent_results(self):
         school = ModuleSchool(student_id=STUDENT_A, term=None, periods=[],
                               active=["grades", "classbook"], module_settings=settings_map(grades=True, final=True))
         client = grades_tests.make_client(school)
@@ -202,9 +203,57 @@ class ApiTests(grades_tests.ApiTestCase):
         self.assertEqual(result["settings"]["grades"]["gradesAreVisibleForParents"], True)
         self.assertEqual(result["errors"], {})
         batches = client.session.batches
-        self.assertEqual(len(batches), 2)
-        self.assertEqual(batches[0], [{"moduleName": "main", "endpointName": "get-active-modules"}])
-        self.assertEqual(batches[1], [{"moduleName": "main", "endpointName": "get-settings"}])
+        self.assertEqual(batches, [[{"moduleName": "main", "endpointName": "get-active-modules"},
+                                    {"moduleName": "main", "endpointName": "get-settings"}]])
+
+    async def test_a_refused_part_never_logs_in_and_is_remembered_for_a_day(self):
+        school = ModuleSchool(student_id=STUDENT_A, term=None, periods=[],
+                              active=["grades"], module_settings=settings_map(grades=True, final=True))
+        school.overrides[("main", "get-settings")] = 403
+        client = grades_tests.make_client(school)
+        client._reauthenticate = AsyncMock()
+        result = await client.get_module_availability()
+        self.assertEqual(result["active_modules"], frozenset({"grades"}))
+        self.assertIsNone(result["settings"])
+        self.assertEqual(result["errors"], {"settings": "access_denied"})
+        client._reauthenticate.assert_not_awaited()
+        # No classbook fallback after a refusal.
+        self.assertEqual(client.session.sent("classbook", "get-settings"), [])
+        # Within 24 hours the refused part is not asked again; the other part is.
+        await client.get_module_availability()
+        self.assertEqual(len(client.session.sent("main", "get-settings")), 1)
+        self.assertEqual(len(client.session.sent("main", "get-active-modules")), 2)
+        later = datetime.now() + timedelta(hours=25)
+        api_module = grades_tests.loaded().api
+        with patch.object(api_module, "datetime", wraps=datetime) as clock:
+            clock.now.return_value = later
+            client.token_expires = later + timedelta(hours=1)
+            await client.get_module_availability()
+        self.assertEqual(len(client.session.sent("main", "get-settings")), 2)
+        client._reauthenticate.assert_not_awaited()
+
+    async def test_an_http_refusal_never_logs_in(self):
+        school = ModuleSchool(student_id=STUDENT_A, term=None, periods=[], active=["grades"], module_settings={})
+        client = grades_tests.make_client(school)
+        client._reauthenticate = AsyncMock()
+
+        class Refused(grades_tests.FakeResponse):
+            status = 403
+
+        client.session.post = lambda *args, **kwargs: Refused({})
+        result = await client.get_module_availability()
+        self.assertEqual(result["errors"], {"active_modules": "access_denied", "settings": "access_denied"})
+        client._reauthenticate.assert_not_awaited()
+
+    async def test_without_a_valid_session_nothing_is_sent(self):
+        school = ModuleSchool(student_id=STUDENT_A, term=None, periods=[], active=["grades"], module_settings={})
+        client = grades_tests.make_client(school)
+        client._reauthenticate = AsyncMock()
+        client.token = None
+        result = await client.get_module_availability()
+        self.assertEqual(result["errors"], {"active_modules": "no_session", "settings": "no_session"})
+        self.assertEqual(client.session.batches, [])
+        client._reauthenticate.assert_not_awaited()
 
     async def test_settings_are_asked_under_classbook_when_main_does_not_answer(self):
         school = ModuleSchool(student_id=STUDENT_A, term=None, periods=[],
@@ -278,18 +327,28 @@ class CoordinatorGateTests(grades_tests.CoordinatorTestCase):
         # A not-active module is no failure: the student's data is not partial.
         self.assertEqual(student["_data_status"], "loaded")
 
-    async def test_homework_not_released_is_not_requested(self):
+    async def test_homework_visibility_flag_is_reported_but_never_blocks(self):
+        # A real account has homeworkIsVisibleForStudents false and still gets homework.
         school = self.school(module_settings=settings_map(grades=True, final=True, homework=False))
         coordinator = self.coordinator({1: school})
         student = self.student(await self.refresh(coordinator, self.T1))
         session = coordinator.api_instances[1].session
-        self.assertEqual(session.sent("classbook", "get-homework"), [])
-        self.assertEqual(student["_sources"]["homework"]["availability"], "not_released")
-        self.assertEqual(student["homework"], {"homeworks": []})
-        self.assertEqual(student["_data_status"], "loaded")
-        # Other sources of the same school keep refreshing.
-        self.assertEqual(student["_sources"]["schedule"]["status"], "ok")
+        self.assertEqual(len(session.sent("classbook", "get-homework")), 1)
+        homework = student["_sources"]["homework"]
+        self.assertEqual(homework["availability"], "available")
+        self.assertEqual(homework["release"], {"homework_visible_for_students": False})
+        self.assertEqual(len(student["homework"]["data"]), 1)
         self.assertEqual(student["_sources"]["grades"]["availability"], "available")
+
+    async def test_a_failed_availability_read_is_retried_after_five_minutes(self):
+        school = self.school(active=None, module_settings=None)
+        coordinator = self.coordinator({1: school}, include_grades=False)
+        await self.refresh(coordinator, self.T1)
+        await self.refresh(coordinator, self.T1 + timedelta(minutes=3))
+        session = coordinator.api_instances[1].session
+        self.assertEqual(len(session.sent("main", "get-active-modules")), 1)
+        await self.refresh(coordinator, self.T1 + timedelta(minutes=6))
+        self.assertEqual(len(session.sent("main", "get-active-modules")), 2)
 
     async def test_all_four_grade_release_stages(self):
         cases = (
@@ -386,26 +445,26 @@ class CoordinatorGateTests(grades_tests.CoordinatorTestCase):
         self.assertEqual(len(session.sent("main", "get-active-modules")), 2)
 
     async def test_a_released_setting_is_picked_up_without_a_restart(self):
-        school = self.school(module_settings=settings_map(grades=True, final=True, homework=False))
-        coordinator = self.coordinator({1: school}, include_grades=False)
+        school = self.school(module_settings=settings_map(grades=False, final=False, homework=True))
+        coordinator = self.coordinator({1: school}, include_homework=False)
         first = self.student(await self.refresh(coordinator, self.T1))
-        self.assertEqual(first["_sources"]["homework"]["availability"], "not_released")
+        self.assertEqual(first["_sources"]["grades"]["availability"], "not_released")
         school.module_settings = settings_map(grades=True, final=True, homework=True)
         second = self.student(await self.refresh(coordinator, self.T1 + timedelta(hours=2)))
-        self.assertEqual(second["_sources"]["homework"]["availability"], "available")
-        self.assertEqual(len(second["homework"]["data"]), 1)
+        self.assertEqual(second["_sources"]["grades"]["availability"], "available")
+        self.assertTrue(second["grades"]["grades"])
 
     async def test_a_failed_reread_keeps_the_last_valid_settings(self):
-        school = self.school(module_settings=settings_map(grades=True, final=True, homework=False))
-        coordinator = self.coordinator({1: school}, include_grades=False)
+        school = self.school(module_settings=settings_map(grades=False, final=False, homework=True))
+        coordinator = self.coordinator({1: school}, include_homework=False)
         await self.refresh(coordinator, self.T1)
         school.active = None
         school.module_settings = None
         second = self.student(await self.refresh(coordinator, self.T1 + timedelta(hours=2)))
         # Not turned into "unknown": the last valid answer still says not released.
-        self.assertEqual(second["_sources"]["homework"]["availability"], "not_released")
+        self.assertEqual(second["_sources"]["grades"]["availability"], "not_released")
         session = coordinator.api_instances[1].session
-        self.assertEqual(session.sent("classbook", "get-homework"), [])
+        self.assertEqual(session.sent("grades", "get-grading-information-for-student"), [])
 
     async def test_schools_are_gated_independently(self):
         school_a = self.school(active=("classbook",), module_settings=settings_map(homework=True))
@@ -413,15 +472,16 @@ class CoordinatorGateTests(grades_tests.CoordinatorTestCase):
             student_id=STUDENT_B, term=grades_tests.TERM_B, periods=grades_tests.PERIODS_B, grade_level=8,
             subjects=grades_tests.SUBJECTS_B, info=grades_tests.info_b(),
             active=["grades", "classbook"],
-            module_settings=settings_map(grades=True, final=True, homework=False),
+            module_settings=settings_map(grades=False, final=False, homework=False),
         )
         coordinator = self.coordinator({1: school_a, 2: school_b})
         data = await self.refresh(coordinator, self.T1)
         a, b = self.student(data, STUDENT_A), self.student(data, STUDENT_B)
         self.assertEqual(a["_sources"]["grades"]["availability"], "not_active")
         self.assertEqual(a["_sources"]["homework"]["availability"], "available")
-        self.assertEqual(b["_sources"]["grades"]["availability"], "available")
-        self.assertEqual(b["_sources"]["homework"]["availability"], "not_released")
+        self.assertEqual(b["_sources"]["grades"]["availability"], "not_released")
+        # Requested although the flag is false; school B lists no homework.
+        self.assertEqual(b["_sources"]["homework"]["availability"], "empty")
 
     async def test_sensors_keep_working_when_modules_are_unavailable(self):
         school = self.school(active=("classbook",), module_settings=settings_map(homework=False))

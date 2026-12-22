@@ -81,7 +81,7 @@ The integration keeps entity IDs, attribute names and options and fills the exis
 
 The overall and per-subject sensors average only grades of system `0` with a numeric value: an **unweighted** mean. They are labelled with `average_type: unweighted`, `official_average: false` and `grading_system: grade_1_6`. The web client weights grades and grading blocks according to course settings (see “How Schulmanager calculates” below). The integration passes `weighting` on as delivered but does not apply or invent weights, so its averages can differ from the school's. Points, annotations and final grades are left out; `excluded_grades` counts them.
 
-The web client shows averages to parents only when the school enables `finalGradesAreVisibleForParents`. Since this release the integration reads that setting (see “Release stages” below) and withholds its own averages in the same case.
+The web client shows averages to parents only when the school enables `finalGradesAreVisibleForParents`. Since this release the integration reads that setting (see “Release stages” below) and marks its own averages with `average_released: false` in the same case; the value itself stays visible.
 
 ### Menu item and visibility
 
@@ -101,14 +101,14 @@ The settings page of the grades module offers four options for “Sichtbarkeit v
 | Einzelnoten und Endnoten | true | true | `all` |
 
 * `parentVisibilityDelay` is the number of days after which a single grade becomes visible to parents (A: “nach wie vielen Tagen”, C). Final grades have no delay: they appear when the grading period has ended and the teacher has set them (A, C). The server applies the delay; the integration only reports `release.delay_days` and never reconstructs a withheld grade.
-* The client shows averages to parents and students only when `finalGradesAreVisibleForParents` is true (C: `canSeeAverageGrade`). The vendor page says the option “Einzelnoten” also shows the Notenbereich average (A). The two statements disagree; the integration follows the stricter one and withholds its averages when only single grades are released (stage `grades`).
+* The client shows averages to parents and students only when `finalGradesAreVisibleForParents` is true (C: `canSeeAverageGrade`). The vendor page says the option “Einzelnoten” also shows the Notenbereich average (A). The two statements disagree; the integration follows the stricter one for `average_released` (false at stage `grades`) but keeps showing its own average.
 * A setting that is missing or not a real boolean leaves the stage `unknown`. Unknown never blocks a request and never hides an average.
 
 ### Active modules
 
 `main/get-active-modules` returns the school's active modules, a list of objects with a `name` (C; seen once with a real account, D). The module `grades` is called `grades`, homework belongs to `classbook`. The web client hides modules that are not in the list. The integration does not request grades from a school whose list is readable and does not contain `grades`.
 
-`get-settings` returns a map `{module: {setting: value}}` with global values under the key `""`. The client looks a setting up in its own module first and then in the global map (C). It answered identically when called as module `grades` and as module `classbook` (D); the integration asks as `main` first and as `classbook` if `main` is refused.
+`get-settings` returns a map `{module: {setting: value}}` with global values under the key `""`. The client looks a setting up in its own module first and then in the global map (C). It answered identically when called as module `grades` and as module `classbook` (D); the integration asks for both in one request as `main`, and as `classbook` only if `main` fails for another reason than a refusal. These reads never log in; a refused part stays unknown and is not asked again for 24 hours.
 
 ### What the integration does
 
@@ -124,7 +124,7 @@ The two answers are read once per school and hour (a released setting is picked 
 | `api_error` | Timeout, `5xx`, invalid answer | yes |
 | `unknown` | Nothing established | — |
 
-`status` is `unavailable` for `not_active` and `not_released`: neither a success nor a failure. The same fields exist for `source_status.homework`. No HTTP status alone is turned into “not booked” or “not released”.
+`status` is `unavailable` for `not_active` and `not_released`: neither a success nor a failure. The same fields exist for `source_status.homework`, which is never `not_released`. No HTTP status alone is turned into “not booked” or “not released”.
 
 ## Homework
 

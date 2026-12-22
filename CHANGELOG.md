@@ -1,22 +1,50 @@
 # Changelog
 
-## Unreleased
+## 2.0.0-beta.2
 
-### Changed behaviour
+### Breaking changes
 
 - **Homework "Overdue" has no value anymore.** It counted every past homework item as overdue, with no completion state to tell done from open. Schulmanager delivers neither a due date nor a completed status for homework, so nothing can be called overdue: the sensor now reports `unknown` and the attribute `reason` says why. Automations that trigger on it never fire. Use "Homework Due Today" or the new-homework event instead. See [Homework](documentation/Homework_API_Documentation.md).
 - **The homework `date` is the lesson date, not a due date.** The web client lists homework by the day of the lesson it was entered for. "Due Today", "Due Tomorrow" and "Upcoming" keep their names and entity IDs and count items by that date; their attributes gain `date_meaning: lesson_date` and `due_date_available: false`. The homework calendar event no longer says "Due" and its 18:00 slot is documented as a display slot.
-- **Averages are labelled and may be withheld.** The grade averages are the integration's own unweighted calculation and now say so (`average_type: unweighted`, `official_average: false`). The web client shows averages to parents only when final grades are released, so the integration withholds them (state `unknown`, `average_released: false`) when the school releases single grades without final grades. Without release information nothing changes.
+- **Friendly names are shorter; entity IDs of existing installations do not change.** Entities now use Home Assistant's entity naming: the student's device is called "First Last" and each entity has a short, translated name (English and German, other languages fall back to English), e.g. "Anna Test School Start" instead of "School Start - Anna Test", and the calendars "Lessons", "Homework", "Exams". Entity IDs already in the registry are kept, so automations and dashboards keep working. New installations get short IDs such as `sensor.anna_test_school_start` (Home Assistant may put the device's area in front). Device names lose the "Schulmanager - " prefix unless you renamed the device yourself.
+
+### Changed
+
+- **Averages are labelled and stay visible.** The grade averages are the integration's own unweighted calculation and say so (`average_type: unweighted`, `official_average: false`). The web client shows averages to parents only when final grades are released; when a school releases single grades without final grades the integration keeps its computed average as the state and sets `average_released: false` instead of hiding it.
+- Homework is no longer skipped when the classbook setting `homeworkIsVisibleForStudents` is false: a real account has that flag false and still receives homework. The flag is reported in `source_status.homework.release` only; homework is unavailable only when a request is actually refused.
+- A module the school does not offer or release keeps its entities available with the empty value and an `availability` attribute (homework and grades behave the same). Homework and grade entities are always created; only a refused request (HTTP 403) without any data leaves them out, and when that changes after setup the entry reloads once.
+- Large list attributes of the schedule, homework and exam sensors (lesson lists, homework and exam lists, `source_status`) are kept out of the recorder database; counts and other small attributes are still recorded.
 
 ### Added
 
-- Tell apart a module that the school has not booked, one it has not released for parents and students, a refused request, a technical error and an empty answer. The school's active modules (`main/get-active-modules`) and release settings (`get-settings`) are read once per school and hour; `source_status` of homework and grades gains `availability` (`available`, `empty`, `not_active`, `not_released`, `access_denied`, `api_error`, `unknown`) and, for grades, `release` with the stage (`none`, `grades`, `final_grades`, `all`) and the delay in days. A module that is missing from a readable module list or whose release setting is explicitly off is not requested; unknown or unreadable settings never block a request. Multiple schools are handled independently.
+- Tell apart a module that the school has not booked, one it has not released for parents and students, a refused request, a technical error and an empty answer. The school's active modules (`main/get-active-modules`) and release settings (`get-settings`) are read once per school and hour; `source_status` of homework and grades gains `availability` (`available`, `empty`, `not_active`, `not_released`, `access_denied`, `api_error`, `unknown`) and, for grades, `release` with the stage (`none`, `grades`, `final_grades`, `all`) and the delay in days. Grades missing from a readable module list, and grades whose school releases none at all, are not requested; homework is still requested when the list does not name `classbook` and is `not_active` only after a refusal (then skipped for six hours); unknown or unreadable settings never block a request. Multiple schools are handled independently.
 - New sensors **Homework Overview** (all homework grouped by date) and **Grades Overview** (grades grouped by subject, with grading block, weighting, final grades and the labelled average). Their long lists are kept out of the recorder database. Existing entities are unchanged.
 - Grades name their grading block and grade type when the answer lists them and pass weightings on unchanged.
+- Current and next lesson, lessons today/tomorrow, school start/end and the week sensors follow the clock: they are recomputed from cached data every minute and right after midnight, without extra server requests. The server is still polled every 15 minutes.
+- A school that only accepts logins from trusted networks (HTTP 403 with `untrustedNetwork`) is reported as such: setup shows a dedicated error, a running entry gets a repair issue that explains it, no reauthentication is started, the remembered two-factor device is kept, and the login is retried slowly like after a connection error.
+- **School calendar** per student with the events and holidays of the school (`calendar` module, including recurring events), fetched at most every four hours per school with the existing session. A refused request or an unknown answer never triggers a login or breaks the refresh; the calendar is then unavailable. The request and answer shape are **not verified** against the live server. See [School calendar](documentation/School_Calendar.md).
+- Binary sensors per student: **School Today**, **Holiday** (from the school calendar; unavailable without calendar data) and **Schedule Changed** (changes and cancellations today and up to the next school day; the list is kept out of the recorder).
+- **Refresh** button on the account device, sharing the five-minute limit of the `refresh` action.
+- Devices of students who are no longer on the account can be deleted.
+- Homework to-do list: items can be **deleted** (hidden for good in Home Assistant, Schulmanager keeps them) and remember **when** they were ticked off (`completed`). Items ticked off before this version count as completed at the time of the update. New blueprint `cleanup_homework.yaml` deletes items completed more than N days ago.
+- Action **`schulmanager_online.get_schedule`** (response only) returns the structured week plan in the format of the Stundenplan Suite's `get_schedule` contract (schema version 1), without contacting Schulmanager. Lessons now carry their `course_id`.
+- Option **Exclude subjects from the schedule** (comma-separated abbreviations or names), applied to all timetable outputs.
 - Dashboard gallery: example 06 (grades by subject) and 07 (homework by date, with an optional local checklist), with empty, unavailable, not-active and not-released states, built from fictional data only.
 
 ### Fixed
 
+- Reading a school's active modules and settings could trigger a new login every hour when the school refused these reads, and a login can need a two-factor code. These reads now never log in, are sent in one request, are not retried under `classbook` after a refusal, and a refusal is remembered for 24 hours. A read that delivered nothing is retried after five minutes instead of an hour.
+- The grades overview no longer fails when the grades list is missing while final grades are present, and builds its averages in one pass.
+- A school that refuses logins from this network (`untrustedNetwork`) caused about three logins per refresh and one per setup retry. After such a refusal no login is sent for 60 minutes (also across setup retries and probes); letters and unread counts of that school are skipped like during an outage.
+- Calendar entities rebuilt every lesson event on each minute tick (about 60 ms per tick with two students). Events are now built once per data update and only filtered per call.
+- An unbooked messenger or letters module was asked on every refresh and forced a new login after each refusal. Letters and unread counts never log in again after a refusal, and a 403 is not asked again for six hours.
+- All-day school events with a boundary other than exactly 00:00 UTC got the wrong day; such times now use the local date in Home Assistant's time zone.
+- Homework, exam and lesson-calendar dates used the process clock or a fixed Europe/Berlin zone; they now use Home Assistant's time zone throughout.
+- Homework entities were not created (or were left orphaned) when the school's module list did not name `classbook`. The module list is logged once at debug level.
+- Entries from before the school list could not store a missing two-factor code or a remembered device, so every restart sent another password login. They now get a school list on first setup.
+- The school calendar and holiday sensor are no longer created for a school whose module list lacks `calendar`, and stay available with their cached data when a timetable refresh fails.
+- Recurring school events that started long before the shown range hit the 1000-occurrence cap before reaching it; daily and weekly series now skip ahead and the cap counts only occurrences in the range.
+- After a reload whose first homework or grades fetch failed, the next successful fetch fired `schulmanager_homework_new` / `schulmanager_grade_new` for every existing item. A source is now only compared after a successful fetch has seeded it.
 - The homework to-do list was empty for the usual answer shape (`data: [...]`); it now reads every supported shape, sorts newest first, carries no due date, and no longer fails on subject objects. Items with a missing or malformed date no longer raise errors in the homework sensors.
 
 ### Documentation

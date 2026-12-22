@@ -75,53 +75,53 @@ def _module_of(sensor: str) -> str:
 
 SENSOR_DESCRIPTIONS = [
     SensorEntityDescription(
-        key=SENSOR_SCHOOL_START, name="School Start", icon=ICON_CLOCK,
+        key=SENSOR_SCHOOL_START, translation_key=SENSOR_SCHOOL_START, name="School Start", icon=ICON_CLOCK,
     ),
     SensorEntityDescription(
-        key=SENSOR_SCHOOL_END, name="School End", icon=ICON_CLOCK,
+        key=SENSOR_SCHOOL_END, translation_key=SENSOR_SCHOOL_END, name="School End", icon=ICON_CLOCK,
     ),
     SensorEntityDescription(
-        key=SENSOR_CURRENT_LESSON,
+        key=SENSOR_CURRENT_LESSON, translation_key=SENSOR_CURRENT_LESSON,
         name="Current Lesson",
         icon=ICON_PLAY_CIRCLE,
     ),
     SensorEntityDescription(
-        key=SENSOR_NEXT_LESSON,
+        key=SENSOR_NEXT_LESSON, translation_key=SENSOR_NEXT_LESSON,
         name="Next Lesson",
         icon=ICON_CLOCK,
     ),
     SensorEntityDescription(
-        key=SENSOR_TODAY_LESSONS,
+        key=SENSOR_TODAY_LESSONS, translation_key=SENSOR_TODAY_LESSONS,
         name="Lessons Today",
         icon=ICON_CALENDAR_TODAY,
     ),
     SensorEntityDescription(
-        key=SENSOR_TODAY_CHANGES,
+        key=SENSOR_TODAY_CHANGES, translation_key=SENSOR_TODAY_CHANGES,
         name="Changes Today",
         icon=ICON_CLOCK_ALERT,
     ),
     SensorEntityDescription(
-        key=SENSOR_TOMORROW_LESSONS,
+        key=SENSOR_TOMORROW_LESSONS, translation_key=SENSOR_TOMORROW_LESSONS,
         name="Lessons Tomorrow",
         icon=ICON_CALENDAR,
     ),
     SensorEntityDescription(
-        key=SENSOR_NEXT_SCHOOL_DAY,
+        key=SENSOR_NEXT_SCHOOL_DAY, translation_key=SENSOR_NEXT_SCHOOL_DAY,
         name="Lessons Next School Day",
         icon=ICON_CALENDAR,
     ),
     SensorEntityDescription(
-        key=SENSOR_THIS_WEEK,
+        key=SENSOR_THIS_WEEK, translation_key=SENSOR_THIS_WEEK,
         name="Lessons This Week",
         icon=ICON_CALENDAR_WEEK,
     ),
     SensorEntityDescription(
-        key=SENSOR_NEXT_WEEK,
+        key=SENSOR_NEXT_WEEK, translation_key=SENSOR_NEXT_WEEK,
         name="Lessons Next Week",
         icon=ICON_CALENDAR_WEEK,
     ),
     SensorEntityDescription(
-        key=SENSOR_CHANGES_DETECTED,
+        key=SENSOR_CHANGES_DETECTED, translation_key=SENSOR_CHANGES_DETECTED,
         name="Changes Detected",
         icon=ICON_SWAP_HORIZONTAL,
     ),
@@ -129,27 +129,27 @@ SENSOR_DESCRIPTIONS = [
 
 HOMEWORK_SENSOR_DESCRIPTIONS = [
     SensorEntityDescription(
-        key=SENSOR_HOMEWORK_DUE_TODAY,
+        key=SENSOR_HOMEWORK_DUE_TODAY, translation_key=SENSOR_HOMEWORK_DUE_TODAY,
         name="Homework Due Today",
         icon=ICON_HOMEWORK_DUE,
     ),
     SensorEntityDescription(
-        key=SENSOR_HOMEWORK_DUE_TOMORROW,
+        key=SENSOR_HOMEWORK_DUE_TOMORROW, translation_key=SENSOR_HOMEWORK_DUE_TOMORROW,
         name="Homework Due Tomorrow",
         icon=ICON_HOMEWORK_UPCOMING,
     ),
     SensorEntityDescription(
-        key=SENSOR_HOMEWORK_OVERDUE,
+        key=SENSOR_HOMEWORK_OVERDUE, translation_key=SENSOR_HOMEWORK_OVERDUE,
         name="Homework Overdue",
         icon=ICON_HOMEWORK_OVERDUE,
     ),
     SensorEntityDescription(
-        key=SENSOR_HOMEWORK_UPCOMING,
+        key=SENSOR_HOMEWORK_UPCOMING, translation_key=SENSOR_HOMEWORK_UPCOMING,
         name="Homework Upcoming",
         icon=ICON_HOMEWORK,
     ),
     SensorEntityDescription(
-        key=SENSOR_HOMEWORK_OVERVIEW,
+        key=SENSOR_HOMEWORK_OVERVIEW, translation_key=SENSOR_HOMEWORK_OVERVIEW,
         name="Homework Overview",
         icon=ICON_HOMEWORK,
     ),
@@ -157,22 +157,22 @@ HOMEWORK_SENSOR_DESCRIPTIONS = [
 
 EXAM_SENSOR_DESCRIPTIONS = [
     SensorEntityDescription(
-        key=SENSOR_EXAMS_TODAY,
+        key=SENSOR_EXAMS_TODAY, translation_key=SENSOR_EXAMS_TODAY,
         name="Exams Today",
         icon=ICON_EXAM_TODAY,
     ),
     SensorEntityDescription(
-        key=SENSOR_EXAMS_THIS_WEEK,
+        key=SENSOR_EXAMS_THIS_WEEK, translation_key=SENSOR_EXAMS_THIS_WEEK,
         name="Exams This Week",
         icon=ICON_EXAM_WEEK,
     ),
     SensorEntityDescription(
-        key=SENSOR_EXAMS_NEXT_WEEK,
+        key=SENSOR_EXAMS_NEXT_WEEK, translation_key=SENSOR_EXAMS_NEXT_WEEK,
         name="Exams Next Week",
         icon=ICON_EXAM_WEEK,
     ),
     SensorEntityDescription(
-        key=SENSOR_EXAMS_UPCOMING,
+        key=SENSOR_EXAMS_UPCOMING, translation_key=SENSOR_EXAMS_UPCOMING,
         name="Exams Upcoming",
         icon=ICON_EXAM_UPCOMING,
     ),
@@ -336,6 +336,8 @@ async def async_setup_entry(
 class UnreadCountSensor(CoordinatorEntity, SensorEntity):
     """Number of unread letters or messages at one school."""
 
+    _attr_has_entity_name = True
+
     def __init__(
         self,
         coordinator: SchulmanagerDataUpdateCoordinator,
@@ -349,7 +351,13 @@ class UnreadCountSensor(CoordinatorEntity, SensorEntity):
         self._school_id = school_id
         self._kind = kind
         self._attr_unique_id = f"schulmanager_unread_{kind}_{entry_id}_{school_id}"
-        self._attr_name = f"Unread {kind.capitalize()}" + (f" - {school_name}" if school_name else "")
+        # Account-level: lives on the account's service device, named after the school
+        # only when the account has several schools.
+        if school_name:
+            self._attr_translation_key = f"unread_{kind}_school"
+            self._attr_translation_placeholders = {"school": school_name}
+        else:
+            self._attr_translation_key = f"unread_{kind}"
         self._attr_icon = "mdi:email-alert-outline" if kind == "letters" else "mdi:message-badge-outline"
         self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, f"service_{entry_id}")})
 
@@ -367,8 +375,17 @@ class UnreadCountSensor(CoordinatorEntity, SensorEntity):
 class SchulmanagerOnlineSensor(SchoolBoundEntityMixin, CoordinatorEntity, SensorEntity):
     """Representation of a Schulmanager Online sensor."""
 
-    # Large lists for dashboards: live in the state machine, kept out of the recorder database.
-    _unrecorded_attributes = frozenset({"by_date"})
+    _attr_has_entity_name = True
+
+    # Large lists for dashboards and the per-source status (new timestamps on every
+    # refresh): live in the state machine, kept out of the recorder database. Small
+    # scalar attributes (counts, times, subject, room, ...) stay recorded.
+    _unrecorded_attributes = frozenset({
+        "by_date", "homework", "exams", "lessons", "lessons_by_hour", "lessons_by_day",
+        "free_hours", "events", "event_periods", "scheduled_periods",
+        "scheduled_periods_by_day", "cancelled_lessons", "cancelled_periods", "changes",
+        "source_status",
+    })
 
     def __init__(
         self,
@@ -397,24 +414,16 @@ class SchulmanagerOnlineSensor(SchoolBoundEntityMixin, CoordinatorEntity, Sensor
         
         # unique_id is keyed by the stable student_id (not the name, which can
         # collide between siblings or change) - see student_utils/migration
-        # in __init__.py for entities created before this fix.
-        student_name = f"{student_info.get('firstname', '')} {student_info.get('lastname', '')}"
+        # in __init__.py for entities created before this fix. The entity name is
+        # the short translated name; Home Assistant puts the student's device name
+        # in front of it.
 
         self._attr_unique_id = f"schulmanager_{description.key}_{student_id}"
-        self._attr_name = f"{description.name} - {student_name}"
 
     @property
     def device_info(self) -> DeviceInfo:
-        """Return device information."""
-        student_name = f"{self.student_info.get('firstname', '')} {self.student_info.get('lastname', '')}"
-        
-        return DeviceInfo(
-            identifiers={(DOMAIN, str(self.student_id))},
-            name=f"Schulmanager - {student_name}",
-            manufacturer="Schulmanager Online",
-            model="Student Schedule",
-            sw_version="1.0.0",
-        )
+        """Link to the student's device; its name is set in devices.py only."""
+        return DeviceInfo(identifiers={(DOMAIN, str(self.student_id))})
 
     @property
     def native_value(self) -> Optional[str]:
@@ -507,6 +516,11 @@ class SchulmanagerOnlineSensor(SchoolBoundEntityMixin, CoordinatorEntity, Sensor
         attributes["last_error"] = student_data.get("_last_error", "")
         # Per-source status (schedule, homework, grades, exams) with last success time.
         attributes["source_status"] = student_data.get("_sources", {})
+        if self._module == "homework":
+            # Why the value is empty when the school does not offer or release homework.
+            attributes["availability"] = (
+                (student_data.get("_sources") or {}).get("homework") or {}
+            ).get("availability")
 
         # Schedule sensors
         if self.entity_description.key in (SENSOR_SCHOOL_START, SENSOR_SCHOOL_END):
@@ -544,9 +558,6 @@ class SchulmanagerOnlineSensor(SchoolBoundEntityMixin, CoordinatorEntity, Sensor
             attributes.update(homework_sensors.get_homework_upcoming_attributes(student_data))
         elif self.entity_description.key == SENSOR_HOMEWORK_OVERVIEW:
             attributes.update(homework_sensors.get_homework_overview_attributes(student_data))
-            attributes["availability"] = (
-                (student_data.get("_sources") or {}).get("homework", {}).get("availability")
-            )
         
         # Exam sensors
         elif self.entity_description.key == SENSOR_EXAMS_TODAY:
@@ -652,14 +663,20 @@ def _average_release(student_data: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     """What the school's settings say about showing averages to parents and students.
 
     The web client shows averages to them only when final grades are released
-    (``finalGradesAreVisibleForParents``). With single grades released alone, the
-    integration does not calculate an average the school does not show. Without
-    release information nothing is withheld.
+    (``finalGradesAreVisibleForParents``). The integration still shows its own
+    calculated average and says so with ``average_released: false``; hiding a value
+    computed from grades the parent can already see would only make it "unknown".
     """
     source = ((student_data or {}).get("_sources") or {}).get("grades") or {}
     stage = (source.get("release") or {}).get("stage")
     released = module_status.averages_released(stage) if isinstance(stage, str) else None
     return {"average_released": released, "release_stage": stage if isinstance(stage, str) else None}
+
+
+def _grades_availability(student_data: Optional[Dict[str, Any]]) -> Optional[str]:
+    """``availability`` of the grades source, e.g. ``not_released`` with an empty value."""
+    source = ((student_data or {}).get("_sources") or {}).get("grades") or {}
+    return source.get("availability")
 
 
 class GradeSubjectAverageSensor(SchoolBoundEntityMixin, CoordinatorEntity[SchulmanagerDataUpdateCoordinator], SensorEntity):
@@ -686,24 +703,18 @@ class GradeSubjectAverageSensor(SchoolBoundEntityMixin, CoordinatorEntity[Schulm
         self.subject_name_full = subject_name
         safe_key = subject_key.lower().replace(" ", "_")
         self._attr_unique_id = f"schulmanager_grades_avg_{student_id}_{safe_key}"
-        self._attr_name = f"Grades Average {subject_abbrev}"
+        self._attr_translation_key = "grades_average_subject"
+        self._attr_translation_placeholders = {"subject": subject_abbrev}
 
     @property
     def device_info(self) -> DeviceInfo:
-        student_name = f"{self.student_info.get('firstname', '')} {self.student_info.get('lastname', '')}"
-        return DeviceInfo(
-            identifiers={(DOMAIN, str(self.student_id))},
-            name=f"Schulmanager - {student_name}",
-            manufacturer="Schulmanager Online",
-            model="Student Schedule",
-        )
+        """Link to the student's device; its name is set in devices.py only."""
+        return DeviceInfo(identifiers={(DOMAIN, str(self.student_id))})
 
     @property
     def native_value(self) -> Optional[float]:
         student_data = self.coordinator.get_student_data(self.student_id, self.student_info.get("_institution_id"))
         if not student_data:
-            return None
-        if _average_release(student_data)["average_released"] is False:
             return None
         grades_payload = student_data.get("grades", {}) or {}
         if isinstance(grades_payload, dict):
@@ -753,6 +764,7 @@ class GradeSubjectAverageSensor(SchoolBoundEntityMixin, CoordinatorEntity[Schulm
             "grades_count": count,
             **AVERAGE_LABELS,
             **_average_release(student_data),
+            "availability": _grades_availability(student_data),
         }
 
 
@@ -765,11 +777,14 @@ def build_grades_overview(student_data: Optional[Dict[str, Any]]) -> Dict[str, A
 
     Each subject lists its single grades (individual grades and test grades, oldest first,
     with Notenbereich and weighting as the school delivered them) and its final grades.
-    ``average`` is the integration's own unweighted mean of the 1-6 grades, left out
-    when the school does not release averages; see ``AVERAGE_LABELS``.
+    ``average`` is the integration's own unweighted mean of the 1-6 grades, also when
+    the school does not release averages (``average_released`` false); see
+    ``AVERAGE_LABELS``.
     """
     payload = (student_data or {}).get("grades") or {}
     items = payload.get("grades") if isinstance(payload, dict) else payload
+    if not isinstance(items, list):
+        items = []  # e.g. grades None while final grades are a list
     finals = payload.get("final_grades") if isinstance(payload, dict) else None
     release = _average_release(student_data)
     subjects: Dict[str, Dict[str, Any]] = {}
@@ -788,11 +803,15 @@ def build_grades_overview(student_data: Optional[Dict[str, Any]]) -> Dict[str, A
 
     shown = 0
     total = 0
-    for grade in items if isinstance(items, list) else []:
+    values: Dict[int, List[float]] = {}  # per subject entry, all grades (not only shown ones)
+    for grade in items:
         if not isinstance(grade, dict):
             continue
         total += 1
         entry = subject_entry(grade)
+        value = _grade_number(grade)
+        if value is not None and 1.0 <= value <= 6.0:
+            values.setdefault(id(entry), []).append(value)
         if shown >= OVERVIEW_MAX_GRADES:
             continue
         shown += 1
@@ -815,16 +834,13 @@ def build_grades_overview(student_data: Optional[Dict[str, Any]]) -> Dict[str, A
                 "authorized": final.get("is_authorized"),
             })
     for entry in subjects.values():
-        values = [
-            v for v in (_grade_number(g) for g in items if isinstance(g, dict)
-                        and subject_entry(g) is entry)
-            if v is not None and 1.0 <= v <= 6.0
-        ]
+        entry_values = values.get(id(entry), [])
+        # The integration's own average, also when the school does not release averages
+        # (then ``average_released`` is false).
         entry["average"] = (
-            round(sum(values) / len(values), 2)
-            if values and release["average_released"] is not False else None
+            round(sum(entry_values) / len(entry_values), 2) if entry_values else None
         )
-        entry["grades_count"] = len(values)
+        entry["grades_count"] = len(entry_values)
     ordered = sorted(subjects.values(), key=lambda e: (e["subject"] == "", e["subject"].lower()))
     return {
         "subjects": ordered,
@@ -842,7 +858,7 @@ class GradesOverviewSensor(SchoolBoundEntityMixin, CoordinatorEntity[Schulmanage
 
     _attr_has_entity_name = True
     _attr_icon = ICON_SCHOOL
-    _attr_name = "Grades Overview"
+    _attr_translation_key = "grades_overview"
     # Large list: live in the state machine, kept out of the recorder database.
     _unrecorded_attributes = frozenset({"subjects"})
 
@@ -859,13 +875,8 @@ class GradesOverviewSensor(SchoolBoundEntityMixin, CoordinatorEntity[Schulmanage
 
     @property
     def device_info(self) -> DeviceInfo:
-        student_name = f"{self.student_info.get('firstname', '')} {self.student_info.get('lastname', '')}"
-        return DeviceInfo(
-            identifiers={(DOMAIN, str(self.student_id))},
-            name=f"Schulmanager - {student_name}",
-            manufacturer="Schulmanager Online",
-            model="Student Schedule",
-        )
+        """Link to the student's device; its name is set in devices.py only."""
+        return DeviceInfo(identifiers={(DOMAIN, str(self.student_id))})
 
     def _student_data(self) -> Optional[Dict[str, Any]]:
         return self.coordinator.get_student_data(self.student_id, self.student_info.get("_institution_id"))
@@ -876,7 +887,10 @@ class GradesOverviewSensor(SchoolBoundEntityMixin, CoordinatorEntity[Schulmanage
         student_data = self._student_data()
         if not student_data:
             return None
-        return build_grades_overview(student_data)["count"]
+        # Same count as build_grades_overview, without building the whole overview twice.
+        payload = student_data.get("grades") or {}
+        items = payload.get("grades") if isinstance(payload, dict) else payload
+        return sum(1 for grade in items if isinstance(grade, dict)) if isinstance(items, list) else 0
 
     @property
     def extra_state_attributes(self) -> Dict[str, Any] | None:
@@ -897,7 +911,7 @@ class GradesOverallAverageSensor(SchoolBoundEntityMixin, CoordinatorEntity[Schul
     _attr_has_entity_name = True
     _attr_icon = ICON_SCHOOL
     _attr_suggested_display_precision = 2
-    _attr_name = "Grades Overall Average"
+    _attr_translation_key = "grades_overall_average"
 
     def __init__(
         self,
@@ -912,20 +926,13 @@ class GradesOverallAverageSensor(SchoolBoundEntityMixin, CoordinatorEntity[Schul
 
     @property
     def device_info(self) -> DeviceInfo:
-        student_name = f"{self.student_info.get('firstname', '')} {self.student_info.get('lastname', '')}"
-        return DeviceInfo(
-            identifiers={(DOMAIN, str(self.student_id))},
-            name=f"Schulmanager - {student_name}",
-            manufacturer="Schulmanager Online",
-            model="Student Schedule",
-        )
+        """Link to the student's device; its name is set in devices.py only."""
+        return DeviceInfo(identifiers={(DOMAIN, str(self.student_id))})
 
     @property
     def native_value(self) -> Optional[float]:
         student_data = self.coordinator.get_student_data(self.student_id, self.student_info.get("_institution_id"))
         if not student_data:
-            return None
-        if _average_release(student_data)["average_released"] is False:
             return None
         grades_payload = student_data.get("grades", {}) or {}
         if isinstance(grades_payload, dict):
@@ -964,8 +971,6 @@ class GradesOverallAverageSensor(SchoolBoundEntityMixin, CoordinatorEntity[Schul
             subject_values.setdefault(abbr, []).append(v)
         released = _average_release(student_data)
         subject_averages = {k: round(sum(vs) / len(vs), 2) for k, vs in subject_values.items() if vs}
-        if released["average_released"] is False:
-            subject_averages = {}
         # Grades left out of every average: points (0-15) and annotations are not grades 1-6.
         excluded = sum(1 for g in items if isinstance(g, dict) and _grade_number(g) is None)
         return {
@@ -974,4 +979,5 @@ class GradesOverallAverageSensor(SchoolBoundEntityMixin, CoordinatorEntity[Schul
             "excluded_grades": excluded,
             **AVERAGE_LABELS,
             **released,
+            "availability": _grades_availability(student_data),
         }

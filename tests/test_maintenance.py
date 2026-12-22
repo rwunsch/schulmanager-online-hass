@@ -39,7 +39,8 @@ def load_modules():
                  f"{package}.coordinator"):
         modules[name] = ModuleType(name)
     modules["homeassistant.const"].Platform = SimpleNamespace(
-        SENSOR="sensor", CALENDAR="calendar", BUTTON="button", TODO="todo"
+        SENSOR="sensor", CALENDAR="calendar", BUTTON="button", TODO="todo",
+        BINARY_SENSOR="binary_sensor",
     )
     dr = modules["homeassistant.helpers.device_registry"]
     dr.DeviceEntryType = SimpleNamespace(SERVICE="service")

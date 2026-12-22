@@ -52,7 +52,8 @@
       "unknown": "Unexpected error occurred",
       "timeout": "Connection timeout - please try again",
       "invalid_response": "Received invalid response from server",
-      "invalid_code": "The code was not accepted"
+      "invalid_code": "The code was not accepted",
+      "untrusted_network": "The school only allows logins from trusted networks; this network is blocked"
     },
     "abort": {
       "already_configured": "Account is already configured",
@@ -79,7 +80,11 @@
           "include_grades": "Include grades (experimental)",
           "schedule_highlight": "Highlight schedule changes (use emojis)",
           "schedule_hide_cancelled_no_highlight": "Hide cancellations when highlight is off",
-          "include_messages": "Include unread messages"
+          "include_messages": "Include unread messages",
+          "excluded_subjects": "Exclude subjects from the schedule (comma-separated abbreviations)"
+        },
+        "data_description": {
+          "excluded_subjects": "Lessons of these subjects (abbreviation or name, e.g. \"Ku, Mu\") are left out of all schedule sensors, calendars and get_schedule. Leave empty to show all."
         }
       }
     }
@@ -96,12 +101,155 @@
     "clear_debug": {
       "name": "Clear debug files",
       "description": "Deletes debug dumps stored by the integration on the host."
+    },
+    "get_schedule": {
+      "name": "Get schedule",
+      "description": "Returns the structured week plan (lessons per day, periods, changes) that the integration already has, e.g. for the Stundenplan Card. Does not contact Schulmanager.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "Only students of this Schulmanager entry."
+        },
+        "student_id": {
+          "name": "Student ID",
+          "description": "Only this student."
+        }
+      }
     }
   },
   "issues": {
     "school_login_failed": {
       "title": "Login failed at {school}",
       "description": "{school} rejected the saved password. The other schools of this account keep working.\n\nEach school can have its own password. Set the same password for all schools of the account in Schulmanager, then open the integration and choose **Reconfigure**."
+    },
+    "school_untrusted_network": {
+      "title": "{school} blocks logins from this network",
+      "description": "{school} only accepts Schulmanager logins from trusted networks, and the network of this Home Assistant is not one of them. This is a setting of the school, not a wrong password.\n\nThe integration keeps retrying slowly. Ask the school to allow logins from your network, or run Home Assistant from a network the school accepts."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "school_start": {
+        "name": "School Start"
+      },
+      "school_end": {
+        "name": "School End"
+      },
+      "lesson_current": {
+        "name": "Current Lesson"
+      },
+      "lesson_next": {
+        "name": "Next Lesson"
+      },
+      "lessons_today": {
+        "name": "Lessons Today"
+      },
+      "lessons_changes_today": {
+        "name": "Changes Today"
+      },
+      "lessons_tomorrow": {
+        "name": "Lessons Tomorrow"
+      },
+      "lessons_next_school_day": {
+        "name": "Lessons Next School Day"
+      },
+      "lessons_this_week": {
+        "name": "Lessons This Week"
+      },
+      "lessons_next_week": {
+        "name": "Lessons Next Week"
+      },
+      "changes_detected": {
+        "name": "Changes Detected"
+      },
+      "homework_due_today": {
+        "name": "Homework Due Today"
+      },
+      "homework_due_tomorrow": {
+        "name": "Homework Due Tomorrow"
+      },
+      "homework_overdue": {
+        "name": "Homework Overdue"
+      },
+      "homework_upcoming": {
+        "name": "Homework Upcoming"
+      },
+      "homework_overview": {
+        "name": "Homework Overview"
+      },
+      "exams_today": {
+        "name": "Exams Today"
+      },
+      "exams_this_week": {
+        "name": "Exams This Week"
+      },
+      "exams_next_week": {
+        "name": "Exams Next Week"
+      },
+      "exams_upcoming": {
+        "name": "Exams Upcoming"
+      },
+      "grades_average_subject": {
+        "name": "Grades Average {subject}"
+      },
+      "grades_overall_average": {
+        "name": "Grades Overall Average"
+      },
+      "grades_overview": {
+        "name": "Grades Overview"
+      },
+      "unread_letters": {
+        "name": "Unread Letters"
+      },
+      "unread_messages": {
+        "name": "Unread Messages"
+      },
+      "unread_letters_school": {
+        "name": "Unread Letters {school}"
+      },
+      "unread_messages_school": {
+        "name": "Unread Messages {school}"
+      }
+    },
+    "calendar": {
+      "schedule": {
+        "name": "Lessons"
+      },
+      "homework": {
+        "name": "Homework"
+      },
+      "exams": {
+        "name": "Exams"
+      },
+      "school_calendar": {
+        "name": "School Calendar"
+      }
+    },
+    "todo": {
+      "homework_list": {
+        "name": "Homework List"
+      }
+    },
+    "binary_sensor": {
+      "school_today": {
+        "name": "School Today"
+      },
+      "holiday": {
+        "name": "Holiday"
+      },
+      "schedule_changed": {
+        "name": "Schedule Changed"
+      }
+    },
+    "button": {
+      "refresh": {
+        "name": "Refresh"
+      }
+    }
+  },
+  "exceptions": {
+    "config_entry_not_loaded": {
+      "message": "The Schulmanager entry {entry_id} is not loaded."
     }
   }
 }

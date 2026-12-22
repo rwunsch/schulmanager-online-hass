@@ -14,6 +14,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .accounts import AccountLogin, async_update_school, login_issue_id
 from .api import SchulmanagerTwoFactorError, failure_reason
+from .schedule_filter import OPT_EXCLUDED_SUBJECTS
 from .const import (
     CONF_LOOKAHEAD_WEEKS, 
     DEFAULT_LOOKAHEAD_WEEKS, 
@@ -57,7 +58,7 @@ STEP_OPTIONS_DATA_SCHEMA = vol.Schema(
 def _error_key(err: Exception) -> str:
     """Map a failure to a config flow error."""
     reason = failure_reason(err)
-    if reason in ("invalid_auth", "no_students", "timeout", "invalid_response"):
+    if reason in ("invalid_auth", "no_students", "timeout", "invalid_response", "untrusted_network"):
         return reason
     return "unknown" if reason == "unexpected_error" else "cannot_connect"
 
@@ -315,6 +316,13 @@ class SchulmanagerOnlineOptionsFlow(config_entries.OptionsFlow):
                     OPT_SCHEDULE_HIDE_CANCELLED_NO_HIGHLIGHT,
                     default=current_options.get(OPT_SCHEDULE_HIDE_CANCELLED_NO_HIGHLIGHT, False)
                 ): bool,
+                # Comma-separated subject abbreviations left out of all schedule outputs
+                vol.Optional(
+                    OPT_EXCLUDED_SUBJECTS,
+                    description={
+                        "suggested_value": current_options.get(OPT_EXCLUDED_SUBJECTS, "")
+                    },
+                ): str,
                 # NOTE: Schedule timing configuration removed - API provides class hours
             }
         )

@@ -73,11 +73,11 @@ For automations: to be reminded in the evening of what was entered today, trigge
 |---|---|
 | By default parents and students cannot see homework; the school enables it in the classbook settings under “Sichtbar für Schüler/Eltern” | A, B |
 | The setting is `homeworkIsVisibleForStudents` of the classbook; `showHomework` and `topicsAreVisibleForStudents` are other settings (`showHomework` belongs to the teacher's column selection; neither decides release) | C |
-| The integration reads `main/get-active-modules` and `get-settings` once per school and hour. A school without the active module `classbook`, or with `homeworkIsVisibleForStudents` explicitly `false`, is not asked for homework | C (request shapes), D (module list seen once) |
+| The integration reads `main/get-active-modules` and `get-settings` once per school and hour. A school without the active module `classbook` is not asked for homework. `homeworkIsVisibleForStudents` is reported in `source_status.homework.release` only: an account with it `false` and `showHomework` `true` was seen to receive homework, so it never blocks the request | C (request shapes), D (module list seen once) |
 | For one school with the setting off, `get-homework` answered a nested `500` | D |
 | Whether the server also answers `500` for other reasons is not known; a `500` alone is therefore reported as `api_error`, not as “not released” | F |
 
-`source_status.homework.availability` says which case applies: `available`, `empty`, `not_active`, `not_released`, `access_denied`, `api_error` or `unknown`. An unknown or unreadable setting never blocks the request.
+`source_status.homework.availability` says which case applies: `available`, `empty`, `not_active`, `access_denied`, `api_error` or `unknown` (homework is never `not_released`; only a refused request says it is not available). An unknown or unreadable setting never blocks the request.
 
 ## Still open
 

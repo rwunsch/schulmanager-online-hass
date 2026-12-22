@@ -4,7 +4,7 @@ from __future__ import annotations
 from collections import defaultdict
 import logging
 import re
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
@@ -18,6 +18,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .accounts import (
     async_load_school,
+    async_store_school,
     async_update_school,
     login_arguments,
     login_issue_id,
@@ -33,10 +34,17 @@ from .const import CONF_EMAIL, CONF_PASSWORD, DOMAIN
 from .coordinator import SchulmanagerDataUpdateCoordinator
 from .devices import async_register_devices
 from .homework_store import homework_store
+from .manual_refresh import async_manual_refresh
+from .student_utils import student_key
+
+if TYPE_CHECKING:
+    from homeassistant.helpers.device_registry import DeviceEntry
 
 _LOGGER = logging.getLogger(__name__)
 
-PLATFORMS: list[Platform] = [Platform.SENSOR, Platform.CALENDAR, Platform.TODO]
+PLATFORMS: list[Platform] = [
+    Platform.SENSOR, Platform.CALENDAR, Platform.TODO, Platform.BINARY_SENSOR, Platform.BUTTON,
+]
 
 # "<student>", or "<school>-<student>" when two schools use the same student ID.
 _STUDENT_KEY = re.compile(r"[0-9]+(-[0-9]+)?")
@@ -106,8 +114,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             login_problems[school["id"]] = "two_factor"
             continue
         api = _create_api(hass, entry, session, school)
+        stored_id = school.get("id")
         try:
-            await api.authenticate(**login_arguments(school))
+            try:
+                await api.authenticate(**login_arguments(school))
+            finally:
+                _remember_untrusted_network(hass, entry, stored_id, api)
             if api.get_multiple_accounts() and not api.token:
                 # A second school was added to the account since the setup. Signing
                 # in again discovers all schools.
@@ -118,6 +130,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             if not school.get("id"):
                 school["id"] = api.institution_id or 0
             students = await async_load_school(api, school)
+            if school.get("_legacy") or stored_id != school["id"]:
+                # Write the school list once, so a device or a missing code can be stored.
+                async_store_school(hass, entry, stored_id, school)
         except ConfigEntryAuthFailed:
             raise
         except Exception as err:
@@ -128,6 +143,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             elif isinstance(err, SchulmanagerAuthError):
                 login_problems[school["id"]] = "password"
             elif is_temporary_connection_error(err):
+                if reason == "untrusted_network":
+                    # Not the credentials: a repair issue explains it, retried slowly.
+                    login_problems[school["id"]] = "untrusted_network"
                 retry_reason = reason
                 pending_school_ids.add(school["id"])
             _LOGGER.warning("Failed to set up a school (%s)", reason)
@@ -139,7 +157,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if not all_students:
         # Ask the user before retrying: each retry would repeat the rejected login.
         # If a school accepted the password, a new password would not help.
-        if "two_factor" in login_problems.values() or (login_problems and not accepted_logins):
+        credential_problems = {
+            school_id: problem for school_id, problem in login_problems.items()
+            if problem in ("password", "two_factor")
+        }
+        if "two_factor" in credential_problems.values() or (
+            credential_problems and not accepted_logins
+        ):
             raise ConfigEntryAuthFailed("Schulmanager rejected the stored credentials")
         _async_report_login_problems(hass, entry, names, login_problems)
         if retry_reason is not None:
@@ -192,6 +216,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # Set up platforms
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
+    # Current/next lesson and today/tomorrow follow the clock between polls.
+    entry.async_on_unload(coordinator.async_start_clock())
+
     # Set up options update listener
     entry.async_on_unload(entry.add_update_listener(async_update_options))
 
@@ -210,13 +237,35 @@ def _create_api(
     def store_device(device: dict[str, Any] | None) -> None:
         async_update_school(hass, entry, school["id"], device=device)
 
-    return SchulmanagerAPI(
+    api = SchulmanagerAPI(
         entry.data[CONF_EMAIL],
         entry.data[CONF_PASSWORD],
         session,
         user_device=school.get("device"),
         on_device_update=store_device,
     )
+    # A school that refused this network a moment ago is not asked again yet, also
+    # not by a setup retry or a probe, which each start with a new client.
+    api.untrusted_until = hass.data.get(_UNTRUSTED_NETWORK, {}).get(
+        (entry.entry_id, school.get("id"))
+    )
+    return api
+
+
+# hass.data key: {(entry ID, school ID): time until which no login is sent}.
+_UNTRUSTED_NETWORK = f"{DOMAIN}_untrusted_network"
+
+
+@callback
+def _remember_untrusted_network(
+    hass: HomeAssistant, entry: ConfigEntry, school_id: Any, api: SchulmanagerAPI
+) -> None:
+    if api.untrusted_until is not None:
+        hass.data.setdefault(_UNTRUSTED_NETWORK, {})[(entry.entry_id, school_id)] = api.untrusted_until
+    elif store := hass.data.get(_UNTRUSTED_NETWORK):
+        store.pop((entry.entry_id, school_id), None)
+        if not store:
+            hass.data.pop(_UNTRUSTED_NETWORK)
 
 
 @callback
@@ -226,21 +275,27 @@ def _async_report_login_problems(
     """Tell the user which school does not work while the others do.
 
     A missing two-factor code can be entered in the reauthentication dialog. A
-    rejected password can belong to one school only, so that school is named.
+    rejected password can belong to one school only, so that school is named. A
+    school that blocks logins from this network gets its own explanation; that is
+    not fixable by new credentials, so no reauth flow is started for it.
     """
     if "two_factor" in problems.values():
         entry.async_start_reauth(hass)
     for school_id, name in names.items():
         if problems.get(school_id) == "two_factor":
             async_update_school(hass, entry, school_id, needs_code=True)
-        if problems.get(school_id) == "password":
+        issue = {
+            "password": "school_login_failed",
+            "untrusted_network": "school_untrusted_network",
+        }.get(problems.get(school_id))
+        if issue is not None:
             ir.async_create_issue(
                 hass,
                 DOMAIN,
                 login_issue_id(entry, school_id),
                 is_fixable=False,
                 severity=ir.IssueSeverity.WARNING,
-                translation_key="school_login_failed",
+                translation_key=issue,
                 translation_placeholders={"school": name},
             )
         else:
@@ -379,7 +434,10 @@ async def _async_probe_school(
 ) -> bool:
     """True when the school accepts the login and lists students again."""
     api = _create_api(hass, entry, session, school)
-    await api.authenticate(**login_arguments(school))
+    try:
+        await api.authenticate(**login_arguments(school))
+    finally:
+        _remember_untrusted_network(hass, entry, school.get("id"), api)
     return bool(await api.get_students())
 
 
@@ -424,6 +482,30 @@ async def async_update_options(hass: HomeAssistant, entry: ConfigEntry) -> None:
     await hass.config_entries.async_reload(entry.entry_id)
 
 
+async def async_remove_config_entry_device(
+    hass: HomeAssistant, entry: ConfigEntry, device: DeviceEntry
+) -> bool:
+    """Allow removing the device of a student who is no longer listed.
+
+    The account device and devices of current students stay, and nothing is
+    removed while a school of the account is unreachable.
+    """
+    runtime = hass.data.get(DOMAIN, {}).get(entry.entry_id)
+    if runtime is None:
+        return False
+    coordinator = runtime["coordinator"]
+    if coordinator.pending_school_ids:
+        return False  # a school is unreachable: its students are not known now
+    current = {str(key) for key in ((coordinator.data or {}).get("students") or {})}
+    current |= {str(student_key(student)) for student in coordinator.get_all_students()}
+    for domain, identifier in device.identifiers:
+        if domain != DOMAIN:
+            continue
+        if identifier.startswith("service_") or identifier.removeprefix("student_") in current:
+            return False
+    return True
+
+
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Unload a config entry."""
     if unload_ok := await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
@@ -433,6 +515,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             hass.services.async_remove(DOMAIN, "clear_cache")
             hass.services.async_remove(DOMAIN, "refresh")
             hass.services.async_remove(DOMAIN, "clear_debug")
+            hass.services.async_remove(DOMAIN, "get_schedule")
     return unload_ok
 
 
@@ -540,21 +623,10 @@ async def _async_register_services(hass: HomeAssistant) -> None:
                     pass
 
     async def _svc_refresh(call):
-        # Simple cooldown via per-entry attribute on coordinator
-        from datetime import datetime, timedelta
-        now = datetime.now()
+        # At most once per 5 minutes per entry (shared with the Refresh button)
         for entry_id, data in hass.data.get(DOMAIN, {}).items():
-            coord = data.get("coordinator")
-            if not coord:
-                continue
-            last = getattr(coord, "_last_manual_refresh", None)
-            if last and (now - last).total_seconds() < 300:
-                continue  # 5 minutes cooldown
-            try:
-                await coord.async_request_refresh()
-                setattr(coord, "_last_manual_refresh", now)
-            except Exception:
-                _LOGGER.debug("Manual refresh failed")
+            if coord := data.get("coordinator"):
+                await async_manual_refresh(coord)
 
     async def _svc_clear_debug(call):
         from pathlib import Path

@@ -16,6 +16,8 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta
 from typing import Any, Dict, List, Optional, Tuple
 
+from homeassistant.util import dt as dt_util
+
 from .response_utils import (
     HOMEWORK_DATE_MEANING,
     homework_date,
@@ -35,7 +37,8 @@ def _extract_homeworks(homework_data: Dict[str, Any]) -> List[Dict[str, Any]]:
 
 
 def _today() -> date:
-    return datetime.now().date()
+    """Today in Home Assistant's time zone, not the process's."""
+    return dt_util.now().date()
 
 
 def _dated(student_data: Dict[str, Any]) -> Tuple[List[Tuple[date, Dict[str, Any]]], int]:
