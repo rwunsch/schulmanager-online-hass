@@ -22,6 +22,13 @@
 - Grades name their grading block and grade type when the answer lists them and pass weightings on unchanged.
 - Current and next lesson, lessons today/tomorrow, school start/end and the week sensors follow the clock: they are recomputed from cached data every minute and right after midnight, without extra server requests. The server is still polled every 15 minutes.
 - A school that only accepts logins from trusted networks (HTTP 403 with `untrustedNetwork`) is reported as such: setup shows a dedicated error, a running entry gets a repair issue that explains it, no reauthentication is started, the remembered two-factor device is kept, and the login is retried slowly like after a connection error.
+- **School calendar** per student with the events and holidays of the school (`calendar` module, including recurring events), fetched at most every four hours per school with the existing session. A refused request or an unknown answer never triggers a login or breaks the refresh; the calendar is then unavailable. The request and answer shape are **not verified** against the live server. See [School calendar](documentation/School_Calendar.md).
+- Binary sensors per student: **School Today**, **Holiday** (from the school calendar; unavailable without calendar data) and **Schedule Changed** (changes and cancellations today and up to the next school day; the list is kept out of the recorder).
+- **Refresh** button on the account device, sharing the five-minute limit of the `refresh` action.
+- Devices of students who are no longer on the account can be deleted.
+- Homework to-do list: items can be **deleted** (hidden for good in Home Assistant, Schulmanager keeps them) and remember **when** they were ticked off (`completed`). Items ticked off before this version count as completed at the time of the update. New blueprint `cleanup_homework.yaml` deletes items completed more than N days ago.
+- Action **`schulmanager_online.get_schedule`** (response only) returns the structured week plan in the format of the Stundenplan Suite's `get_schedule` contract (schema version 1), without contacting Schulmanager. Lessons now carry their `course_id`.
+- Option **Exclude subjects from the schedule** (comma-separated abbreviations or names), applied to all timetable outputs.
 - Dashboard gallery: example 06 (grades by subject) and 07 (homework by date, with an optional local checklist), with empty, unavailable, not-active and not-released states, built from fictional data only.
 
 ### Fixed

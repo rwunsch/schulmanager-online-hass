@@ -4,7 +4,7 @@ from __future__ import annotations
 from collections import defaultdict
 import logging
 import re
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
@@ -33,10 +33,17 @@ from .const import CONF_EMAIL, CONF_PASSWORD, DOMAIN
 from .coordinator import SchulmanagerDataUpdateCoordinator
 from .devices import async_register_devices
 from .homework_store import homework_store
+from .manual_refresh import async_manual_refresh
+from .student_utils import student_key
+
+if TYPE_CHECKING:
+    from homeassistant.helpers.device_registry import DeviceEntry
 
 _LOGGER = logging.getLogger(__name__)
 
-PLATFORMS: list[Platform] = [Platform.SENSOR, Platform.CALENDAR, Platform.TODO]
+PLATFORMS: list[Platform] = [
+    Platform.SENSOR, Platform.CALENDAR, Platform.TODO, Platform.BINARY_SENSOR, Platform.BUTTON,
+]
 
 # "<student>", or "<school>-<student>" when two schools use the same student ID.
 _STUDENT_KEY = re.compile(r"[0-9]+(-[0-9]+)?")
@@ -442,6 +449,30 @@ async def async_update_options(hass: HomeAssistant, entry: ConfigEntry) -> None:
     await hass.config_entries.async_reload(entry.entry_id)
 
 
+async def async_remove_config_entry_device(
+    hass: HomeAssistant, entry: ConfigEntry, device: DeviceEntry
+) -> bool:
+    """Allow removing the device of a student who is no longer listed.
+
+    The account device and devices of current students stay, and nothing is
+    removed while a school of the account is unreachable.
+    """
+    runtime = hass.data.get(DOMAIN, {}).get(entry.entry_id)
+    if runtime is None:
+        return False
+    coordinator = runtime["coordinator"]
+    if coordinator.pending_school_ids:
+        return False  # a school is unreachable: its students are not known now
+    current = {str(key) for key in ((coordinator.data or {}).get("students") or {})}
+    current |= {str(student_key(student)) for student in coordinator.get_all_students()}
+    for domain, identifier in device.identifiers:
+        if domain != DOMAIN:
+            continue
+        if identifier.startswith("service_") or identifier.removeprefix("student_") in current:
+            return False
+    return True
+
+
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Unload a config entry."""
     if unload_ok := await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
@@ -451,6 +482,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             hass.services.async_remove(DOMAIN, "clear_cache")
             hass.services.async_remove(DOMAIN, "refresh")
             hass.services.async_remove(DOMAIN, "clear_debug")
+            hass.services.async_remove(DOMAIN, "get_schedule")
     return unload_ok
 
 
@@ -558,21 +590,10 @@ async def _async_register_services(hass: HomeAssistant) -> None:
                     pass
 
     async def _svc_refresh(call):
-        # Simple cooldown via per-entry attribute on coordinator
-        from datetime import datetime, timedelta
-        now = datetime.now()
+        # At most once per 5 minutes per entry (shared with the Refresh button)
         for entry_id, data in hass.data.get(DOMAIN, {}).items():
-            coord = data.get("coordinator")
-            if not coord:
-                continue
-            last = getattr(coord, "_last_manual_refresh", None)
-            if last and (now - last).total_seconds() < 300:
-                continue  # 5 minutes cooldown
-            try:
-                await coord.async_request_refresh()
-                setattr(coord, "_last_manual_refresh", now)
-            except Exception:
-                _LOGGER.debug("Manual refresh failed")
+            if coord := data.get("coordinator"):
+                await async_manual_refresh(coord)
 
     async def _svc_clear_debug(call):
         from pathlib import Path

@@ -33,6 +33,9 @@ Home Assistant **2026.10.0 or newer** is required for entry-scoped device regist
 | Manually hide or replace periods | Extended dashboard | Calendar description rules such as `Action: hide` or `Action: replace` |
 | Day/week plans, exam badges, end-of-school summaries | Extended dashboard | Combines timetable attributes, exams and calendar additions |
 | New homework and grade notifications | Integration + your automations | `schulmanager_homework_new` and `schulmanager_grade_new` events |
+| School calendar and holidays | Integration | Events and holidays of the school as a calendar, a Holiday binary sensor; fetched every four hours (API unverified, see [School calendar](documentation/School_Calendar.md)) |
+| School today, schedule changed | Integration | Binary sensors per student |
+| Week plan for other cards | Integration | `schulmanager_online.get_schedule` returns the structured timetable (format of the Stundenplan Suite's `get_schedule` contract) |
 | Independent updates and cached data | Integration | A failed source keeps its last successful data while the other sources continue updating. See `source_status` for details. |
 
 The dashboard extensions are separate from the bundled experimental `schulmanager-schedule-card`. Their installation-specific dashboard YAML and helper sensors are not shipped as an automatically installed add-on. The guide explains the requirements and the calendar format used by the existing extension.
@@ -68,9 +71,15 @@ Its attributes include `total_lessons`, `scheduled_periods`, `event_periods`, `c
 - Optional exam sensors: today, this week, next week, and the next 30 days.
 - Optional experimental grade sensors: an overall average and one average per subject, and an overview grouped by subject. The averages are the integration's own **unweighted** calculation, not Schulmanager's official average, and are withheld when the school does not release averages to parents. See [Grades](documentation/Grades_API_Documentation.md).
 - Modules the school has not booked, or has not released for parents and students, are not requested; `source_status` says which case applies.
-- A homework to-do list per student. Items you tick off are remembered in Home Assistant only; nothing is sent to the school.
+- A homework to-do list per student. Items you tick off are remembered in Home Assistant only, with the time they were ticked off; nothing is sent to the school. Deleting an item hides it for good, even though Schulmanager still lists it. The blueprint [`cleanup_homework.yaml`](blueprints/automation/schulmanager_online/cleanup_homework.yaml) deletes items daily that were completed more than N days ago (default 14): import it under **Settings → Automations & scenes → Blueprints → Import blueprint** with the file's GitHub URL.
 - Sensors for the number of unread letters and messages per school.
 - A schedule calendar is created for each student. Homework and exam calendars can be enabled in the integration options.
+
+### School calendar, holidays and binary sensors
+
+Each student also gets a **School Calendar** with the events and holidays of the school (Schulmanager's calendar module), and the binary sensors **School Today** (a lesson takes place today), **Holiday** (today is within a holiday of the school calendar; unavailable without calendar data) and **Schedule Changed** (a change or cancellation today or up to the next school day, listed in the `changes` attribute, which is not recorded). The account device has a **Refresh** button with the same five-minute limit as the `refresh` action. The calendar is fetched at most every four hours per school with the existing session; a refusal never triggers a login and only makes the calendar unavailable. The calendar request and answer are **not verified against the live server** yet. Details: [School calendar, holidays and week plan](documentation/School_Calendar.md).
+
+A device of a student who is no longer on the account can be deleted from the device page.
 
 ### Timetable calendars, AGs, and cancellations
 
@@ -144,6 +153,7 @@ In the integration's **Configure** dialog, you can set:
 | Include grades | Fetch grades and create average sensors | Off |
 | Highlight schedule changes | Use emoji markers for substitutions and cancellations in the timetable calendar | On |
 | Hide cancellations when highlight is off | Hide cancellation-only calendar entries while highlighting is disabled | Off |
+| Exclude subjects from the schedule | Comma-separated subject abbreviations or names (e.g. `Ku, Mu`) left out of all timetable sensors, calendars and `get_schedule` | Empty |
 
 The integration polls Schulmanager Online every 15 minutes. Timetable sensor calculations use Home Assistant's configured local time zone.
 
@@ -233,6 +243,7 @@ The integration provides these `schulmanager_online` services:
 - `refresh`: request an immediate data refresh; limited to once every five minutes.
 - `clear_cache`: clear cached authentication tokens so the next update authenticates again.
 - `clear_debug`: remove debug dump files created by the integration.
+- `get_schedule`: response-only; returns the structured week plan the integration already has (lessons per day with times, period, subject, course, teachers, rooms, status and changes), optionally for one `config_entry_id` or `student_id`. It does not contact Schulmanager. The format follows the `get_schedule` contract of the [Stundenplan Suite](https://github.com/fabel-smith/stundenplan-suite); the suite currently calls this action only under the domain `schulmanager`, see [School calendar](documentation/School_Calendar.md#schulmanager_onlineget_schedule).
 
 ## Troubleshooting
 

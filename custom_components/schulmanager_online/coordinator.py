@@ -33,6 +33,7 @@ from .free_hours_utils import (
     is_free_hour,
 )
 from .student_utils import get_api_for_student, student_key
+from .schedule_filter import filter_excluded
 
 # How long a school's active modules and release settings are trusted before they are read again.
 MODULE_STATUS_TTL = timedelta(hours=1)
@@ -837,6 +838,9 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
             processed_lesson = self._process_lesson(lesson, class_hours)
             if processed_lesson:
                 processed_lessons.append(processed_lesson)
+
+        # Subjects the student does not take (option), for every schedule output
+        processed_lessons = filter_excluded(processed_lessons, self.options)
         
         # Sort by date and time
         processed_lessons.sort(key=lambda x: (x.get("date") or "", x.get("start_time") or ""))
@@ -923,6 +927,8 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
                 ),
                 "type": lesson_type,
                 "comment": lesson.get("comment", ""),
+                # Course of the lesson (get_schedule; parallel courses of one subject)
+                "course_id": actual_lesson.get("courseId") or original_lesson.get("courseId"),
             }
 
             if original_subject:

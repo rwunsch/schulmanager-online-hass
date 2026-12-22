@@ -12,3 +12,18 @@ clear_debug:
   name: Clear Debug Files
   description: Clears all debug dump files from the integration's debug directory
   fields: {}
+
+get_schedule:
+  name: Get schedule
+  description: Returns the structured week plan the integration already has (response only, no request to Schulmanager).
+  fields:
+    config_entry_id:
+      required: false
+      selector:
+        config_entry:
+          integration: schulmanager_online
+    student_id:
+      required: false
+      example: "101"
+      selector:
+        text:

@@ -80,7 +80,11 @@
           "include_grades": "Include grades (experimental)",
           "schedule_highlight": "Highlight schedule changes (use emojis)",
           "schedule_hide_cancelled_no_highlight": "Hide cancellations when highlight is off",
-          "include_messages": "Include unread messages"
+          "include_messages": "Include unread messages",
+          "excluded_subjects": "Exclude subjects from the schedule (comma-separated abbreviations)"
+        },
+        "data_description": {
+          "excluded_subjects": "Lessons of these subjects (abbreviation or name, e.g. \"Ku, Mu\") are left out of all schedule sensors, calendars and get_schedule. Leave empty to show all."
         }
       }
     }
@@ -97,6 +101,20 @@
     "clear_debug": {
       "name": "Clear debug files",
       "description": "Deletes debug dumps stored by the integration on the host."
+    },
+    "get_schedule": {
+      "name": "Get schedule",
+      "description": "Returns the structured week plan (lessons per day, periods, changes) that the integration already has, e.g. for the Stundenplan Card. Does not contact Schulmanager.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "Only students of this Schulmanager entry."
+        },
+        "student_id": {
+          "name": "Student ID",
+          "description": "Only this student."
+        }
+      }
     }
   },
   "issues": {
@@ -208,6 +226,34 @@
       "homework_list": {
         "name": "Homework List"
       }
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "school_today": {
+        "name": "School Today"
+      },
+      "holiday": {
+        "name": "Holiday"
+      },
+      "schedule_changed": {
+        "name": "Schedule Changed"
+      }
+    },
+    "button": {
+      "refresh": {
+        "name": "Refresh"
+      }
+    },
+    "calendar": {
+      "school_calendar": {
+        "name": "School Calendar"
+      }
+    }
+  },
+  "exceptions": {
+    "config_entry_not_loaded": {
+      "message": "The Schulmanager entry {entry_id} is not loaded."
     }
   }
 }
