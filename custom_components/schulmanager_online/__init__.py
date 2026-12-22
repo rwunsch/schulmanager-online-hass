@@ -28,7 +28,6 @@ from .api import (
     SchulmanagerAuthError,
     SchulmanagerTwoFactorError,
     failure_reason,
-    is_temporary_connection_error,
 )
 from .const import CONF_EMAIL, CONF_PASSWORD, DOMAIN
 from .coordinator import SchulmanagerDataUpdateCoordinator
@@ -51,6 +50,8 @@ PLATFORMS: list[Platform] = [
 _STUDENT_KEY = re.compile(r"[0-9]+(-[0-9]+)?")
 # Recorded instead of an owner when several schools shared an ID from the start.
 _SHARED_ID = "shared"
+# End of the unique ID of a teacher entity ("teacher_<school>_<teacher>"), never a student.
+_TEACHER_KEY = re.compile(r"teacher_-?[0-9]+_[0-9]+$")
 
 
 # Keys used by the legacy sensor and calendar classes before version 3.
@@ -145,7 +146,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 async_update_school(hass, entry, school["id"], needs_code=True)
             elif isinstance(err, SchulmanagerAuthError):
                 login_problems[school["id"]] = "password"
-            elif is_temporary_connection_error(err):
+            else:
+                # Anything but rejected credentials is retried: an outage, a maintenance
+                # page instead of JSON, an unexpected HTTP status of the login.
                 if reason == "untrusted_network":
                     # Not the credentials: a repair issue explains it, retried slowly.
                     login_problems[school["id"]] = "untrusted_network"
@@ -360,6 +363,8 @@ def _legacy_registry_entries(
     for entity in er.async_entries_for_config_entry(registry, entry_id):
         if entity.platform != DOMAIN:
             continue
+        if _TEACHER_KEY.search(entity.unique_id):
+            continue  # a teacher's timetable entity shares the prefixes, never a student
         for key in _LEGACY_ENTITY_KEYS.get(entity.domain, ()):
             prefix = f"schulmanager_{key}_"
             if entity.unique_id.startswith(prefix):
@@ -403,6 +408,7 @@ def _resolve_student_owners(
         existing_ids = {
             reg_entry.unique_id.rsplit("_", 1)[-1]
             for reg_entry in er.async_entries_for_config_entry(registry, entry.entry_id)
+            if not _TEACHER_KEY.search(reg_entry.unique_id)
         }
 
     dropped: set[int] = set()
@@ -550,7 +556,7 @@ async def _register_custom_cards(hass: HomeAssistant) -> None:
         www_path = Path(__file__).parent / "www"
         card_file = www_path / "schulmanager-schedule-card.js"
         
-        if not card_file.exists():
+        if not await hass.async_add_executor_job(card_file.exists):
             _LOGGER.warning("Card file not found: %s", card_file)
             return
         
@@ -637,18 +643,21 @@ async def _async_register_services(hass: HomeAssistant) -> None:
             if coord := data.get("coordinator"):
                 await async_manual_refresh(coord)
 
-    async def _svc_clear_debug(call):
+    def _clear_debug_files() -> None:
+        """Runs in the executor: file system calls block."""
         from pathlib import Path
+        p = Path(hass.config.path("custom_components", "schulmanager_online", "debug"))
+        if p.exists():
+            for child in p.glob("*"):
+                try:
+                    if child.is_file():
+                        child.unlink()
+                except Exception:
+                    pass
+
+    async def _svc_clear_debug(call):
         try:
-            debug_dir = hass.config.path("custom_components", "schulmanager_online", "debug")
-            p = Path(debug_dir)
-            if p.exists():
-                for child in p.glob("*"):
-                    try:
-                        if child.is_file():
-                            child.unlink()
-                    except Exception:
-                        pass
+            await hass.async_add_executor_job(_clear_debug_files)
         except Exception:
             _LOGGER.debug("Clear debug failed")
 

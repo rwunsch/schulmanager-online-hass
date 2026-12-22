@@ -19,7 +19,7 @@ Code: `custom_components/schulmanager_online/sensitive.py` (requests, parsing, c
 | No login | These reads never log in and never renew a session. Without a valid session nothing is sent; the next refresh (which renews the session for the timetable anyway) tries again. |
 | Refusal | A refused read (HTTP 401/403) marks the source of that school as skipped for **6 hours**. No login is started for it. |
 | Frequency | Each source is read at most **once per hour** per school (the timetable is still polled every 15 minutes). |
-| Module not offered | When the school's active-module list is known and lacks the module (`sick` for sick notes, `classbook` for class book and absences), nothing is requested and no entities are created. |
+| Module not offered | When the school's active-module list is known and lacks the module (`sick` for sick notes, `classbook` for class book and absences), no entities are created and the module is asked at most once every 24 hours. If that probe delivers entries, the entry is reloaded once per module and Home Assistant run and the entities appear; a refused or empty probe changes nothing. |
 | Odd answers | Any unexpected shape is dropped or marks the source `api_error`; the refresh and all other sources continue. Entities without data are unavailable; a failure keeps the last valid data. |
 | Own children only | Only the account's own children are requested and stored; every answer is filtered again by student ID. |
 | Diagnostics | Diagnostics contain only whether each option is on. Never the notes, entries, texts, names or totals. |
@@ -57,12 +57,33 @@ parents' comment of a note is never taken over.
 | --- | --- |
 | Sensor **Class Book Entries** (`classbook_entries`) | Number of entries in the current school year. Attributes: `by_type`, `latest_date`, `entries` (max. 50, **not recorded**), `availability`. |
 | Calendar **Class Book** (`classbook`) | Every entry as an all-day event: "type · subject", the text and the teacher in the description. |
-| Event `schulmanager_online_classbook_new` | Fired once per new entry with `student_id`, `student_name`, `date`, `type`, `subject`, `teacher`, `text`. Only after a successful first fetch of that child, which only seeds (like the homework and grade events). The seen set lives in memory: after a restart the first fetch seeds again. |
+| Event `schulmanager_online_classbook_new` | Fired once per new entry with `student_id`, `entry_id` (a hash; the portal has no entry IDs), `date`, `type` and `subject`. **No child's name, no teacher and no entry text**: the event is stored in the recorder (see below). Text and teacher are on the Class Book calendar. Only after a successful first fetch of that child, which only seeds (like the homework and grade events). The seen set lives in memory: after a restart the first fetch seeds again. |
 
 Requests: `main/get-current-term` (as the grade view; cached hourly), then per child
 `classbook/get-entry-statistics` with `{"student": {"id"}, "termId"}`. Answer shape: a list of
 entry types `{name, entries: [{date, text, teacher, taughtLesson: {subject}}]}`. **INFERRED**
 (MrIcemanLE). The portal has no entry IDs: an entry that a teacher edits counts as new.
+
+### Events are recorded
+
+Home Assistant's recorder stores every event in its `events` table, so an event
+payload ends up in the history database and in backups. The class book event
+therefore carries no names and no text. Two older events do carry personal data:
+`schulmanager_grade_new` (`student_name`, `subject`, `grade`) and
+`schulmanager_homework_new` (`student_name`, `subject`, `homework` text), see
+[Homework and grade events](Integration_Events.md). To keep any of them out of the
+database, exclude the event types in `configuration.yaml`:
+
+```yaml
+recorder:
+  exclude:
+    event_types:
+      - schulmanager_online_classbook_new
+      - schulmanager_grade_new
+      - schulmanager_homework_new
+```
+
+Automations still receive excluded events; only storing them is skipped.
 
 ## Absences ("Load absence statistics (sensitive)")
 

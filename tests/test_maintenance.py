@@ -379,7 +379,10 @@ class SetupRetryTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(len(session.posts), 1)
                 self.assertFalse(hass.data)
 
-    async def test_setup_does_not_retry_other_permanent_failures(self):
+    async def test_setup_retries_every_failure_that_is_not_a_credential_rejection(self):
+        # A maintenance page, an unexpected HTTP status or a local error is no reason
+        # to stop for good: only rejected credentials (reauth) and an account without
+        # children or teachers end the setup.
         for reply, reason in (
             (Response(status=404), "cannot_connect"),
             (Response(data={}), "invalid_response"),
@@ -389,8 +392,9 @@ class SetupRetryTests(unittest.IsolatedAsyncioTestCase):
         ):
             with self.subTest(reply_type=type(reply).__name__):
                 hass, entry, _, patches = self.prepare_setup([reply])
-                with patches, self.assertLogs(level="ERROR") as logs:
-                    self.assertFalse(await integration.async_setup_entry(hass, entry))
+                with patches, self.assertLogs(level="WARNING") as logs:
+                    with self.assertRaisesRegex(integration.ConfigEntryNotReady, reason):
+                        await integration.async_setup_entry(hass, entry)
                 self.assertIn(reason, "".join(logs.output))
                 self.assertNotIn(self.private, "".join(logs.output))
                 self.assertFalse(hass.data)
@@ -964,14 +968,16 @@ class APIMaintenanceTests(unittest.IsolatedAsyncioTestCase):
         third._detect_bundle_version.return_value = "123456789a"
         self.assertEqual(await third._ensure_bundle_version(), "123456789a")
 
-    async def test_failed_detection_keeps_last_success_and_is_not_retried_without_rejection(self):
+    async def test_failed_detection_keeps_last_success_and_is_not_retried_within_the_gap(self):
         client = self.client()
         client.last_successful_bundle_version = "123456789a"
         client._detect_bundle_version.side_effect = bundle.BundleDetectionError("HTML fetch: HTTP 503")
         with self.assertLogs(bundle._LOGGER, "WARNING") as logs:
             self.assertEqual(await client._ensure_bundle_version(), "123456789a")
         self.assertEqual(client.bundle_version_source, "last_api_success")
-        client._bundle.last_discovery -= timedelta(hours=2)
+        # The fallback is replaced by a new discovery only after REDISCOVERY_MIN_GAP
+        # (see test_review_b3 for the discovery after the gap).
+        client._bundle.last_discovery -= timedelta(minutes=30)
         self.assertEqual(await client._ensure_bundle_version(), "123456789a")
         client._detect_bundle_version.assert_awaited_once()
         self.assertIn("HTML fetch", logs.output[0])

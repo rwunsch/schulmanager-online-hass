@@ -27,6 +27,7 @@ class Server:
         self.expired, self.down, self.odd_lesson = set(), False, False
         self.down_users, self.two_factor, self.passwords = set(), {}, {}
         self.no_institution, self.rotate, self.device_status = False, False, 401
+        self.device_body = {}  # answer body of a refused device login
         self.devices, self.device_logins, self.deleted, self.blocked = {}, [], [], set()
         self.students = {uid: dict(ACCOUNTS[uid][1]) for uid in ACCOUNTS}
         self.failing = set()  # endpoint names answered with a nested 500
@@ -74,7 +75,7 @@ class Server:
         if self.down or uid in self.down_users:
             return 503, {}
         if uid is None:
-            return self.device_status, {}
+            return self.device_status, self.device_body
         if self.rotate:
             del self.devices[body["device"]["id"]]
             device = {"id": body["device"]["id"] + "x"}; self.devices[device["id"]] = uid

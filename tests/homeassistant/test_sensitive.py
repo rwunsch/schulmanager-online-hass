@@ -149,7 +149,11 @@ async def test_teacher_account_skips_unfiltered_unexcused_list(hass, server):
 async def test_module_not_offered_is_not_requested(hass, server):
     entry = await add(hass)  # the server's active modules list only "classbook"
     await enable(hass, entry, include_sick_notes=True)
-    assert not [r for _, r in server.calls if r.get("moduleName") == "sick"]
+    # One probe per school (it delivers nothing), then not again within 24 hours.
+    probes = len([r for _, r in server.calls if r.get("moduleName") == "sick"])
+    age(hass, entry)
+    await coordinator(hass, entry).async_refresh()
+    assert len([r for _, r in server.calls if r.get("moduleName") == "sick"]) == probes
     assert eid(hass, "binary_sensor", "schulmanager_sick_today_101") is None
     assert coordinator(hass, entry).data["sensitive"]["status"]["sick_notes"] == {1: "not_active", 2: "not_active"}
 
@@ -230,7 +234,9 @@ async def test_classbook_hourly_counter_calendar_and_new_event(hass, server):
     await c.async_refresh()
     await hass.async_block_till_done()
     assert sorted(e.data["student_id"] for e in events) == [101, 202]
-    assert events[0].data["text"] == "Neu" and events[0].data["teacher"] == "XY"
+    # The recorder keeps events: no names and no entry text in them.
+    assert set(events[0].data) == {"student_id", "entry_id", "date", "type", "subject"}
+    assert events[0].data["date"] == today().isoformat()
     assert hass.states.get(eid(hass, "sensor", "schulmanager_classbook_entries_101")).state == "2"
     calendar = eid(hass, "calendar", "schulmanager_classbook_101")
     found = await hass.services.async_call(

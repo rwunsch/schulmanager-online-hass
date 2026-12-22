@@ -149,7 +149,9 @@ async def test_login_without_institution_id(hass, server):
 
 
 async def test_unusual_device_rejection_is_no_dead_end(hass, server):
+    # A 403 counts as a rejected device only with an explicit answer (see test_review_b3).
     server.users, server.two_factor, server.device_status = (901,), {901: "1"}, 403
+    server.device_body = {"error": "Invalid device"}
     entry = await add_with_codes(hass, server, "1"); server.devices.clear()
     await reload(hass, entry)
     result = await configure(hass, reauth_flows(hass)[0], {})

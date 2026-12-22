@@ -713,9 +713,11 @@ class PartialUpdateTest(unittest.IsolatedAsyncioTestCase):
         probe.assert_not_awaited()
         self.assertEqual(data["sources"]["pending_schools"], [22])
         await self.refresh(coordinator, self.T2)             # still unreachable
-        await self.refresh(coordinator, self.T2)             # reachable, but no students
+        await self.refresh(coordinator, self.T2)             # backoff: not probed again yet
+        self.assertEqual(probe.await_count, 1)
+        await self.refresh(coordinator, self.T3)             # reachable, but no students
         coordinator.hass.config_entries.async_schedule_reload.assert_not_called()
-        data = await self.refresh(coordinator, self.T3)
+        data = await self.refresh(coordinator, self.T3 + timedelta(minutes=30))
         coordinator.hass.config_entries.async_schedule_reload.assert_called_once_with("e1")
         self.assertEqual(data["students"][5]["_data_status"], "loaded")
 

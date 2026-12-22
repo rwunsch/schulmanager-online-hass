@@ -149,9 +149,11 @@ async def detect_bundle_version(session, entry_url: str) -> str:
 class BundleVersionCache:
     """One bundleVersion for every client that shares an HTTP session.
 
-    Discovery runs once, on first use. The version is then kept for good and
-    discovered again only after the server rejected it (``invalidate``), and
-    never sooner than REDISCOVERY_MIN_GAP after the previous discovery. All
+    Discovery runs once, on first use. A detected version is then kept for good
+    and discovered again only after the server rejected it (``invalidate``). A
+    fallback (discovery failed) is replaced by a new discovery as well. Neither
+    happens sooner than REDISCOVERY_MIN_GAP after the previous discovery. A
+    discovery cancelled by its caller (a timeout) does not count. All
     schools and entries of one Home Assistant instance share the session and
     therefore this cache (see ``shared_bundle_cache``).
     """
@@ -163,12 +165,16 @@ class BundleVersionCache:
         self.last_discovery: datetime | None = None
         self.discoveries = 0
         self._rejected = False
+        # Set while the version is a fallback because the last discovery failed.
+        self._fallback = False
         self._lock = asyncio.Lock()
 
     def _due(self, now: datetime) -> bool:
         if self.last_discovery is None or self.version is None:
             return True
-        return self._rejected and now - self.last_discovery >= REDISCOVERY_MIN_GAP
+        return (self._rejected or self._fallback) and (
+            now - self.last_discovery >= REDISCOVERY_MIN_GAP
+        )
 
     async def get(self, detect: Callable[[], Awaitable[str]]) -> str:
         """The version to send; discovers it when due, serialized across clients."""
@@ -176,10 +182,16 @@ class BundleVersionCache:
             now = datetime.now()
             if not self._due(now):
                 return self.version  # type: ignore[return-value]
+            previous = self.last_discovery
             self.last_discovery = now
             self.discoveries += 1
             try:
                 version = await detect()
+            except asyncio.CancelledError:
+                # The caller gave up (its own timeout): no attempt was completed.
+                self.last_discovery = previous
+                self.discoveries -= 1
+                raise
             except BundleDetectionError as err:
                 if self.last_successful:
                     version, self.source = self.last_successful, "last_api_success"
@@ -187,13 +199,15 @@ class BundleVersionCache:
                     version, self.source = self.version, "previous_detection"
                 else:
                     version, self.source = EMERGENCY_BUNDLE_VERSION, "emergency_fallback"
+                self._fallback = True
                 _LOGGER.warning(
-                    "bundleVersion discovery failed (%s); using %s until the server rejects it",
+                    "bundleVersion discovery failed (%s); using %s until discovery succeeds",
                     err, self.source,
                 )
             else:
                 self.source = "detected"
                 self._rejected = False
+                self._fallback = False
                 _LOGGER.debug("Detected bundleVersion from public app")
             self.version = version
             return version

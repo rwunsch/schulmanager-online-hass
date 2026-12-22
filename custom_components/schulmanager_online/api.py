@@ -149,6 +149,22 @@ async def _is_untrusted_network(response: Any) -> bool:
     return isinstance(data, dict) and data.get("untrustedNetwork") is True
 
 
+def _device_rejected(data: Any) -> bool:
+    """An explicit answer that the remembered device is invalid, revoked or unknown."""
+    if not isinstance(data, dict):
+        return False
+    for key in ("code", "error", "message", "reason"):
+        value = data.get(key)
+        if not isinstance(value, str):
+            continue
+        text = re.sub(r"[^a-z]", "", value.lower())
+        if "device" in text and any(
+            word in text for word in ("invalid", "revoked", "unknown", "notfound", "expired")
+        ):
+            return True
+    return False
+
+
 def is_temporary_connection_error(error: Exception) -> bool:
     """Recognize retryable failures without inspecting exception text or causes."""
     if isinstance(error, SchulmanagerAPIError):
@@ -224,6 +240,8 @@ class SchulmanagerAPI:
         # whose 403 already survived a fresh login. Nested 401 is never futile.
         self._token_issued: Optional[datetime] = None
         self._forbidden_confirmed: Dict[Any, datetime] = {}
+        # login_count of the login an HTTP-level 401/403 survived (see _http_relogin_is_futile).
+        self._http_refused_login: Optional[int] = None
         # Availability parts ("active_modules", "settings") refused with 401/403, and when.
         self._availability_refused: Dict[str, datetime] = {}
         # Set while the school blocks logins from this network; cleared by a login.
@@ -257,6 +275,20 @@ class SchulmanagerAPI:
             for i, item in enumerate(results)
             if isinstance(item, dict) and item.get("status") in (401, 403)
         ]
+
+    def _http_relogin_is_futile(self) -> bool:
+        """An HTTP 401/403 that survived a fresh login gets no other one for a while.
+
+        At most one re-login per token: once the refusal came back right after a
+        re-login, logging in again is futile until that token is
+        RELOGIN_MIN_TOKEN_AGE old.
+        """
+        return (
+            self._http_refused_login is not None
+            and self._http_refused_login == self.login_count
+            and self._token_issued is not None
+            and datetime.now() - self._token_issued < RELOGIN_MIN_TOKEN_AGE
+        )
 
     def _relogin_is_futile(self, rejections: list) -> bool:
         if not rejections or any(code != 403 for _, code in rejections):
@@ -369,10 +401,19 @@ class SchulmanagerAPI:
                 # The device is fine; the network is blocked. Keep the device.
                 raise untrusted_network_error()
             if 400 <= response.status < 500 and response.status not in RETRYABLE_LOGIN_STATUSES:
-                # 401 means revoked. Any other refusal must not become a dead end either.
-                _LOGGER.warning("Schulmanager no longer accepts the remembered device")
-                self._set_user_device(None)
-                return False
+                # Only 401 or an explicit answer says the device is gone. Any other 4xx
+                # is treated as temporary: the device may be the only credential (SSO).
+                try:
+                    body = await response.json()
+                except (ValueError, aiohttp.ContentTypeError):
+                    body = None
+                if response.status == 401 or _device_rejected(body):
+                    _LOGGER.warning("Schulmanager no longer accepts the remembered device")
+                    self._set_user_device(None)
+                    return False
+                raise SchulmanagerAPIError(
+                    f"Device login failed (HTTP {response.status})", retryable=True,
+                )
             if response.status != 200:
                 raise SchulmanagerAPIError(
                     f"Device login failed (HTTP {response.status})",
@@ -469,7 +510,13 @@ class SchulmanagerAPI:
         user = data.get("user")
         self.user_data = user if isinstance(user, dict) else {}
         self._token_issued = datetime.now()
-        self.token_expires = self._token_issued + timedelta(hours=1)
+        # The JWT's own expiry when it has one (as for a renewed token), else one hour.
+        payload = jwt_payload(self.token) if isinstance(self.token, str) else None
+        expires = jwt_expiry(payload) if payload is not None else None
+        self.token_expires = (
+            expires if expires is not None and expires > self._token_issued
+            else self._token_issued + timedelta(hours=1)
+        )
         self.login_count += 1
         self.user_id = user_id
         self.two_factor_required = False
@@ -536,8 +583,12 @@ class SchulmanagerAPI:
         """
         return await self._bundle.get(self._detect_bundle_version)
 
-    def adopt_renewed_token(self, response: Any) -> None:
+    def adopt_renewed_token(self, response: Any, sent_token: Optional[str] = None) -> None:
         """Take over a token the server renewed in ``x-new-bearer-token``.
+
+        ``sent_token`` is the token the request was sent with. When the client holds
+        another token by now (a login while the request was under way), the late
+        renewal belongs to the old session and is ignored.
 
         Only a plausible JWT whose payload is a JSON object is accepted; its ``exp``
         sets the expiry, otherwise one hour from now (as after a login). The token
@@ -550,6 +601,8 @@ class SchulmanagerAPI:
         except Exception:  # noqa: BLE001 - an odd header container is no renewal
             return
         if not isinstance(token, str) or token == self.token or not self.token:
+            return
+        if sent_token is not None and sent_token != self.token:
             return
         payload = jwt_payload(token)
         if payload is None:
@@ -615,14 +668,16 @@ class SchulmanagerAPI:
         """
         if relogin if ensure_session is None else ensure_session:
             await self._ensure_authenticated()
+        relogged = False
         for attempt in range(2):
             version = await self._ensure_bundle_version()
             payload = {"bundleVersion": version, "requests": requests}
-            headers = {"Authorization": f"Bearer {self.token}"}
+            sent_token = self.token
+            headers = {"Authorization": f"Bearer {sent_token}"}
             async with self.session.post(CALLS_URL, json=payload, headers=headers) as response:
                 status = response.status
                 if status < 400:
-                    self.adopt_renewed_token(response)
+                    self.adopt_renewed_token(response, sent_token)
                 try:
                     data = await response.json()
                 except (ValueError, aiohttp.ContentTypeError):
@@ -644,7 +699,8 @@ class SchulmanagerAPI:
             # for it is skipped right after a login and while one is confirmed.
             rejections = self._nested_rejections(data, requests)
             needs_login = relogin and auth_rejected and not (
-                status == 200 and self._relogin_is_futile(rejections)
+                (status == 200 and self._relogin_is_futile(rejections))
+                or (status in (401, 403) and self._http_relogin_is_futile())
             )
             # A retry for a rejected version only helps with a different version; discovery
             # runs again only when due (see BundleVersionCache).
@@ -661,6 +717,7 @@ class SchulmanagerAPI:
                     self.token = None
                     self.token_expires = None
                     await self._reauthenticate()
+                    relogged = True
                 continue
             if not relogin and status == 200 and auth_rejected and not version_rejected:
                 # Nested refusals of an optional read: each result is classified by the caller.
@@ -670,6 +727,9 @@ class SchulmanagerAPI:
             if status != 200 or auth_rejected or version_rejected:
                 # Login worked a moment ago, so a remaining 401/403 is a module or
                 # school permission problem, never a reason to ask for new credentials.
+                if status in (401, 403) and relogged:
+                    # The HTTP refusal survived the fresh login: no more logins for it a while.
+                    self._http_refused_login = self.login_count
                 if auth_rejected and status == 200 and attempt == 1:
                     # Nested 403 survived a fresh login: skip further re-logins for a while.
                     for key, code in rejections:
@@ -677,9 +737,17 @@ class SchulmanagerAPI:
                             self._forbidden_confirmed[key] = datetime.now()
                 # Use both envelopes for diagnostics, as with auth detection above.
                 nested_codes = {code for code in safe_statuses if code in (401, 403)}
+                if not relogin and status == 401:
+                    # The session is gone, not the module: an optional read is tried
+                    # again at its next interval and keeps its data meanwhile.
+                    reason = "no_session"
+                elif auth_rejected:
+                    reason = "access_denied"
+                else:
+                    reason = self._http_reason(status)
                 raise SchulmanagerAPIError(
                     f"API request rejected (HTTP {status}, nested HTTP statuses {safe_statuses})",
-                    reason="access_denied" if auth_rejected else self._http_reason(status),
+                    reason=reason,
                     api_status=(
                         status if status != 200
                         else nested_codes.pop() if len(nested_codes) == 1 else None
