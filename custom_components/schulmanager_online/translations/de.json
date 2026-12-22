@@ -77,7 +77,11 @@
           "include_grades": "Noten einbeziehen (experimentell)",
           "schedule_highlight": "Stundenplanänderungen hervorheben (Emojis verwenden)",
           "schedule_hide_cancelled_no_highlight": "Ausfälle ausblenden wenn Hervorhebung aus",
-          "include_messages": "Ungelesene Nachrichten einbeziehen"
+          "include_messages": "Ungelesene Nachrichten einbeziehen",
+          "excluded_subjects": "Fächer im Stundenplan ausblenden (Kürzel, durch Komma getrennt)"
+        },
+        "data_description": {
+          "excluded_subjects": "Stunden dieser Fächer (Kürzel oder Name, z. B. \"Ku, Mu\") fehlen in allen Stundenplan-Sensoren, Kalendern und in get_schedule. Leer lassen, um alle zu zeigen."
         }
       }
     }
@@ -94,12 +98,54 @@
     "clear_debug": {
       "name": "Debug-Dateien löschen",
       "description": "Löscht von der Integration erstellte Debug-Dumps auf dem Host."
+    },
+    "get_schedule": {
+      "name": "Stundenplan abrufen",
+      "description": "Liefert den strukturierten Wochenplan (Stunden je Tag, Stundenraster, Änderungen), den die Integration bereits hat, z. B. für die Stundenplan Card. Fragt Schulmanager nicht ab.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Konfigurationseintrag",
+          "description": "Nur Schüler dieses Schulmanager-Eintrags."
+        },
+        "student_id": {
+          "name": "Schüler-ID",
+          "description": "Nur dieser Schüler."
+        }
+      }
     }
   },
   "issues": {
     "school_login_failed": {
       "title": "Anmeldung bei {school} fehlgeschlagen",
       "description": "{school} hat das gespeicherte Passwort abgelehnt. Die anderen Schulen dieses Kontos funktionieren weiter.\n\nJede Schule kann ein eigenes Passwort haben. Setze im Schulmanager für alle Schulen des Kontos dasselbe Passwort. Öffne danach die Integration und wähle **Neu konfigurieren**."
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "school_today": {
+        "name": "Heute Schule"
+      },
+      "holiday": {
+        "name": "Ferien"
+      },
+      "schedule_changed": {
+        "name": "Stundenplan geändert"
+      }
+    },
+    "button": {
+      "refresh": {
+        "name": "Aktualisieren"
+      }
+    },
+    "calendar": {
+      "school_calendar": {
+        "name": "Schulkalender"
+      }
+    }
+  },
+  "exceptions": {
+    "config_entry_not_loaded": {
+      "message": "Der Schulmanager-Eintrag {entry_id} ist nicht geladen."
     }
   }
 }

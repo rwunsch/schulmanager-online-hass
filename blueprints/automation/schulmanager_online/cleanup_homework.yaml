@@ -1,0 +1,83 @@
+blueprint:
+  name: Schulmanager Online – clean up completed homework
+  description: >-
+    Once a day, deletes homework from the Schulmanager Online to-do lists that
+    was ticked off more than the given number of days ago. Deleting only hides
+    the item in Home Assistant; it stays in Schulmanager. Items ticked off
+    before version 2.0.0-beta.2 count as completed at the time of the update.
+  domain: automation
+  source_url: https://github.com/rwunsch/schulmanager-online-hass/blob/main/blueprints/automation/schulmanager_online/cleanup_homework.yaml
+  homeassistant:
+    min_version: 2026.10.0
+  input:
+    todo_lists:
+      name: Homework lists
+      description: The homework to-do lists to clean up.
+      selector:
+        entity:
+          multiple: true
+          filter:
+            - integration: schulmanager_online
+              domain: todo
+    days:
+      name: Completed for at least
+      description: Completed items older than this are deleted.
+      default: 14
+      selector:
+        number:
+          min: 0
+          max: 365
+          step: 1
+          mode: box
+          unit_of_measurement: days
+    time:
+      name: Time
+      description: When the lists are cleaned up each day.
+      default: "03:00:00"
+      selector:
+        time: {}
+
+mode: single
+
+triggers:
+  - trigger: time
+    at: !input time
+
+variables:
+  todo_lists: !input todo_lists
+  days: !input days
+
+actions:
+  - repeat:
+      for_each: "{{ todo_lists }}"
+      sequence:
+        # todo.get_items fails for an unavailable list; it is skipped until the next day.
+        - if:
+            - condition: template
+              value_template: "{{ states(repeat.item) not in ['unavailable', 'unknown'] }}"
+          then:
+            - action: todo.get_items
+              target:
+                entity_id: "{{ repeat.item }}"
+              data:
+                status: completed
+              response_variable: result
+            - variables:
+                expired: >-
+                  {% set cutoff = now() - timedelta(days=days | int) %}
+                  {% set found = namespace(uids=[]) %}
+                  {% for item in result[repeat.item]['items'] %}
+                    {% if item.completed is defined and as_datetime(item.completed) <= cutoff %}
+                      {% set found.uids = found.uids + [item.uid] %}
+                    {% endif %}
+                  {% endfor %}
+                  {{ found.uids }}
+            - if:
+                - condition: template
+                  value_template: "{{ expired | count > 0 }}"
+              then:
+                - action: todo.remove_item
+                  target:
+                    entity_id: "{{ repeat.item }}"
+                  data:
+                    item: "{{ expired }}"

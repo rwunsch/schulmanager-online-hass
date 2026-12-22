@@ -83,6 +83,10 @@ async def async_setup_entry(
                 )
             )
     
+    # Events and holidays of the school
+    from .school_calendar import calendar_entities, get_school_calendar
+
+    entities.extend(calendar_entities(coordinator, get_school_calendar(hass, config_entry)))
     async_add_entities(entities)
 
 class SchulmanagerOnlineCalendar(SchoolBoundEntityMixin, CoordinatorEntity, CalendarEntity):

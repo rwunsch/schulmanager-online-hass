@@ -234,6 +234,7 @@ def load_todo():
         status: Optional[TodoItemStatus] = None
         due: object = None
         description: Optional[str] = None
+        completed: object = None
 
     class CoordinatorEntity:
         available = True
@@ -251,7 +252,7 @@ def load_todo():
     modules["homeassistant.components.todo"].TodoItemStatus = TodoItemStatus
     modules["homeassistant.components.todo"].TodoListEntity = type("TodoListEntity", (), {})
     modules["homeassistant.components.todo"].TodoListEntityFeature = types.SimpleNamespace(
-        UPDATE_TODO_ITEM=4)
+        UPDATE_TODO_ITEM=4, DELETE_TODO_ITEM=2)
     modules["homeassistant.helpers.storage"].Store = Mock
     modules["homeassistant.config_entries"].ConfigEntry = object
     modules["homeassistant.const"].Platform = types.SimpleNamespace(
