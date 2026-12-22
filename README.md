@@ -16,6 +16,10 @@ Home Assistant **2026.10.0 or newer** is required for entry-scoped device regist
 
 For a ready-made week view, the [Stundenplan Card](https://github.com/fabel-smith/stundenplan-card) by @fabel-smith works with Home Assistant timetables, and its [Stundenplan Suite](https://github.com/fabel-smith/stundenplan-suite) prepares them for the card. This integration offers the suite's data format through the action `schulmanager_online.get_schedule`; support for it on the suite's side is requested in [#10](https://github.com/rwunsch/schulmanager-online-hass/issues/10). Both are separate projects and are not installed with this integration.
 
+## Related projects
+
+Other Home Assistant integrations for Schulmanager Online, tools that use its data, and projects that only sound similar are listed in [Related projects](documentation/Related_Projects.md). Note: the HACS entry **"Eltern Portal Manager Bavaria"** ([FabusMingAI/ha-schulmanager](https://github.com/FabusMingAI/ha-schulmanager)) is for the Bavarian Eltern-Portal, not for Schulmanager Online.
+
 ## Dashboard gallery
 
 [![Schulmanager timetable with a room change, cancellation and exam — synthetic data](documentation/dashboard-gallery/screenshots/02-tagesplan.png)](documentation/dashboard-gallery/README.md)
@@ -301,5 +305,6 @@ This project is not affiliated with Schulmanager Online. Licensed under the [Apa
 - **[@tkarle](https://github.com/tkarle)** — the fork merged in v2.0: independent updates per school and module, original lesson values, grades, calendar fixes, dashboard gallery, tests and much of the documentation.
 - **[@cpetry](https://github.com/cpetry)** — asynchronous-operation and logging improvements, additional checks, and the correction to the tomorrow lesson count.
 - **[MrIcemanLE/Schulmanager-homeassistant](https://github.com/MrIcemanLE/Schulmanager-homeassistant)** — an independent integration that worked out the two-factor login and the login by user ID. The code here was written separately.
+- **[MichelFR/ha-schulmanager-online](https://github.com/MichelFR/ha-schulmanager-online)** — an independent integration whose endpoints and formats the school-account sign-in and the absence statistics follow (MIT, see `NOTICE`).
 
 Thank you to everyone who contributes code, reports issues, tests changes or improves the documentation. The complete history is on the [contributors page](https://github.com/rwunsch/schulmanager-online-hass/graphs/contributors) and in the Git history.

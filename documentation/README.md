@@ -6,6 +6,7 @@
 | --- | --- |
 | [Repository README](../README.md) | Installation, feature map, current options, calendars, services and examples |
 | [Dashboard gallery](dashboard-gallery/README.md) | Five copyable YAML examples, including badges and a week grid, previews and a fictional test package |
+| [Related projects](Related_Projects.md) | Other Schulmanager Online integrations, tools using its data, and the similarly named Eltern-Portal integration |
 | [Dashboard extensions](Dashboard_Extensions.md) | Additional lessons, manual period hiding/replacement, calendar descriptions, helpers and day/week plans |
 | [Sensor reference](Sensors_Documentation.md) | Sensor inventory, lesson types, original values, occupied periods and freshness |
 | [Homework and grade events](Integration_Events.md) | Event payloads, refresh behavior and notification automations |
