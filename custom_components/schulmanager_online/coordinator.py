@@ -35,7 +35,7 @@ from .free_hours_utils import (
 from .student_utils import get_api_for_student, student_key
 from .schedule_filter import filter_excluded
 from .sensitive import SensitiveModules
-from .teacher import TeacherTimetables
+from .teacher import TeacherTimetables, account_teachers
 
 # How long a school's active modules and release settings are trusted before they are read again.
 MODULE_STATUS_TTL = timedelta(hours=1)
@@ -178,7 +178,8 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
                         continue
                 self.students = all_students
 
-            if not self.students:
+            # A teacher account has no children: only its own timetable is read.
+            if not self.students and not account_teachers(self.api_instances):
                 stale_data = self._get_stale_data("No students loaded")
                 if stale_data:
                     return stale_data

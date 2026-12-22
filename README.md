@@ -42,7 +42,7 @@ For a ready-made week view, the [Stundenplan Card](https://github.com/fabel-smit
 | Parent-teacher meetings, learning units | Integration | Calendar and next-meeting sensor for booked meetings, parent talks and conferences; opt-in count of new learning units (never opens a unit). Item fields partly inferred, see [Meetings](documentation/Meetings.md) |
 | School today, schedule changed | Integration | Binary sensors per student |
 | Sick notes, class book, absences (opt-in, sensitive) | Integration | Each off by default; see [Sensitive modules](documentation/Sensitive_Modules.md) |
-| Teacher timetable (untested) | Integration | A teacher account's own lessons as a calendar and current/next lesson sensors |
+| Teacher timetable (untested) | Integration | A teacher account's own lessons as a calendar and current/next lesson sensors; accounts with teachers but no children can be set up too |
 | Week plan for other cards | Integration | `schulmanager_online.get_schedule` returns the structured timetable (format of the Stundenplan Suite's `get_schedule` contract) |
 | Independent updates and cached data | Integration | A failed source keeps its last successful data while the other sources continue updating. See `source_status` for details. |
 

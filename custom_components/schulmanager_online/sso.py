@@ -39,6 +39,7 @@ from .api import (
     failure_reason,
 )
 from .const import API_BASE_URL, CALLS_URL, CONF_EMAIL, CONF_PASSWORD
+from .teacher import school_teachers
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -239,6 +240,7 @@ class SsoLogin:
     api: SchulmanagerAPI
     schools: List[Dict[str, Any]]
     students: List[Dict[str, Any]]
+    teachers: List[Dict[str, Any]] = field(default_factory=list)
     pending: None = None
     new_device_ids: set = field(default_factory=set)
 
@@ -259,7 +261,7 @@ async def async_sso_login(
     device: Dict[str, Any],
     known_school: Optional[Mapping[str, Any]] = None,
 ) -> SsoLogin:
-    """Log in with the device only and discover the school and its students.
+    """Log in with the device only and discover the school, its students and teachers.
 
     The client has no password, so it can never send a password login.
     """
@@ -271,10 +273,11 @@ async def async_sso_login(
     if known and known.get("id") == school["id"]:
         school.update({k: v for k, v in known.items() if k != "device"})
     students = await async_load_school(api, school)
-    if not students:
+    teachers = school_teachers(school["id"], api)
+    if not students and not teachers:
         raise SchulmanagerAPIError("No students found for this account", reason="no_students")
     school["device"] = api.user_device
-    return SsoLogin(api, [school], students)
+    return SsoLogin(api, [school], students, teachers)
 
 
 def _error_key(err: Exception) -> str:

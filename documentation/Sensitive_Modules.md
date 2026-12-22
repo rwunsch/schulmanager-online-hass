@@ -95,8 +95,12 @@ abbreviation}}` and the timetable range, on every refresh, with the same no-logi
 integration. Parent accounts have no `associatedTeachers`: nothing is requested and nothing
 changes for them.
 
-**Limitation:** setup still needs at least one child on the account (an account without
-students fails with "no students"). A pure teacher account therefore cannot be set up yet.
+**Teacher-only accounts (UNTESTED against a real teacher account):** an account with
+`associatedTeachers` but no child can be set up, by e-mail/password and by school account
+(SSO). The entry then has only the teacher devices; nothing per child is requested, and
+parent-teacher meetings are not read (they are shown per child). An account with neither
+children nor teachers is still refused with "no students". Only the simulated server has
+been used; it is not known whether a real teacher login answer has exactly this shape.
 
 ## Tests
 
@@ -105,4 +109,5 @@ students fails with "no students"). A pure teacher account therefore cannot be s
 notes, no unexcused list for teacher accounts, not-offered module, refusal skipped for 6 h
 without login, no request without session, odd shapes, hourly fetch and the new-entry
 event, absence totals and skip, diagnostics without contents, the teacher device and
-timetable, and an unchanged parent account.
+timetable, an unchanged parent account, teacher-only setup by password and by SSO (entities,
+refresh, reload, no per-child requests) and the refusal of an account with neither.

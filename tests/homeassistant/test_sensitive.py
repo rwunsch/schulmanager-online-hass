@@ -2,6 +2,8 @@
 import json
 from datetime import datetime, timedelta
 
+from homeassistant import config_entries
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
@@ -10,6 +12,7 @@ from pytest_homeassistant_custom_component.common import async_capture_events
 from custom_components.schulmanager_online.diagnostics import async_get_config_entry_diagnostics
 
 from test_http import DOMAIN, add, coordinator, server  # noqa: F401  (fixture)
+from test_sso import DEVICE, add_sso, address
 
 SECRET = "SECRET-CLASSBOOK-TEXT"
 SENSITIVE_ENDPOINTS = {
@@ -319,3 +322,85 @@ async def test_parent_account_unchanged(hass, server):
     entry = await add(hass)
     assert not [r for _, r in server.calls if "teacher" in (r.get("parameters") or {})]
     assert not [d for d in dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id) if d.model == "Teacher"]
+    assert per_student_calls(server)  # the helper below sees a parent's per-child requests
+
+
+# --- teacher-only accounts (no children on the account) --------------------
+
+TEACHER = {"id": 55, "firstname": "Tina", "lastname": "Lehrer", "abbreviation": "TL"}
+
+
+def teacher_only(server):
+    server.users, server.students[901], server.teachers[901] = (901,), None, [dict(TEACHER)]
+
+
+def per_student_calls(server):
+    """Requests with a student as a key anywhere: student, studentId, nested filters."""
+    def keys(value):
+        if isinstance(value, dict):
+            return set(value) | {k for v in value.values() for k in keys(v)}
+        if isinstance(value, list):
+            return {k for v in value for k in keys(v)}
+        return set()
+    return [r for _, r in server.calls if {k for k in keys(r) if k.lower().startswith("student")}]
+
+
+def meeting_calls(server):
+    return [r for _, r in server.calls if r.get("moduleName") in ("meetings", "parenttalks", "conferences")]
+
+
+def assert_teacher_entities(hass, entry, server):
+    assert entry.state is ConfigEntryState.LOADED
+    data = coordinator(hass, entry).data
+    assert data["students"] == {} and "teacher_1_55" in data["teachers"]
+    device = dr.async_get(hass).async_get_device_by_identifier((DOMAIN, "teacher_1_55"), entry.entry_id)
+    assert device is not None and device.model == "Teacher"
+    assert hass.states.get(eid(hass, "calendar", "schulmanager_schedule_teacher_1_55")) is not None
+    for sensor in ("lesson_current", "lesson_next"):
+        assert hass.states.get(eid(hass, "sensor", f"schulmanager_{sensor}_teacher_1_55")) is not None
+    assert [r["parameters"]["teacher"]["id"] for _, r in server.calls if "teacher" in (r.get("parameters") or {})]
+    assert not per_student_calls(server) and not meeting_calls(server)
+
+
+async def test_teacher_only_account_via_password(hass, server):
+    teacher_only(server)
+    entry = await add(hass)
+    assert entry.data["schools"][0]["id"] == 1
+    assert_teacher_entities(hass, entry, server)
+    # Later refreshes read the timetable again (no stale-data short cut without children).
+    teacher_reads = len([r for _, r in server.calls if "teacher" in (r.get("parameters") or {})])
+    await coordinator(hass, entry).async_refresh()
+    assert len([r for _, r in server.calls if "teacher" in (r.get("parameters") or {})]) > teacher_reads
+    assert coordinator(hass, entry).last_update_success
+    # A restart sets the entry up again from the stored data.
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert_teacher_entities(hass, entry, server)
+
+
+async def test_teacher_only_account_via_sso(hass, server):
+    teacher_only(server)
+    entry = await add_sso(hass, server)
+    assert_teacher_entities(hass, entry, server)
+    assert not any(b.get("password") for b in server.logins)
+
+
+async def test_account_without_children_or_teachers_is_refused(hass, server):
+    server.users, server.students[901] = (901,), None
+    result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": config_entries.SOURCE_USER})
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {"next_step_id": "credentials"})
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {"email": "a@example.com", "password": "old"})
+    assert result["step_id"] == "credentials" and result["errors"] == {"base": "no_students"}
+    assert not hass.config_entries.async_entries(DOMAIN)
+
+
+async def test_account_without_children_or_teachers_is_refused_via_sso(hass, server):
+    server.users, server.students[901] = (901,), None
+    server.devices[DEVICE["id"]] = 901
+    result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": config_entries.SOURCE_USER})
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {"next_step_id": "sso"})
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {"school": "schule"})
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {"school_id": "1"})
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {"url": address(DEVICE)})
+    assert result["step_id"] == "sso_url" and result["errors"] == {"base": "no_students"}
+    assert not hass.config_entries.async_entries(DOMAIN)
