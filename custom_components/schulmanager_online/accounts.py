@@ -249,9 +249,9 @@ class AccountLogin:
                 raise self._unidentified
 
         if not self.students:
-            for err in self._errors:
-                if isinstance(err, SchulmanagerAuthError):
-                    raise err
+            for error in self._errors:
+                if isinstance(error, SchulmanagerAuthError):
+                    raise error
             if self._errors:
                 raise self._errors[0]
             raise SchulmanagerAPIError("No students found for this account", reason="no_students")

@@ -36,6 +36,9 @@ def settings_map(*, grades=None, final=None, delay=None, homework=None, extra=No
     return {"": {}, "grades": grades_part, "classbook": classbook_part, **(extra or {})}
 
 
+GRADING_INFO = ("grades", "get-grading-information-for-student")
+
+
 def modules(*names):
     return [{"name": n} for n in names]
 
@@ -304,18 +307,63 @@ class CoordinatorGateTests(grades_tests.CoordinatorTestCase):
             module_settings=module_settings, **school_kwargs,
         )
 
+    def coordinator(self, schools, **options):
+        coordinator = super().coordinator(schools, **options)
+        # A refused module request (403) asks for one fresh login; the session is synthetic.
+        for client in coordinator.api_instances.values():
+            async def login(client=client):
+                client.token, client.token_expires = "synthetic-token", datetime.now() + timedelta(hours=1)
+            client._reauthenticate = AsyncMock(side_effect=login)
+        return coordinator
+
     def student(self, data, student_id=STUDENT_A):
         return data["students"][student_id]
+
+    async def test_grades_missing_from_the_list_are_requested_until_refused(self):
+        # Like homework: the module list alone never skips grades.
+        school = self.school(active=("classbook", "schedules"),
+                             module_settings=settings_map(grades=True, final=True, homework=True))
+        coordinator = self.coordinator({1: school})
+        student = self.student(await self.refresh(coordinator, self.T1))
+        session = coordinator.api_instances[1].session
+        self.assertEqual(len(session.sent("grades", "get-grading-information-for-student")), 1)
+        self.assertEqual(student["_sources"]["grades"]["availability"], "available")
+        self.assertTrue(student["grades"]["grades"])
+        # Only a refusal makes them not_active; then they are skipped for six hours.
+        school.overrides[GRADING_INFO] = 403
+        await self.refresh(coordinator, self.T2)
+        asked = len(session.sent("grades", "get-grading-information-for-student"))
+        student = self.student(await self.refresh(coordinator, self.T3))
+        self.assertEqual(len(session.sent("grades", "get-grading-information-for-student")), asked)
+        grades = student["_sources"]["grades"]
+        self.assertEqual((grades["status"], grades["availability"]), ("unavailable", "not_active"))
+        self.assertEqual(student["grades"], {"grades": []})
+        self.assertEqual(student["_data_status"], "loaded")
+        del school.overrides[GRADING_INFO]
+        student = self.student(await self.refresh(coordinator, self.T1 + timedelta(hours=7)))
+        self.assertEqual(len(session.sent("grades", "get-grading-information-for-student")), asked + 1)
+        self.assertEqual(student["_sources"]["grades"]["availability"], "available")
+
+    async def test_grades_released_to_nobody_are_not_requested_even_when_unlisted(self):
+        school = self.school(active=("classbook",),
+                             module_settings=settings_map(grades=False, final=False, homework=True))
+        coordinator = self.coordinator({1: school})
+        student = self.student(await self.refresh(coordinator, self.T1))
+        session = coordinator.api_instances[1].session
+        self.assertEqual(session.sent("grades", "get-grading-information-for-student"), [])
+        self.assertEqual(student["_sources"]["grades"]["availability"], "not_released")
 
     async def test_not_active_module_is_not_requested_and_reports_why(self):
         school = self.school(active=("classbook", "schedules"),
                              module_settings=settings_map(grades=True, final=True, homework=True))
+        school.overrides[GRADING_INFO] = 403
         coordinator = self.coordinator({1: school})
-        data = await self.refresh(coordinator, self.T1)
-        student = self.student(data)
+        await self.refresh(coordinator, self.T1)
         session = coordinator.api_instances[1].session
-        self.assertEqual(session.sent("grades", "get-grading-information-for-student"), [])
-        self.assertEqual(session.sent("main", "get-current-term"), [])
+        asked = len(session.sent("grades", "get-grading-information-for-student"))
+        data = await self.refresh(coordinator, self.T2)
+        student = self.student(data)
+        self.assertEqual(len(session.sent("grades", "get-grading-information-for-student")), asked)
         grades = student["_sources"]["grades"]
         self.assertEqual((grades["status"], grades["availability"], grades["last_error"]),
                          ("unavailable", "not_active", ""))
@@ -418,6 +466,7 @@ class CoordinatorGateTests(grades_tests.CoordinatorTestCase):
         last_success = first["_sources"]["grades"]["last_success"]
 
         school.active = ["classbook"]
+        school.overrides[GRADING_INFO] = 403  # unlisted grades are dropped only once refused
         later = self.T1 + timedelta(hours=2)
         second = self.student(await self.refresh(coordinator, later))
         self.assertEqual(second["grades"], {"grades": []})
@@ -426,6 +475,7 @@ class CoordinatorGateTests(grades_tests.CoordinatorTestCase):
         self.assertEqual(grades["last_success"], last_success)
 
         school.active = ["classbook", "grades"]
+        del school.overrides[GRADING_INFO]
         third = self.student(await self.refresh(coordinator, later + timedelta(hours=2)))
         self.assertEqual(third["_sources"]["grades"]["status"], "ok")
         self.assertTrue(third["grades"]["grades"])
@@ -468,6 +518,7 @@ class CoordinatorGateTests(grades_tests.CoordinatorTestCase):
 
     async def test_schools_are_gated_independently(self):
         school_a = self.school(active=("classbook",), module_settings=settings_map(homework=True))
+        school_a.overrides[GRADING_INFO] = 403
         school_b = ModuleSchool(
             student_id=STUDENT_B, term=grades_tests.TERM_B, periods=grades_tests.PERIODS_B, grade_level=8,
             subjects=grades_tests.SUBJECTS_B, info=grades_tests.info_b(),
@@ -485,6 +536,7 @@ class CoordinatorGateTests(grades_tests.CoordinatorTestCase):
 
     async def test_sensors_keep_working_when_modules_are_unavailable(self):
         school = self.school(active=("classbook",), module_settings=settings_map(homework=False))
+        school.overrides[GRADING_INFO] = 403
         coordinator = self.coordinator({1: school})
         await self.refresh(coordinator, self.T1)
         overall, per_subject = self.sensors(coordinator, STUDENT_A, 1)

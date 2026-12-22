@@ -1,8 +1,8 @@
 """API client for Schulmanager Online."""
 from __future__ import annotations
 
-import asyncio
 import base64
+import json
 import logging
 import re
 from datetime import date, datetime, timedelta
@@ -17,7 +17,7 @@ from .const import (
     DEVICE_LOGIN_URL,
     LOGIN_URL,
 )
-from .bundle import BundleDetectionError, detect_bundle_version
+from .bundle import BundleVersionCache, detect_bundle_version, shared_bundle_cache
 from .grades_utils import (
     build_grades_payload,
     final_grade_types,
@@ -55,6 +55,34 @@ def valid_api_status(value: Any) -> Optional[int]:
     is never taken over.
     """
     return value if type(value) is int and 100 <= value <= 599 else None
+
+
+def jwt_payload(token: str) -> Optional[Dict[str, Any]]:
+    """Payload of an unverified JWT, or None when ``token`` is no plausible JWT.
+
+    Only the structure is checked (three base64url parts, JSON object payload);
+    the signature is the server's business.
+    """
+    parts = token.split(".")
+    if len(parts) != 3 or not all(parts) or len(token) > 8192:
+        return None
+    try:
+        raw = parts[1] + "=" * (-len(parts[1]) % 4)
+        payload = json.loads(base64.urlsafe_b64decode(raw.encode("ascii")))
+    except (ValueError, UnicodeError):
+        return None
+    return payload if isinstance(payload, dict) else None
+
+
+def jwt_expiry(payload: Dict[str, Any]) -> Optional[datetime]:
+    """``exp`` of a JWT payload as local time, or None when it has no usable ``exp``."""
+    exp = payload.get("exp")
+    if isinstance(exp, bool) or not isinstance(exp, (int, float)):
+        return None
+    try:
+        return datetime.fromtimestamp(exp)
+    except (OverflowError, OSError, ValueError):
+        return None
 
 
 class SchulmanagerAPIError(Exception):
@@ -175,11 +203,11 @@ class SchulmanagerAPI:
         self.token: Optional[str] = None
         self.token_expires: Optional[datetime] = None
         self.user_data: Dict[str, Any] = {}
-        self.bundle_version: Optional[str] = None
-        self.bundle_version_expires: Optional[datetime] = None
-        self.bundle_version_source = "not_detected"
-        self.last_successful_bundle_version: Optional[str] = None
-        self._bundle_lock = asyncio.Lock()
+        # bundleVersion: shared by all clients of this HTTP session (one per HA instance).
+        self._bundle: BundleVersionCache = shared_bundle_cache(session)
+        # Successful logins (password or remembered device) and token renewals of this client.
+        self.login_count = 0
+        self.token_renewals = 0
         # Multi-school support
         self.institution_id: Optional[int] = None
         self.user_id: Optional[int] = None
@@ -438,6 +466,7 @@ class SchulmanagerAPI:
         self.user_data = user if isinstance(user, dict) else {}
         self._token_issued = datetime.now()
         self.token_expires = self._token_issued + timedelta(hours=1)
+        self.login_count += 1
         self.user_id = user_id
         self.two_factor_required = False
         self.untrusted_network = False
@@ -474,39 +503,62 @@ class SchulmanagerAPI:
         """Discover from the public app; raise on failure, never return a fallback."""
         return await detect_bundle_version(self.session, API_BASE_URL + "/")
 
-    async def _ensure_bundle_version(self) -> str:
-        """Cache discovery for one hour; retry failed discovery after five minutes.
+    @property
+    def bundle_version(self) -> Optional[str]:
+        return self._bundle.version
 
-        Keep the last API-confirmed version if discovery fails, otherwise retain
-        the previous detected value or use the historical emergency fallback.
-        The source field explicitly distinguishes all three cases. This cache is
-        per API instance, in memory, and serialized to avoid duplicate discovery.
+    @bundle_version.setter
+    def bundle_version(self, value: Optional[str]) -> None:
+        self._bundle.version = value
+
+    @property
+    def bundle_version_source(self) -> str:
+        return self._bundle.source
+
+    @property
+    def last_successful_bundle_version(self) -> Optional[str]:
+        return self._bundle.last_successful
+
+    @last_successful_bundle_version.setter
+    def last_successful_bundle_version(self, value: Optional[str]) -> None:
+        self._bundle.last_successful = value
+
+    async def _ensure_bundle_version(self) -> str:
+        """The shared bundleVersion: discovered once, again only after a rejection.
+
+        Discovery failure falls back to the last API-confirmed version, then the
+        previous detected value, then the historical emergency value; the source
+        field distinguishes them. See ``BundleVersionCache``.
         """
-        async with self._bundle_lock:
-            if (self.bundle_version and self.bundle_version_expires and
-                    datetime.now() < self.bundle_version_expires):
-                return self.bundle_version
-            try:
-                version = await self._detect_bundle_version()
-            except BundleDetectionError as err:
-                version = self.last_successful_bundle_version or self.bundle_version or "3505280ee7"
-                if self.last_successful_bundle_version:
-                    self.bundle_version_source = "last_api_success"
-                elif self.bundle_version:
-                    self.bundle_version_source = "previous_detection"
-                else:
-                    self.bundle_version_source = "emergency_fallback"
-                self.bundle_version_expires = datetime.now() + timedelta(minutes=5)
-                _LOGGER.warning(
-                    "bundleVersion discovery failed (%s); using %s, retry discovery in 5 minutes",
-                    err, self.bundle_version_source,
-                )
-            else:
-                self.bundle_version_source = "detected"
-                self.bundle_version_expires = datetime.now() + timedelta(hours=1)
-                _LOGGER.debug("Detected bundleVersion from public app")
-            self.bundle_version = version
-            return version
+        return await self._bundle.get(self._detect_bundle_version)
+
+    def adopt_renewed_token(self, response: Any) -> None:
+        """Take over a token the server renewed in ``x-new-bearer-token``.
+
+        Only a plausible JWT whose payload is a JSON object is accepted; its ``exp``
+        sets the expiry, otherwise one hour from now (as after a login). The token
+        itself is never logged. Not verified against the live server: without the
+        header nothing changes.
+        """
+        headers = getattr(response, "headers", None)
+        try:
+            token = headers.get("x-new-bearer-token") if headers is not None else None
+        except Exception:  # noqa: BLE001 - an odd header container is no renewal
+            return
+        if not isinstance(token, str) or token == self.token or not self.token:
+            return
+        payload = jwt_payload(token)
+        if payload is None:
+            _LOGGER.debug("Ignoring a renewed token that is not a JWT")
+            return
+        expires = jwt_expiry(payload)
+        now = datetime.now()
+        if expires is not None and expires <= now:
+            return
+        self.token = token
+        self.token_expires = expires or now + timedelta(hours=1)
+        self.token_renewals += 1
+        _LOGGER.debug("Server renewed the session token")
 
     @staticmethod
     def _response_statuses(data: Any) -> list:
@@ -565,6 +617,8 @@ class SchulmanagerAPI:
             headers = {"Authorization": f"Bearer {self.token}"}
             async with self.session.post(CALLS_URL, json=payload, headers=headers) as response:
                 status = response.status
+                if status < 400:
+                    self.adopt_renewed_token(response)
                 try:
                     data = await response.json()
                 except (ValueError, aiohttp.ContentTypeError):
@@ -588,13 +642,17 @@ class SchulmanagerAPI:
             needs_login = relogin and auth_rejected and not (
                 status == 200 and self._relogin_is_futile(rejections)
             )
-            if (needs_login or version_rejected) and attempt == 0:
+            # A retry for a rejected version only helps with a different version; discovery
+            # runs again only when due (see BundleVersionCache).
+            new_version = False
+            if version_rejected:
+                self._bundle.invalidate(version)
+                new_version = await self._ensure_bundle_version() != version
+            if (needs_login or new_version) and attempt == 0:
                 _LOGGER.warning(
                     "API rejected %s; refreshing and retrying once",
                     "authentication" if needs_login else "bundleVersion",
                 )
-                # Keep last successful value available if public discovery is down.
-                self.bundle_version_expires = None
                 if needs_login:
                     self.token = None
                     self.token_expires = None
@@ -626,7 +684,7 @@ class SchulmanagerAPI:
             if not isinstance(data, dict):
                 raise SchulmanagerAPIError("API response is not an object")
             if statuses and all(code == 200 for code in statuses):
-                self.last_successful_bundle_version = version
+                self._bundle.confirm(version)
             return data
         raise SchulmanagerAPIError("API retry budget exhausted")
 
@@ -775,8 +833,6 @@ class SchulmanagerAPI:
             
         except SchulmanagerAPIError:
             raise
-        except SchulmanagerAPIError:
-            raise
         except Exception as err:
             reason = failure_reason(err)
             raise SchulmanagerAPIError(
@@ -786,8 +842,8 @@ class SchulmanagerAPI:
     async def get_schedule(
         self, 
         student_id: int, 
-        start_date: datetime.date, 
-        end_date: datetime.date
+        start_date: date,
+        end_date: date
     ) -> Dict[str, Any]:
         """Get schedule for a student."""
         
@@ -821,8 +877,6 @@ class SchulmanagerAPI:
             response = await self._make_api_call(requests)
             schedule_data = self._unwrap_result(response, 0, "schedule", "lessons")
 
-            # Extract lessons from the data field
-            data = schedule_data.get("data")
             lessons = extract_items(schedule_data, "lessons") or []
             
             _LOGGER.info("Found %d lessons", len(lessons))
@@ -1061,7 +1115,7 @@ class SchulmanagerAPI:
             },
         }
 
-    async def get_exams(self, student_id: int, start_date: datetime.date, end_date: datetime.date) -> Dict[str, Any]:
+    async def get_exams(self, student_id: int, start_date: date, end_date: date) -> Dict[str, Any]:
         """Get exams/tests for a student in a date range."""
         requests = [
             {

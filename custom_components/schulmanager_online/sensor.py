@@ -19,8 +19,6 @@ from .const import (
     ATTR_STUDENT_ID,
     ATTR_STUDENT_NAME,
     DOMAIN,
-    ICON_ALERT_CIRCLE,
-    ICON_BOOK,
     ICON_CALENDAR,
     ICON_CALENDAR_TODAY,
     ICON_CALENDAR_WEEK,
@@ -30,7 +28,6 @@ from .const import (
     ICON_HOMEWORK_DUE,
     ICON_HOMEWORK_OVERDUE,
     ICON_HOMEWORK_UPCOMING,
-    ICON_EXAM,
     ICON_EXAM_TODAY,
     ICON_EXAM_UPCOMING,
     ICON_EXAM_WEEK,
@@ -288,7 +285,9 @@ async def async_setup_entry(
 
         # Grade sensors (if enabled)
         if config_entry.options.get("include_grades", False):
-            subjects_map = _collect_grade_subjects(coordinator.get_student_data(student_id, student.get("_institution_id")))
+            subjects_map = _collect_grade_subjects(
+                coordinator.get_student_data(student_id, student.get("_institution_id"))
+            )
             for subject_key, subject_names in subjects_map.items():
                 entities.append(
                     GradeSubjectAverageSensor(
@@ -679,7 +678,9 @@ def _grades_availability(student_data: Optional[Dict[str, Any]]) -> Optional[str
     return source.get("availability")
 
 
-class GradeSubjectAverageSensor(SchoolBoundEntityMixin, CoordinatorEntity[SchulmanagerDataUpdateCoordinator], SensorEntity):
+class GradeSubjectAverageSensor(
+    SchoolBoundEntityMixin, CoordinatorEntity[SchulmanagerDataUpdateCoordinator], SensorEntity
+):
     """Average grade for a specific subject."""
 
     _attr_has_entity_name = True
@@ -905,7 +906,9 @@ class GradesOverviewSensor(SchoolBoundEntityMixin, CoordinatorEntity[Schulmanage
         }
 
 
-class GradesOverallAverageSensor(SchoolBoundEntityMixin, CoordinatorEntity[SchulmanagerDataUpdateCoordinator], SensorEntity):
+class GradesOverallAverageSensor(
+    SchoolBoundEntityMixin, CoordinatorEntity[SchulmanagerDataUpdateCoordinator], SensorEntity
+):
     """Overall average grade for a student across subjects."""
 
     _attr_has_entity_name = True

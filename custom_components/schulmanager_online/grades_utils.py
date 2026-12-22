@@ -273,7 +273,8 @@ def _named(entry: Any, *, weighting: Any = None) -> Optional[Dict[str, Any]]:
         value = entry.get(key)
         info[key] = value if isinstance(value, str) and value.strip() else None
     if weighting is not None:
-        info["weighting"] = weighting if isinstance(weighting, (int, float)) and not isinstance(weighting, bool) else None
+        numeric = isinstance(weighting, (int, float)) and not isinstance(weighting, bool)
+        info["weighting"] = weighting if numeric else None
     return info
 
 

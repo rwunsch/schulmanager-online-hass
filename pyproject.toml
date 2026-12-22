@@ -1,0 +1,48 @@
+# Tool configuration only; the integration is installed by HACS, not as a package.
+# CI: the "lint" job in .github/workflows/tests.yml runs `ruff check custom_components tests`
+# and `mypy` (files below).
+
+[tool.ruff]
+target-version = "py313"
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+# Ignored because fixing them means rewriting large parts of most files (style only, no
+# bugs), which would collide with every open branch. Enable one by one after those merged.
+ignore = [
+    "UP006",  # List/Dict -> list/dict in annotations: ~520 sites
+    "UP035",  # typing.List/Dict imports: goes with UP006
+    "UP045",  # Optional[X] -> X | None: ~150 sites
+    "W291",   # trailing whitespace: ~35 lines, pure reformatting
+    "W293",   # whitespace on blank lines: ~310 lines, pure reformatting
+    "I001",   # import order: would rewrite the import block of most modules
+    "B905",   # zip(strict=): the zipped sequences are built side by side; adds noise only
+    "E741",   # variable named `l` in comprehensions: naming only
+    "B023",   # closures in the coordinator loop are awaited in the same iteration
+]
+
+[tool.ruff.lint.per-file-ignores]
+# Compact test style (`a; b` on one line, short lambdas, long assertion lines) and pytest
+# fixtures imported from test_http (`server`) that ruff sees as redefinitions.
+"tests/**" = ["E501", "E701", "E702", "E731", "F811"]
+
+[tool.mypy]
+files = ["custom_components/schulmanager_online"]
+ignore_missing_imports = true
+# Lenient on purpose: the code predates type checking. These codes report imprecise
+# annotations (Optional values passed on, untyped dict/list literals, voluptuous vs.
+# Home Assistant schema types, FlowResult vs. ConfigFlowResult): about 90 findings
+# across most modules that need annotation work, not bug fixes. Everything else, for
+# example unknown attributes, invalid types, wrong operators or misuse of deleted
+# variables, is checked.
+disable_error_code = [
+    "arg-type",
+    "assignment",
+    "dict-item",
+    "index",
+    "override",
+    "return-value",
+    "union-attr",
+    "var-annotated",
+]

@@ -40,9 +40,10 @@ MODULE_STATUS_TTL = timedelta(hours=1)
 # When nothing of them could be read, try again after this long instead of a full period.
 MODULE_STATUS_RETRY = timedelta(minutes=5)
 # Modules requested even when the school's module list does not name them: the name
-# mapping (homework -> "classbook") rests on one observed account. Only a refusal of a
-# module missing from the list makes it "not_active"; it is then asked again after this.
-LIST_UNCONFIRMED_MODULES = frozenset({"homework"})
+# mapping (homework -> "classbook", grades -> "grades") rests on one observed account.
+# Only a refusal of a module missing from the list makes it "not_active"; it is then
+# asked again after this.
+LIST_UNCONFIRMED_MODULES = frozenset({"homework", "grades"})
 UNLISTED_REFUSAL_WINDOW = timedelta(hours=6)
 # Fields of a student's data that depend on the current time, not only on the server's answer.
 TIME_DERIVED_FIELDS = (
@@ -188,7 +189,7 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
             start_date = today - timedelta(days=today.weekday())  # Monday of this week
             end_date = start_date + timedelta(weeks=weeks_ahead)
             
-            data = {"students": {}, "last_update": _now_local().isoformat()}
+            data: Dict[str, Any] = {"students": {}, "last_update": _now_local().isoformat()}
 
             # Class hours (period-to-time grid) are institution-wide, not
             # per-student, so fetch each institution's grid at most once per
@@ -506,9 +507,10 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
         requested at all. That is a known state, not a failure: its content is the
         valid empty default, and ``availability`` in the source entry says why.
 
-        Homework is the exception for the module list (``LIST_UNCONFIRMED_MODULES``):
-        it is still requested when the list does not name it, and only a refusal makes
-        it ``not_active``. After such a refusal it is skipped for a while.
+        The module list alone never skips homework or grades (``LIST_UNCONFIRMED_MODULES``):
+        they are still requested when the list does not name them, and only a refusal
+        makes them ``not_active``. After such a refusal they are skipped for a while.
+        Grades the school releases to nobody ("Keine Noten") are still not requested.
         """
         info = module_info or {}
         gated = module_status.gate(module, info.get("active_modules"), info.get("settings"))
@@ -517,7 +519,9 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
         if gated == module_status.NOT_ACTIVE and module in LIST_UNCONFIRMED_MODULES:
             refused = self._unlisted_refusals.get((school, module))
             if refused is None or _now_local() - refused >= UNLISTED_REFUSAL_WINDOW:
-                gated, unlisted = None, True
+                # Only the release setting can still gate it (grades: "Keine Noten").
+                gated = module_status.gate(module, None, info.get("settings"))
+                unlisted = gated is None
         elif module_info is not None and gated is None:
             self._unlisted_refusals.pop((school, module), None)
         if gated is not None:
@@ -935,7 +939,10 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
             event_room = ""
             if isinstance(event_rooms, list) and event_rooms and isinstance(event_rooms[0], dict):
                 event_room = event_rooms[0].get("name", "")
-            lesson_teachers = event_data.get("teachers", []) if lesson.get("type") == "event" else actual_lesson.get("teachers", [])
+            lesson_teachers = (
+                event_data.get("teachers", []) if lesson.get("type") == "event"
+                else actual_lesson.get("teachers", [])
+            )
             original_lesson = self._get_original_lesson_data(lesson, actual_lesson)
             original_subject_data = (
                 original_lesson.get("subject") or lesson.get("originalSubject") or {}
@@ -1481,7 +1488,10 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
                 "current": current,
                 "previous": previous,
                 "field_changes": changes_found,
-                "description": f"Changes in {current.get('subject', 'Unknown')}: {', '.join([c['display_name'] for c in changes_found])}"
+                "description": (
+                    f"Changes in {current.get('subject', 'Unknown')}: "
+                    f"{', '.join([c['display_name'] for c in changes_found])}"
+                )
             }
         
         return None

@@ -6,6 +6,7 @@ identifier collision invariants; it is not a complete Home Assistant runtime.
 from __future__ import annotations
 
 import asyncio
+import base64
 from datetime import datetime, timedelta
 import importlib.util
 import io
@@ -144,6 +145,12 @@ class DiagnosticsPrivacyTests(unittest.IsolatedAsyncioTestCase):
                         "bundle_version_source": "unknown",
                         "has_last_successful_bundle_version": True,
                     }],
+                    "schools": [{
+                        "students": 1, "active_modules": None, "release": None,
+                        "source_status": {}, "availability": {},
+                        "bundle_version_source": "unknown",
+                        "logins_since_start": None, "token_renewals_since_start": None,
+                    }],
                     "coordinator": {
                         "last_update_success": success,
                         "last_error_reason": reason,
@@ -213,6 +220,46 @@ class DiagnosticsPrivacyTests(unittest.IsolatedAsyncioTestCase):
                 last_update_success=True, last_exception=None, data=data)
             exported = await diagnostics.async_get_config_entry_diagnostics(hass, entry)
             self.assertEqual(exported["coordinator"]["source_api_status_counts"], {})
+
+
+class SchoolDiagnosticsTests(unittest.IsolatedAsyncioTestCase):
+    async def test_school_block_exports_modules_release_and_counts_only(self):
+        school_id, student_id, private = 94711, 95722, "Synthetic Private School"
+        entry = SimpleNamespace(domain="schulmanager_online", entry_id="e", unique_id="u",
+                                title="t", version=3, data={}, options={})
+        api = SimpleNamespace(bundle_version_source="detected", login_count=3, token_renewals=True)
+        coordinator = SimpleNamespace(
+            last_update_success=True, last_exception=None,
+            _module_info={school_id: {
+                "active_modules": frozenset({"grades", "classbook", private, 7}),
+                "settings": {"grades": {"gradesAreVisibleForParents": True,
+                                        "finalGradesAreVisibleForParents": False,
+                                        "parentVisibilityDelay": 2}},
+            }},
+            data={"students": {student_id: {"_sources": {
+                "homework": {"status": "ok", "availability": "available", "last_error": ""},
+                "grades": {"status": private, "availability": private},
+                private: {"status": "ok"},
+            }}}},
+        )
+        runtime = {"coordinator": coordinator, "api_instances": {school_id: api},
+                   "students": [{"id": student_id, "_institution_id": school_id, "name": private}]}
+        hass = SimpleNamespace(data={entry.domain: {entry.entry_id: runtime}})
+        exported = await diagnostics.async_get_config_entry_diagnostics(hass, entry)
+        self.assertEqual(exported["schools"], [{
+            "students": 1,
+            "active_modules": ["classbook", "grades"],
+            "release": {"homework_visible_for_students": None, "grades_stage": "grades",
+                        "grades_delay_days": 2},
+            "source_status": {"homework": {"ok": 1}},
+            "availability": {"homework": {"available": 1}},
+            "bundle_version_source": "detected",
+            "logins_since_start": 3,
+            "token_renewals_since_start": None,
+        }])
+        serialized = json.dumps(exported)
+        for value in (private, str(school_id), str(student_id)):
+            self.assertNotIn(value, serialized)
 
 
 class Response:
@@ -897,26 +944,36 @@ class APIMaintenanceTests(unittest.IsolatedAsyncioTestCase):
         client.authenticate = AsyncMock()
         return client
 
-    async def test_discovery_cache_expiry_and_concurrent_cache_miss(self):
+    async def test_discovery_runs_once_shared_per_session_and_is_kept_without_rejection(self):
         client = self.client()
         self.assertEqual(await asyncio.gather(*(client._ensure_bundle_version() for _ in range(4))), [VERSION] * 4)
         client._detect_bundle_version.assert_awaited_once()
         self.assertEqual(client.bundle_version_source, "detected")
-        client.bundle_version_expires = datetime.now() - timedelta(seconds=1)
+        # No expiry: a day later the version is still reused without discovery.
+        client._bundle.last_discovery -= timedelta(hours=25)
         client._detect_bundle_version.return_value = "123456789a"
-        self.assertEqual(await client._ensure_bundle_version(), "123456789a")
-        self.assertEqual(client._detect_bundle_version.await_count, 2)
+        self.assertEqual(await client._ensure_bundle_version(), VERSION)
+        client._detect_bundle_version.assert_awaited_once()
+        # A second client (another school) on the same session shares the version.
+        other = api_module.SchulmanagerAPI("e", "p", client.session)
+        other._detect_bundle_version = AsyncMock(return_value="123456789a")
+        self.assertEqual(await other._ensure_bundle_version(), VERSION)
+        other._detect_bundle_version.assert_not_awaited()
+        # Another session (another Home Assistant instance) discovers on its own.
+        third = self.client()
+        third._detect_bundle_version.return_value = "123456789a"
+        self.assertEqual(await third._ensure_bundle_version(), "123456789a")
 
-    async def test_failed_detection_keeps_last_success_and_short_failure_cache(self):
+    async def test_failed_detection_keeps_last_success_and_is_not_retried_without_rejection(self):
         client = self.client()
         client.last_successful_bundle_version = "123456789a"
         client._detect_bundle_version.side_effect = bundle.BundleDetectionError("HTML fetch: HTTP 503")
-        with self.assertLogs(api_module._LOGGER, "WARNING") as logs:
+        with self.assertLogs(bundle._LOGGER, "WARNING") as logs:
             self.assertEqual(await client._ensure_bundle_version(), "123456789a")
         self.assertEqual(client.bundle_version_source, "last_api_success")
+        client._bundle.last_discovery -= timedelta(hours=2)
         self.assertEqual(await client._ensure_bundle_version(), "123456789a")
         client._detect_bundle_version.assert_awaited_once()
-        self.assertLess(client.bundle_version_expires - datetime.now(), timedelta(minutes=6))
         self.assertIn("HTML fetch", logs.output[0])
 
     async def test_emergency_and_previous_detection_are_distinguished(self):
@@ -925,29 +982,93 @@ class APIMaintenanceTests(unittest.IsolatedAsyncioTestCase):
             client = self.client()
             client.bundle_version = previous
             client._detect_bundle_version.side_effect = bundle.BundleDetectionError("value detection")
-            with self.assertLogs(api_module._LOGGER, "WARNING"):
+            with self.assertLogs(bundle._LOGGER, "WARNING"):
                 self.assertEqual(await client._ensure_bundle_version(), expected)
             self.assertEqual(client.bundle_version_source, source)
             self.assertIsNone(client.last_successful_bundle_version)
 
-    async def test_http_nested_and_explicit_version_rejections_retry_once(self):
+    async def test_auth_rejections_retry_once_with_the_same_version(self):
         success = {"results": [{"status": 200, "data": []}]}
-        for first, expected_auth in (
-            (Response(status=401, data=ValueError("private body")), 1),
-            (Response(status=403, data={}), 1),
-            (Response(data={"results": [{"status": 403}]}), 1),
-            (Response(data={"responses": [{"status": 401}]}), 1),
-            (Response(status=409, data={"code": "BUNDLE_VERSION_MISMATCH"}), 0),
+        for first in (
+            Response(status=401, data=ValueError("private body")),
+            Response(status=403, data={}),
+            Response(data={"results": [{"status": 403}]}),
+            Response(data={"responses": [{"status": 401}]}),
         ):
             with self.subTest(status=first.status, data=first.data):
                 client = self.client([first, Response(data=success)])
-                client._detect_bundle_version.side_effect = ["123456789a", VERSION]
                 with self.assertLogs(api_module._LOGGER, "WARNING"):
                     self.assertEqual(await client._make_api_call([{"private-student": "secret"}]), success)
                 self.assertEqual(len(client.session.posts), 2)
-                self.assertEqual(client.authenticate.await_count, expected_auth)
+                self.assertEqual(client.authenticate.await_count, 1)
+                client._detect_bundle_version.assert_awaited_once()
                 self.assertEqual(client.last_successful_bundle_version, VERSION)
-                self.assertEqual([p[1]["json"]["bundleVersion"] for p in client.session.posts], ["123456789a", VERSION])
+                self.assertEqual([p[1]["json"]["bundleVersion"] for p in client.session.posts], [VERSION, VERSION])
+
+    async def test_version_rejection_rediscovers_once_and_not_within_an_hour(self):
+        success = {"results": [{"status": 200, "data": []}]}
+        mismatch = lambda: Response(status=409, data={"code": "BUNDLE_VERSION_MISMATCH"})
+        client = self.client([mismatch(), Response(data=success)])
+        client._detect_bundle_version.side_effect = ["123456789a", VERSION]
+        # Rejected right after discovery: no second discovery within the hour, no retry.
+        with self.assertRaises(api_module.SchulmanagerAPIError):
+            await client._make_api_call([])
+        self.assertEqual(client._detect_bundle_version.await_count, 1)
+        self.assertEqual(len(client.session.posts), 1)
+        # An hour later the rejected version is replaced by exactly one discovery.
+        client._bundle.last_discovery -= timedelta(minutes=61)
+        self.assertEqual(await client._make_api_call([]), success)
+        self.assertEqual(client._detect_bundle_version.await_count, 2)
+        self.assertEqual([p[1]["json"]["bundleVersion"] for p in client.session.posts], ["123456789a", VERSION])
+        self.assertEqual(client.last_successful_bundle_version, VERSION)
+        self.assertEqual(client.bundle_version_source, "detected")
+        # A rejection long after the last discovery: one discovery and one retry in the same call.
+        client = self.client([mismatch(), Response(data=success)])
+        client._detect_bundle_version.side_effect = ["123456789a", VERSION]
+        await client._ensure_bundle_version()
+        client._bundle.last_discovery -= timedelta(hours=2)
+        with self.assertLogs(api_module._LOGGER, "WARNING"):
+            self.assertEqual(await client._make_api_call([]), success)
+        self.assertEqual(client._detect_bundle_version.await_count, 2)
+        self.assertEqual(client.authenticate.await_count, 0)
+        self.assertEqual([p[1]["json"]["bundleVersion"] for p in client.session.posts], ["123456789a", VERSION])
+
+    async def test_renewed_token_header_replaces_token_and_expiry(self):
+        def jwt(payload):
+            part = base64.urlsafe_b64encode(json.dumps(payload).encode()).decode().rstrip("=")
+            return f"eyJhbGciOiJIUzI1NiJ9.{part}.c2ln"
+        success = {"results": [{"status": 200, "data": []}]}
+        exp = int((datetime.now() + timedelta(hours=3)).timestamp())
+        for header, token, expiry in (
+            (jwt({"exp": exp}), jwt({"exp": exp}), datetime.fromtimestamp(exp)),
+            (jwt({"sub": 1}), jwt({"sub": 1}), "one hour"),
+            ("not-a-jwt", "private-token", None),
+            ("a.bm90LWpzb24.c", "private-token", None),
+            (jwt({"exp": 1}), "private-token", None),       # already expired
+            (None, "private-token", None),
+        ):
+            with self.subTest(header=header):
+                reply = Response(data=success)
+                reply.headers = {"x-new-bearer-token": header} if header else {}
+                client = self.client([reply])
+                before = client.token_expires
+                with self.assertNoLogs(api_module._LOGGER, "INFO"):
+                    await client._make_api_call([])
+                self.assertEqual(client.token, token)
+                if expiry is None:
+                    self.assertEqual(client.token_expires, before)
+                    self.assertEqual(client.token_renewals, 0)
+                elif expiry == "one hour":
+                    self.assertAlmostEqual((client.token_expires - datetime.now()).total_seconds(), 3600, delta=5)
+                else:
+                    self.assertEqual(client.token_expires, expiry)
+        # A refused answer never renews the token.
+        reply = Response(status=500, data={})
+        reply.headers = {"x-new-bearer-token": jwt({"exp": exp})}
+        client = self.client([reply])
+        with self.assertRaises(api_module.SchulmanagerAPIError):
+            await client._make_api_call([])
+        self.assertEqual(client.token, "private-token")
 
     async def test_mixed_rejections_share_budget_and_do_not_confirm_failed_version(self):
         client = self.client([Response(status=401, data={}), Response(data={"results": [{"status": 403}]})])
