@@ -12,6 +12,10 @@ New in v2.0: **two-factor login**, a working login for **several schools** under
 
 Home Assistant **2026.10.0 or newer** is required for entry-scoped device registry APIs. Existing device/entity identifiers and calendar behavior are retained. See the [maintenance notes](documentation/Maintenance_2026-10.md) for bundle discovery, fallback policy and migration details.
 
+## Timetable card
+
+For a ready-made week view, the [Stundenplan Card](https://github.com/fabel-smith/stundenplan-card) by @fabel-smith works with Home Assistant timetables, and its [Stundenplan Suite](https://github.com/fabel-smith/stundenplan-suite) prepares them for the card. This integration offers the suite's data format through the action `schulmanager_online.get_schedule`; support for it on the suite's side is requested in [#10](https://github.com/rwunsch/schulmanager-online-hass/issues/10). Both are separate projects and are not installed with this integration.
+
 ## Dashboard gallery
 
 [![Schulmanager timetable with a room change, cancellation and exam — synthetic data](documentation/dashboard-gallery/screenshots/02-tagesplan.png)](documentation/dashboard-gallery/README.md)
