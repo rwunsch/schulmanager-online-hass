@@ -52,7 +52,8 @@
       "unknown": "Uventet fejl opstod",
       "timeout": "Connection timeout - please try again",
       "invalid_response": "Received invalid response from server",
-      "invalid_code": "The code was not accepted"
+      "invalid_code": "The code was not accepted",
+      "untrusted_network": "Skolen tillader kun login fra betroede netværk; dette netværk er blokeret"
     },
     "abort": {
       "already_configured": "Kontoen er allerede konfigureret",
@@ -79,7 +80,11 @@
           "include_grades": "Inkluder karakterer (eksperimentel)",
           "schedule_highlight": "Fremhæv planændringer (brug emojis)",
           "schedule_hide_cancelled_no_highlight": "Skjul aflysninger når fremhævning er slået fra",
-          "include_messages": "Include unread messages"
+          "include_messages": "Include unread messages",
+          "excluded_subjects": "Udelad fag fra skemaet (kommaseparerede forkortelser)"
+        },
+        "data_description": {
+          "excluded_subjects": "Lektioner i disse fag (forkortelse eller navn, f.eks. \"Ku, Mu\") udelades fra alle skemasensorer, kalendere og get_schedule. Lad feltet være tomt for at vise alle."
         }
       }
     }
@@ -96,12 +101,155 @@
     "clear_debug": {
       "name": "Slet fejlfindingsfiler",
       "description": "Sletter fejlfindingsdumps gemt af integrationen på værten."
+    },
+    "get_schedule": {
+      "name": "Hent skema",
+      "description": "Returnerer den strukturerede ugeplan (lektioner pr. dag, perioder, ændringer), som integrationen allerede har, f.eks. til Stundenplan Card. Kontakter ikke Schulmanager.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Konfigurationspost",
+          "description": "Kun elever fra denne Schulmanager-post."
+        },
+        "student_id": {
+          "name": "Elev-ID",
+          "description": "Kun denne elev."
+        }
+      }
     }
   },
   "issues": {
     "school_login_failed": {
       "title": "Login failed at {school}",
       "description": "{school} rejected the saved password. The other schools of this account keep working.\n\nEach school can have its own password. Set the same password for all schools of the account in Schulmanager, then open the integration and choose **Reconfigure**."
+    },
+    "school_untrusted_network": {
+      "title": "{school} blokerer login fra dette netværk",
+      "description": "{school} accepterer kun Schulmanager-login fra betroede netværk, og netværket for denne Home Assistant er ikke et af dem. Det er en indstilling hos skolen, ikke en forkert adgangskode.\n\nIntegrationen prøver langsomt igen. Bed skolen om at tillade login fra dit netværk, eller kør Home Assistant fra et netværk, som skolen accepterer."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "school_start": {
+        "name": "Skolestart"
+      },
+      "school_end": {
+        "name": "Skoleslut"
+      },
+      "lesson_current": {
+        "name": "Aktuel lektion"
+      },
+      "lesson_next": {
+        "name": "Næste lektion"
+      },
+      "lessons_today": {
+        "name": "Lektioner i dag"
+      },
+      "lessons_changes_today": {
+        "name": "Ændringer i dag"
+      },
+      "lessons_tomorrow": {
+        "name": "Lektioner i morgen"
+      },
+      "lessons_next_school_day": {
+        "name": "Lektioner næste skoledag"
+      },
+      "lessons_this_week": {
+        "name": "Lektioner denne uge"
+      },
+      "lessons_next_week": {
+        "name": "Lektioner næste uge"
+      },
+      "changes_detected": {
+        "name": "Ændringer registreret"
+      },
+      "homework_due_today": {
+        "name": "Lektier til i dag"
+      },
+      "homework_due_tomorrow": {
+        "name": "Lektier til i morgen"
+      },
+      "homework_overdue": {
+        "name": "Lektier forsinket"
+      },
+      "homework_upcoming": {
+        "name": "Kommende lektier"
+      },
+      "homework_overview": {
+        "name": "Lektieoversigt"
+      },
+      "exams_today": {
+        "name": "Prøver i dag"
+      },
+      "exams_this_week": {
+        "name": "Prøver denne uge"
+      },
+      "exams_next_week": {
+        "name": "Prøver næste uge"
+      },
+      "exams_upcoming": {
+        "name": "Kommende prøver"
+      },
+      "grades_average_subject": {
+        "name": "Karaktergennemsnit {subject}"
+      },
+      "grades_overall_average": {
+        "name": "Samlet karaktergennemsnit"
+      },
+      "grades_overview": {
+        "name": "Karakteroversigt"
+      },
+      "unread_letters": {
+        "name": "Ulæste breve"
+      },
+      "unread_messages": {
+        "name": "Ulæste beskeder"
+      },
+      "unread_letters_school": {
+        "name": "Ulæste breve {school}"
+      },
+      "unread_messages_school": {
+        "name": "Ulæste beskeder {school}"
+      }
+    },
+    "calendar": {
+      "schedule": {
+        "name": "Lektioner"
+      },
+      "homework": {
+        "name": "Lektier"
+      },
+      "exams": {
+        "name": "Prøver"
+      },
+      "school_calendar": {
+        "name": "Skolekalender"
+      }
+    },
+    "todo": {
+      "homework_list": {
+        "name": "Lektieliste"
+      }
+    },
+    "binary_sensor": {
+      "school_today": {
+        "name": "Skole i dag"
+      },
+      "holiday": {
+        "name": "Ferie"
+      },
+      "schedule_changed": {
+        "name": "Skema ændret"
+      }
+    },
+    "button": {
+      "refresh": {
+        "name": "Opdater"
+      }
+    }
+  },
+  "exceptions": {
+    "config_entry_not_loaded": {
+      "message": "Schulmanager-posten {entry_id} er ikke indlæst."
     }
   }
 }
