@@ -30,6 +30,9 @@ class Server:
         self.devices, self.device_logins, self.deleted, self.blocked = {}, [], [], set()
         self.students = {uid: dict(ACCOUNTS[uid][1]) for uid in ACCOUNTS}
         self.failing = set()  # endpoint names answered with a nested 500
+        self.modules = [{"name": "classbook"}]  # answer of get-active-modules
+        self.answers = {}  # (moduleName, endpointName) -> data, overrides the defaults
+        self.seen = []  # (moduleName, endpointName, parameters) of every request
 
     def login(self, body):
         self.logins.append(body)
@@ -84,6 +87,7 @@ class Server:
             if req.get("endpointName") == "get-actual-lessons":
                 self.schedule_end = req["parameters"]["end"]
             name = req.get("endpointName")
+            self.seen.append((req.get("moduleName"), name, req.get("parameters")))
             if uid in self.expired:
                 out.append({"status": 401}); continue
             if name in self.blocked:
@@ -94,7 +98,7 @@ class Server:
             if name == "get-homework":
                 data = [{"date": today.isoformat(), "subject": "Mathe", "homework": "S. 1"}]
             elif name == "get-active-modules":
-                data = [{"name": "classbook"}]
+                data = self.modules
             elif name == "get-settings":
                 data = {"classbook": {"homeworkIsVisibleForStudents": True}}
             elif name == "count-new-messages":
@@ -112,6 +116,7 @@ class Server:
                 if self.odd_lesson:
                     data += [{"date": today.isoformat(), "classHour": None, "type": "regularLesson", "actualLesson": actual},
                              {"date": today.isoformat(), "classHour": {"id": 9, "number": None}, "type": "regularLesson", "actualLesson": actual}]
+            data = self.answers.get((req.get("moduleName"), name), data)
             out.append({"status": 200, "data": data})
         return 200, {"results": out}
 

@@ -78,12 +78,14 @@
           "include_exams": "Включить экзамены/тесты",
           "include_letters": "Включить письма/сообщения",
           "include_grades": "Включить оценки (экспериментально)",
+          "include_learning": "Include learning courses",
           "schedule_highlight": "Выделять изменения расписания (использовать эмодзи)",
           "schedule_hide_cancelled_no_highlight": "Скрыть отмены при выключенном выделении",
           "include_messages": "Include unread messages",
           "excluded_subjects": "Исключить предметы из расписания (сокращения через запятую)"
         },
         "data_description": {
+          "include_learning": "Shows the number of new learning units per course. Only the course list and the new-unit counts are read; a unit is never opened, so nothing is marked as seen.",
           "excluded_subjects": "Уроки этих предметов (сокращение или название, например \"Ku, Mu\") исключаются из всех сенсоров расписания, календарей и get_schedule. Оставьте пустым, чтобы показывать все."
         }
       }
@@ -209,6 +211,12 @@
       },
       "unread_messages_school": {
         "name": "Непрочитанные сообщения {school}"
+      },
+      "next_parent_teacher_meeting": {
+        "name": "Next Parent-Teacher Meeting"
+      },
+      "new_learning_units": {
+        "name": "New Learning Units"
       }
     },
     "calendar": {
@@ -223,6 +231,9 @@
       },
       "school_calendar": {
         "name": "Школьный календарь"
+      },
+      "parent_teacher_meetings": {
+        "name": "Parent-Teacher Meetings"
       }
     },
     "todo": {

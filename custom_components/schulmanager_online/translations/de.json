@@ -78,12 +78,14 @@
           "include_exams": "Klassenarbeiten/Tests einbeziehen",
           "include_letters": "Briefe/Nachrichten einbeziehen",
           "include_grades": "Noten einbeziehen (experimentell)",
+          "include_learning": "Lernkurse einbeziehen",
           "schedule_highlight": "Stundenplanänderungen hervorheben (Emojis verwenden)",
           "schedule_hide_cancelled_no_highlight": "Ausfälle ausblenden wenn Hervorhebung aus",
           "include_messages": "Ungelesene Nachrichten einbeziehen",
           "excluded_subjects": "Fächer im Stundenplan ausblenden (Kürzel, durch Komma getrennt)"
         },
         "data_description": {
+          "include_learning": "Zeigt die Zahl neuer Lerneinheiten je Kurs. Gelesen werden nur die Kursliste und die Zahl neuer Einheiten; eine Einheit wird nie geöffnet, daher wird nichts als gesehen markiert.",
           "excluded_subjects": "Stunden dieser Fächer (Kürzel oder Name, z. B. \"Ku, Mu\") fehlen in allen Stundenplan-Sensoren, Kalendern und in get_schedule. Leer lassen, um alle zu zeigen."
         }
       }
@@ -209,6 +211,12 @@
       },
       "unread_messages_school": {
         "name": "Ungelesene Nachrichten {school}"
+      },
+      "next_parent_teacher_meeting": {
+        "name": "Nächster Elternsprechtermin"
+      },
+      "new_learning_units": {
+        "name": "Neue Lerneinheiten"
       }
     },
     "calendar": {
@@ -223,6 +231,9 @@
       },
       "school_calendar": {
         "name": "Schulkalender"
+      },
+      "parent_teacher_meetings": {
+        "name": "Elternsprechtag/Gespräche"
       }
     },
     "todo": {

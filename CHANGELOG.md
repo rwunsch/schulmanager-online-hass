@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.0.0-beta.3
+
+### Added
+
+- **Parent-Teacher Meetings** calendar and **Next Parent-Teacher Meeting** sensor per student: booked meetings (`meetings`), parent-talk appointments (`parenttalks` rounds, cancelled ones left out) and upcoming conferences (`conferences`; one without a student is shown for every student of the school). The sensor's state is the start of the next appointment; attributes `count`, `booking_open` with `booking_label` and `booking_until` (a parent-talk round whose booking window is open), the upcoming list (not recorded) and per-part `sources`. Fetched at most every two hours per school with the existing session, never with a login; a refused part is skipped for six hours, an odd answer keeps the previous data. Entities exist only when the school's module list names one of the modules (or the list is unknown). The requests are verified live, but only with empty answers: the item fields are partly **inferred**, see [Meetings](documentation/Meetings.md).
+- Option **Include learning courses** (default off): sensor **New Learning Units** per student with the count per course (not recorded). Only `get-learning-courses` and `get-new-learning-units-by-course` are read; a learning unit is never opened, so nothing is marked as seen. The new-units request and answer are **not verified**.
+
 ## 2.0.0-beta.2
 
 ### Breaking changes
