@@ -36,6 +36,7 @@ from .devices import async_register_devices
 from .homework_store import homework_store
 from .manual_refresh import async_manual_refresh
 from .student_utils import student_key
+from .teacher import school_teachers
 
 if TYPE_CHECKING:
     from homeassistant.helpers.device_registry import DeviceEntry
@@ -102,6 +103,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     pending_school_ids: set = set()
     login_problems: dict[Any, str] = {}
     accepted_logins = 0
+    # A teacher account has no children; its own timetable makes the entry usable.
+    teacher_count = 0
     retry_reason: str | None = None
     failure = "no_students"
 
@@ -151,10 +154,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             _LOGGER.warning("Failed to set up a school (%s)", reason)
             continue
         all_students.extend(students)
+        teacher_count += len(school_teachers(school["id"], api))
         api_instances[school["id"]] = api
 
     names = {school["id"]: school.get("name") or "Schulmanager" for school in schools}
-    if not all_students:
+    if not all_students and not teacher_count:
         # Ask the user before retrying: each retry would repeat the rejected login.
         # If a school accepted the password, a new password would not help.
         credential_problems = {
@@ -170,7 +174,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             raise ConfigEntryNotReady(f"Temporary Schulmanager setup failure ({retry_reason})")
         _LOGGER.error("Failed to sign in or load students (%s)", failure)
         return False
-    _LOGGER.info("Found %d students at %d schools", len(all_students), len(api_instances))
+    _LOGGER.info(
+        "Found %d students and %d teachers at %d schools",
+        len(all_students), teacher_count, len(api_instances),
+    )
 
     _async_update_legacy_unique_ids(hass, entry, all_students)
     all_students = _resolve_student_owners(
@@ -432,12 +439,14 @@ def _resolve_student_owners(
 async def _async_probe_school(
     hass: HomeAssistant, entry: ConfigEntry, session: Any, school: dict[str, Any]
 ) -> bool:
-    """True when the school accepts the login and lists students again."""
+    """True when the school accepts the login and lists students or teachers again."""
     api = _create_api(hass, entry, session, school)
     try:
         await api.authenticate(**login_arguments(school))
     finally:
         _remember_untrusted_network(hass, entry, school.get("id"), api)
+    if school_teachers(school.get("id"), api):
+        return True
     return bool(await api.get_students())
 
 

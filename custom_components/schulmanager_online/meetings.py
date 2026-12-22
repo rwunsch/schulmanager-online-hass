@@ -150,6 +150,8 @@ class MeetingsData:
     # --- fetching ---------------------------------------------------------
 
     async def async_refresh(self, *, force: bool = False) -> None:
+        if not self.coordinator.get_all_students():
+            return  # a teacher-only account: meetings are shown per child, none to show
         async with self._lock:
             now = dt_util.utcnow()
             changed = False

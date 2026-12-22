@@ -56,6 +56,11 @@ def account_teachers(api_instances: Dict[Any, Any]) -> List[Dict[str, Any]]:
     return teachers
 
 
+def school_teachers(school_id: Any, api: Any) -> List[Dict[str, Any]]:
+    """Teachers of one logged-in school; an account with some is usable without children."""
+    return account_teachers({school_id: api})
+
+
 class TeacherTimetables:
     """Fetches the teachers' own timetables for the coordinator."""
 

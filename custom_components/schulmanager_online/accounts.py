@@ -21,6 +21,7 @@ from .api import (
     failure_reason,
 )
 from .institution_utils import build_institution_display_info
+from .teacher import school_teachers
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -173,6 +174,8 @@ class AccountLogin:
         self.new_device_ids: set = set()
         self.schools: List[Dict[str, Any]] = []
         self.students: List[Dict[str, Any]] = []
+        # Teachers of the login answers: a teacher account needs no children.
+        self.teachers: List[Dict[str, Any]] = []
         # The account waiting for a code: {"user_id", "name", "method"}
         self.pending: Optional[Dict[str, Any]] = None
 
@@ -248,7 +251,7 @@ class AccountLogin:
                 # another ID would create new entities, so change nothing.
                 raise self._unidentified
 
-        if not self.students:
+        if not self.students and not self.teachers:
             for error in self._errors:
                 if isinstance(error, SchulmanagerAuthError):
                     raise error
@@ -342,6 +345,8 @@ class AccountLogin:
         if api.user_device:
             school["device"] = api.user_device
         students = await async_load_school(api, school)
-        if students or known:
+        teachers = school_teachers(school["id"], api)
+        if students or teachers or known:
             self.schools.append(school)
             self.students.extend(students)
+            self.teachers.extend(teachers)

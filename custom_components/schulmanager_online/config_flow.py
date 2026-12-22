@@ -251,6 +251,9 @@ class SchulmanagerOnlineConfigFlow(SsoFlowMixin, config_entries.ConfigFlow, doma
                     student_list.append(f"{name} ({school})")
                 else:
                     student_list.append(name)
+            # A teacher account lists its teachers (their own timetables).
+            for teacher in getattr(self._login, "teachers", None) or []:
+                student_list.append(teacher["name"])
             
             return self.async_show_form(
                 step_id="options", 
