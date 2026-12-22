@@ -260,6 +260,17 @@
       },
       "absences": {
         "name": "Absences"
+      },
+      "last_fetch": {
+        "name": "Seneste hentning"
+      },
+      "school_status": {
+        "name": "Skolestatus",
+        "state": {
+          "red": "Rød",
+          "yellow": "Gul",
+          "green": "Grøn"
+        }
       }
     },
     "calendar": {

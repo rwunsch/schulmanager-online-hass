@@ -31,6 +31,8 @@ student ID, preserving entity identity across student display-name changes.
 | Grades Overall Average / Grades Average per subject | Unweighted mean of the 1–6 grades (the integration's own calculation, `average_type: unweighted`, `official_average: false`); stays the state when the school does not release averages; `average_released: false` says so |
 | Grades Overview | Count of single grades of the selected period; `subjects` grouped by subject with single grades (`date`, `value`, `kind`, `block`, `type`, `weighting`), final grades and the unweighted `average`. Not stored in the recorder database |
 | Exams Today / This Week / Next Week / Upcoming | Count and `exams` entries; upcoming covers the next 30 days |
+| School Status | Traffic light `red`, `yellow` or `green` (enum, translated), attribute `reasons`; rule below |
+| Last Fetch (account device, diagnostic) | Time of the last successful refresh; one attribute per source and `failing`; see below |
 
 Current Lesson and Next Lesson skip generated gaps and cancellations. A day
 with only cancellations is skipped when finding the next school day. Scheduled
@@ -39,6 +41,56 @@ and repeated period rows. Generated gaps remain in the `lessons` attribute
 and are counted separately in `free_hours`. The next-week occupied-period summary is deliberately
 more specific than the generic daily/this-week counters. For dashboard attendance
 summaries, filter by lesson type and apply the intended period de-duplication.
+
+## School status (traffic light)
+
+One sensor per student, on the student's device. It reads only data the other
+sensors already have and sends no request. The state is the worst level that applies;
+`reasons` lists every reason found, in this order:
+
+| Reason | Level | Condition |
+| --- | --- | --- |
+| `exam_today` | red | An exam is dated today |
+| `exam_tomorrow` | red | An exam is dated tomorrow |
+| `changes_today` | red | "Changes Today" is above 0: a lesson today is substituted, changed or cancelled |
+| `homework_tomorrow` | yellow | Homework is dated tomorrow (the same items as "Homework Due Tomorrow") |
+| `exam_soon` | yellow | An exam is dated in 2 or 3 days |
+
+No reason: `green`. Exams in the past, exams without a valid date and homework of
+other days do not count. A module that is switched off in the options, or that never
+delivered data, adds no reason, so `green` can also mean "nothing known". Overdue
+homework is not part of the rule: Schulmanager has no due date, so "Homework Overdue"
+is always unknown. `changes_today` stays for the whole day, also after the change is
+over. Icons: `mdi:alert-circle` (red), `mdi:alert` (yellow), `mdi:check-circle` (green).
+
+## Last fetch (diagnostic)
+
+One sensor per entry on the account device (the one with the Refresh button). The state
+is the time the last refresh ended that published data; it keeps that time and stays
+available while refreshes fail. Each source is an attribute with `status` and
+`last_success` (local ISO time or `null`):
+
+| Attribute | Source |
+| --- | --- |
+| `schedule`, `homework`, `exams`, `grades` | The 15-minute refresh, per student (`source_status`) |
+| `letters` | The letter list of each school |
+| `meetings` | Booked meetings, parent talks and conferences (every two hours) |
+| `learning` | Learning units, only with the option enabled |
+| `school_calendar` | The school calendar (every four hours) |
+| `sick_notes`, `classbook`, `absences` | Only when the opt-in source is enabled |
+
+| `status` | Meaning |
+| --- | --- |
+| `ok` | The last attempt delivered an answer (also an empty one) |
+| `error` | The last attempt failed (timeout, server error, invalid answer); the last data is kept |
+| `refused` | The server refused the request (HTTP 401/403) |
+| `not_active` | The school does not offer or release the module |
+| `skipped` | Switched off, not asked yet, or no session to ask with |
+
+With several students or schools, a source shows the first of `error`, `refused`, `ok`,
+`not_active`, `skipped` that occurs, and the oldest `last_success`. `failing` lists the
+sources with `error` or `refused`. The attributes hold no names, IDs or error texts. The
+source attributes are not stored in the recorder database; `failing` is.
 
 ## Shared metadata and data freshness
 

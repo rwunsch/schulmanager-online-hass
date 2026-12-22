@@ -260,6 +260,17 @@
       },
       "absences": {
         "name": "Absences"
+      },
+      "last_fetch": {
+        "name": "Senaste hämtning"
+      },
+      "school_status": {
+        "name": "Skolstatus",
+        "state": {
+          "red": "Röd",
+          "yellow": "Gul",
+          "green": "Grön"
+        }
       }
     },
     "calendar": {

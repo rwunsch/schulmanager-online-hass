@@ -260,6 +260,17 @@
       },
       "absences": {
         "name": "Absences"
+      },
+      "last_fetch": {
+        "name": "Última obtenção"
+      },
+      "school_status": {
+        "name": "Estado escolar",
+        "state": {
+          "red": "Vermelho",
+          "yellow": "Amarelo",
+          "green": "Verde"
+        }
       }
     },
     "calendar": {

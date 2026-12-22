@@ -352,6 +352,17 @@ class SensitiveModules:
         # Set when the last read failed because the connection is down.
         self._last_outage = False
 
+    def last_success(self, source: str, school: Any) -> Optional[datetime]:
+        """When the source of a school last delivered an answer (aware UTC), else None.
+
+        A cache filled because the module is not active is no answer and has no time.
+        """
+        key = (source, school)
+        cached = self._cache.get(key)
+        if cached is None or self._status.get(key) == module_status.NOT_ACTIVE:
+            return None
+        return cached.get("fetched")
+
     # -- grouping -----------------------------------------------------------------
 
     def _schools(self) -> Dict[Any, Tuple[Any, List[Dict[str, Any]]]]:

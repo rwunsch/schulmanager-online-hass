@@ -260,6 +260,17 @@
       },
       "absences": {
         "name": "Fehlzeiten"
+      },
+      "last_fetch": {
+        "name": "Letzter Abruf"
+      },
+      "school_status": {
+        "name": "Schulstatus",
+        "state": {
+          "red": "Rot",
+          "yellow": "Gelb",
+          "green": "Grün"
+        }
       }
     },
     "calendar": {

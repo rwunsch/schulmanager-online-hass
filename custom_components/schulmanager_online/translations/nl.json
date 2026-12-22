@@ -260,6 +260,17 @@
       },
       "absences": {
         "name": "Absences"
+      },
+      "last_fetch": {
+        "name": "Laatst opgehaald"
+      },
+      "school_status": {
+        "name": "Schoolstatus",
+        "state": {
+          "red": "Rood",
+          "yellow": "Geel",
+          "green": "Groen"
+        }
       }
     },
     "calendar": {

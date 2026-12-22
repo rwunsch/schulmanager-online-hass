@@ -260,6 +260,17 @@
       },
       "absences": {
         "name": "Absences"
+      },
+      "last_fetch": {
+        "name": "Последнее получение"
+      },
+      "school_status": {
+        "name": "Школьный статус",
+        "state": {
+          "red": "Красный",
+          "yellow": "Жёлтый",
+          "green": "Зелёный"
+        }
       }
     },
     "calendar": {
