@@ -18,7 +18,9 @@
           "include_exams": "Klassenarbeiten/Tests einbeziehen",
           "include_letters": "Briefe/Nachrichten einbeziehen",
           "include_grades": "Noten einbeziehen (experimentell)",
-          "include_messages": "Ungelesene Nachrichten einbeziehen"
+          "include_messages": "Ungelesene Nachrichten einbeziehen",
+          "schedule_highlight": "Stundenplanänderungen hervorheben (mit Emojis)",
+          "schedule_hide_cancelled_no_highlight": "Ausfälle ausblenden, wenn die Hervorhebung aus ist"
         }
       },
       "reauth_confirm": {

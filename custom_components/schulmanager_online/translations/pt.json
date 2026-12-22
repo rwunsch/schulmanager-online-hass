@@ -52,7 +52,8 @@
       "unknown": "Erro inesperado ocorreu",
       "timeout": "Connection timeout - please try again",
       "invalid_response": "Received invalid response from server",
-      "invalid_code": "The code was not accepted"
+      "invalid_code": "The code was not accepted",
+      "untrusted_network": "A escola só permite iniciar sessão a partir de redes de confiança; esta rede está bloqueada"
     },
     "abort": {
       "already_configured": "Conta já está configurada",
@@ -79,7 +80,11 @@
           "include_grades": "Incluir notas (experimental)",
           "schedule_highlight": "Destacar mudanças no horário (usar emojis)",
           "schedule_hide_cancelled_no_highlight": "Ocultar cancelamentos quando destaque desativado",
-          "include_messages": "Include unread messages"
+          "include_messages": "Include unread messages",
+          "excluded_subjects": "Excluir disciplinas do horário (abreviaturas separadas por vírgulas)"
+        },
+        "data_description": {
+          "excluded_subjects": "As aulas destas disciplinas (abreviatura ou nome, p. ex. \"Ku, Mu\") são omitidas de todos os sensores de horário, calendários e get_schedule. Deixe vazio para mostrar todas."
         }
       }
     }
@@ -96,12 +101,155 @@
     "clear_debug": {
       "name": "Limpar arquivos de depuração",
       "description": "Exclui arquivos de depuração salvos pela integração no host."
+    },
+    "get_schedule": {
+      "name": "Obter horário",
+      "description": "Devolve o plano semanal estruturado (aulas por dia, tempos, alterações) que a integração já tem, p. ex. para a Stundenplan Card. Não contacta o Schulmanager.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Entrada de configuração",
+          "description": "Apenas alunos desta entrada do Schulmanager."
+        },
+        "student_id": {
+          "name": "ID do aluno",
+          "description": "Apenas este aluno."
+        }
+      }
     }
   },
   "issues": {
     "school_login_failed": {
       "title": "Login failed at {school}",
       "description": "{school} rejected the saved password. The other schools of this account keep working.\n\nEach school can have its own password. Set the same password for all schools of the account in Schulmanager, then open the integration and choose **Reconfigure**."
+    },
+    "school_untrusted_network": {
+      "title": "{school} bloqueia o início de sessão a partir desta rede",
+      "description": "{school} só aceita inícios de sessão no Schulmanager a partir de redes de confiança, e a rede deste Home Assistant não é uma delas. É uma definição da escola, não uma palavra-passe errada.\n\nA integração continua a tentar com calma. Peça à escola para permitir o acesso a partir da sua rede, ou execute o Home Assistant a partir de uma rede aceite pela escola."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "school_start": {
+        "name": "Início das aulas"
+      },
+      "school_end": {
+        "name": "Fim das aulas"
+      },
+      "lesson_current": {
+        "name": "Aula atual"
+      },
+      "lesson_next": {
+        "name": "Próxima aula"
+      },
+      "lessons_today": {
+        "name": "Aulas hoje"
+      },
+      "lessons_changes_today": {
+        "name": "Alterações hoje"
+      },
+      "lessons_tomorrow": {
+        "name": "Aulas amanhã"
+      },
+      "lessons_next_school_day": {
+        "name": "Aulas no próximo dia letivo"
+      },
+      "lessons_this_week": {
+        "name": "Aulas esta semana"
+      },
+      "lessons_next_week": {
+        "name": "Aulas na próxima semana"
+      },
+      "changes_detected": {
+        "name": "Alterações detetadas"
+      },
+      "homework_due_today": {
+        "name": "Trabalhos de casa para hoje"
+      },
+      "homework_due_tomorrow": {
+        "name": "Trabalhos de casa para amanhã"
+      },
+      "homework_overdue": {
+        "name": "Trabalhos de casa em atraso"
+      },
+      "homework_upcoming": {
+        "name": "Próximos trabalhos de casa"
+      },
+      "homework_overview": {
+        "name": "Resumo dos trabalhos de casa"
+      },
+      "exams_today": {
+        "name": "Testes hoje"
+      },
+      "exams_this_week": {
+        "name": "Testes esta semana"
+      },
+      "exams_next_week": {
+        "name": "Testes na próxima semana"
+      },
+      "exams_upcoming": {
+        "name": "Próximos testes"
+      },
+      "grades_average_subject": {
+        "name": "Média de notas {subject}"
+      },
+      "grades_overall_average": {
+        "name": "Média geral de notas"
+      },
+      "grades_overview": {
+        "name": "Resumo das notas"
+      },
+      "unread_letters": {
+        "name": "Cartas não lidas"
+      },
+      "unread_messages": {
+        "name": "Mensagens não lidas"
+      },
+      "unread_letters_school": {
+        "name": "Cartas não lidas {school}"
+      },
+      "unread_messages_school": {
+        "name": "Mensagens não lidas {school}"
+      }
+    },
+    "calendar": {
+      "schedule": {
+        "name": "Aulas"
+      },
+      "homework": {
+        "name": "Trabalhos de casa"
+      },
+      "exams": {
+        "name": "Testes"
+      },
+      "school_calendar": {
+        "name": "Calendário escolar"
+      }
+    },
+    "todo": {
+      "homework_list": {
+        "name": "Lista de trabalhos de casa"
+      }
+    },
+    "binary_sensor": {
+      "school_today": {
+        "name": "Escola hoje"
+      },
+      "holiday": {
+        "name": "Férias"
+      },
+      "schedule_changed": {
+        "name": "Horário alterado"
+      }
+    },
+    "button": {
+      "refresh": {
+        "name": "Atualizar"
+      }
+    }
+  },
+  "exceptions": {
+    "config_entry_not_loaded": {
+      "message": "A entrada do Schulmanager {entry_id} não está carregada."
     }
   }
 }

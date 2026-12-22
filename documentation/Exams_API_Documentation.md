@@ -579,5 +579,5 @@ async def async_get_events(self, hass, start_date, end_date):
 - [API Analysis](API_Analysis.md) - Complete API documentation
 - [Sensors Documentation](Sensors_Documentation.md) - Sensor details
 - [Integration Architecture](Integration_Architecture.md) - Architecture overview
-- [Calendar Integration](Calendar_Integration.md) - Calendar integration
+- [School calendar](School_Calendar.md) - Calendar integration
 - [Troubleshooting Guide](Troubleshooting_Guide.md) - Problem solutions

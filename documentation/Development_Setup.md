@@ -500,4 +500,4 @@ repos:
 - [API Implementation](API_Implementation.md) - API details
 - [Integration Architecture](Integration_Architecture.md) - Architecture
 - [Troubleshooting Guide](Troubleshooting_Guide.md) - Problem solutions
-- [Test Scripts Guide](Test_Scripts_Guide.md) - Test documentation
+- [Multi-school debug script](Multi_School_Debug_Script_Guide.md) - Test script documentation

@@ -52,7 +52,8 @@
       "unknown": "Oväntat fel inträffade",
       "timeout": "Connection timeout - please try again",
       "invalid_response": "Received invalid response from server",
-      "invalid_code": "The code was not accepted"
+      "invalid_code": "The code was not accepted",
+      "untrusted_network": "Skolan tillåter bara inloggning från betrodda nätverk; detta nätverk är blockerat"
     },
     "abort": {
       "already_configured": "Kontot är redan konfigurerat",
@@ -79,7 +80,11 @@
           "include_grades": "Inkludera betyg (experimentell)",
           "schedule_highlight": "Markera schemaändringar (använd emojis)",
           "schedule_hide_cancelled_no_highlight": "Dölj inställda lektioner när markering är av",
-          "include_messages": "Include unread messages"
+          "include_messages": "Include unread messages",
+          "excluded_subjects": "Uteslut ämnen från schemat (kommaseparerade förkortningar)"
+        },
+        "data_description": {
+          "excluded_subjects": "Lektioner i dessa ämnen (förkortning eller namn, t.ex. \"Ku, Mu\") utesluts från alla schemasensorer, kalendrar och get_schedule. Lämna tomt för att visa alla."
         }
       }
     }
@@ -96,12 +101,155 @@
     "clear_debug": {
       "name": "Radera felsökningsfiler",
       "description": "Tar bort felsökningsdumpar sparade av integrationen på värden."
+    },
+    "get_schedule": {
+      "name": "Hämta schema",
+      "description": "Returnerar den strukturerade veckoplanen (lektioner per dag, perioder, ändringar) som integrationen redan har, t.ex. för Stundenplan Card. Kontaktar inte Schulmanager.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Konfigurationspost",
+          "description": "Endast elever i denna Schulmanager-post."
+        },
+        "student_id": {
+          "name": "Elev-ID",
+          "description": "Endast denna elev."
+        }
+      }
     }
   },
   "issues": {
     "school_login_failed": {
       "title": "Login failed at {school}",
       "description": "{school} rejected the saved password. The other schools of this account keep working.\n\nEach school can have its own password. Set the same password for all schools of the account in Schulmanager, then open the integration and choose **Reconfigure**."
+    },
+    "school_untrusted_network": {
+      "title": "{school} blockerar inloggning från detta nätverk",
+      "description": "{school} accepterar bara Schulmanager-inloggningar från betrodda nätverk, och nätverket för denna Home Assistant är inte ett av dem. Det är en inställning hos skolan, inte ett felaktigt lösenord.\n\nIntegrationen försöker igen i lugn takt. Be skolan att tillåta inloggning från ditt nätverk, eller kör Home Assistant från ett nätverk som skolan accepterar."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "school_start": {
+        "name": "Skolstart"
+      },
+      "school_end": {
+        "name": "Skolslut"
+      },
+      "lesson_current": {
+        "name": "Aktuell lektion"
+      },
+      "lesson_next": {
+        "name": "Nästa lektion"
+      },
+      "lessons_today": {
+        "name": "Lektioner idag"
+      },
+      "lessons_changes_today": {
+        "name": "Ändringar idag"
+      },
+      "lessons_tomorrow": {
+        "name": "Lektioner imorgon"
+      },
+      "lessons_next_school_day": {
+        "name": "Lektioner nästa skoldag"
+      },
+      "lessons_this_week": {
+        "name": "Lektioner denna vecka"
+      },
+      "lessons_next_week": {
+        "name": "Lektioner nästa vecka"
+      },
+      "changes_detected": {
+        "name": "Ändringar upptäckta"
+      },
+      "homework_due_today": {
+        "name": "Läxor till idag"
+      },
+      "homework_due_tomorrow": {
+        "name": "Läxor till imorgon"
+      },
+      "homework_overdue": {
+        "name": "Försenade läxor"
+      },
+      "homework_upcoming": {
+        "name": "Kommande läxor"
+      },
+      "homework_overview": {
+        "name": "Läxöversikt"
+      },
+      "exams_today": {
+        "name": "Prov idag"
+      },
+      "exams_this_week": {
+        "name": "Prov denna vecka"
+      },
+      "exams_next_week": {
+        "name": "Prov nästa vecka"
+      },
+      "exams_upcoming": {
+        "name": "Kommande prov"
+      },
+      "grades_average_subject": {
+        "name": "Betygsgenomsnitt {subject}"
+      },
+      "grades_overall_average": {
+        "name": "Totalt betygsgenomsnitt"
+      },
+      "grades_overview": {
+        "name": "Betygsöversikt"
+      },
+      "unread_letters": {
+        "name": "Olästa brev"
+      },
+      "unread_messages": {
+        "name": "Olästa meddelanden"
+      },
+      "unread_letters_school": {
+        "name": "Olästa brev {school}"
+      },
+      "unread_messages_school": {
+        "name": "Olästa meddelanden {school}"
+      }
+    },
+    "calendar": {
+      "schedule": {
+        "name": "Lektioner"
+      },
+      "homework": {
+        "name": "Läxor"
+      },
+      "exams": {
+        "name": "Prov"
+      },
+      "school_calendar": {
+        "name": "Skolkalender"
+      }
+    },
+    "todo": {
+      "homework_list": {
+        "name": "Läxlista"
+      }
+    },
+    "binary_sensor": {
+      "school_today": {
+        "name": "Skola idag"
+      },
+      "holiday": {
+        "name": "Lov"
+      },
+      "schedule_changed": {
+        "name": "Schema ändrat"
+      }
+    },
+    "button": {
+      "refresh": {
+        "name": "Uppdatera"
+      }
+    }
+  },
+  "exceptions": {
+    "config_entry_not_loaded": {
+      "message": "Schulmanager-posten {entry_id} är inte inläst."
     }
   }
 }
