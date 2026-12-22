@@ -313,6 +313,7 @@ class OverviewTests(module_tests.CoordinatorGateTests):
 
         school = self.school(active=("classbook",),
                              module_settings=module_tests.settings_map(homework=True))
+        school.overrides[module_tests.GRADING_INFO] = 403  # unlisted grades: not_active once refused
         coordinator = self.coordinator({1: school}, include_homework=False)
         await self.refresh(coordinator, self.T1)
         sensor = self.sensor.GradesOverviewSensor(

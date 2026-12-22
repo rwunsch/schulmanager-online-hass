@@ -136,6 +136,8 @@ class SchoolCalendarData:
             ) as response:
                 if response.status != 200:
                     raise CalendarUnavailable(f"HTTP {response.status}")
+                if (renew := getattr(api, "adopt_renewed_token", None)) is not None:
+                    renew(response)
                 try:
                     body = await response.json()
                 except ValueError:

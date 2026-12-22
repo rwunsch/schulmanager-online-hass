@@ -559,7 +559,7 @@ async def _register_custom_cards(hass: HomeAssistant) -> None:
         
         # Copy file content asynchronously
         def copy_card():
-            with open(card_file, 'r', encoding='utf-8') as src:
+            with open(card_file, encoding='utf-8') as src:
                 content = src.read()
             with open(target_file, 'w', encoding='utf-8') as dst:
                 dst.write(content)
@@ -590,7 +590,7 @@ async def _register_custom_cards(hass: HomeAssistant) -> None:
         
         # Check if card content is valid JavaScript
         def check_js_content():
-            with open(target_file, 'r', encoding='utf-8') as f:
+            with open(target_file, encoding='utf-8') as f:
                 content = f.read()
             has_custom_element = 'customElements.define' in content
             has_class_def = 'class SchulmanagerScheduleCard' in content
@@ -612,7 +612,7 @@ async def _async_register_services(hass: HomeAssistant) -> None:
         return
 
     async def _svc_clear_cache(call):
-        for entry_id, data in hass.data.get(DOMAIN, {}).items():
+        for data in hass.data.get(DOMAIN, {}).values():
             api_instances = data.get("api_instances", {})
 
             for school_api in api_instances.values():
@@ -624,7 +624,7 @@ async def _async_register_services(hass: HomeAssistant) -> None:
 
     async def _svc_refresh(call):
         # At most once per 5 minutes per entry (shared with the Refresh button)
-        for entry_id, data in hass.data.get(DOMAIN, {}).items():
+        for data in hass.data.get(DOMAIN, {}).values():
             if coord := data.get("coordinator"):
                 await async_manual_refresh(coord)
 

@@ -1,5 +1,22 @@
 # Changelog
 
+## 2.0.0-beta.3
+
+### Added
+
+- **Diagnostics per school** (without IDs or names): the school's active module names, what its release settings say (homework flag, grade stage and delay), counts of source status and `availability` per source over its students, where the `bundleVersion` came from, and the number of logins and token renewals since start.
+- **Token renewal without a password login.** When an `/api/calls` answer carries a new session token in the `x-new-bearer-token` header (as described by another Schulmanager integration), it replaces the current one; its expiry is read from the token (`exp`, unverified), otherwise one hour. The token is never logged. **Not verified against the live server:** if the header never comes, nothing changes.
+- Code checks in CI: a new `lint` job runs ruff (`E`, `F`, `W`, `I`, `B`, `UP`, line length 120) and a lenient mypy on `custom_components`. Configuration and the reasons for each ignored rule are in `pyproject.toml`.
+
+### Changed
+
+- **The `bundleVersion` is discovered once per Home Assistant start** and shared by all schools and entries, instead of once per school and hour. It is discovered again only after the server rejects it, and at most once an hour, because the public entry page is rate limited. The fallbacks are unchanged (last version the server accepted, previous detection, built-in value); a failed discovery is retried only after a rejection.
+- **Grades are no longer skipped only because the school's active-module list does not name them**, the same rule as for homework: they are requested anyway and become `not_active` only when the request is refused, and are then skipped for six hours. Grades a school releases to nobody (stage `none`) are still not requested.
+
+### Fixed
+
+- A duplicate `except` branch, an unused variable and unused imports; `get_schedule` and `get_exams` had invalid date annotations.
+
 ## 2.0.0-beta.2
 
 ### Breaking changes

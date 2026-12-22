@@ -65,7 +65,7 @@ Every sensor has a `source_status` attribute with one entry per source. For home
 | --- | --- |
 | `available` | Module active, data delivered |
 | `empty` | Module active, successful answer without entries |
-| `not_active` | The school's active modules do not list it; no request is sent |
+| `not_active` | The school's active modules do not list it **and** a request was refused; it is then not asked again for six hours. The list alone never stops a request |
 | `not_released` | Grades only: the school releases no grades at all (stage `none`); no request is sent |
 | `access_denied` | The request was refused (401/403) |
 | `api_error` | Technical failure (timeout, server error, invalid answer); the last valid data is kept |

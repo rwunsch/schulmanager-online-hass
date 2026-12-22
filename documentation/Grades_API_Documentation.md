@@ -118,7 +118,7 @@ The two answers are read once per school and hour (a released setting is picked 
 |---|---|---|
 | `available` | Active, answer with grades | yes |
 | `empty` | Active, valid answer without grades | yes |
-| `not_active` | The school's active modules do not list `grades` | no |
+| `not_active` | The school's active modules do not list `grades` and the request was refused (like homework) | not for six hours after the refusal |
 | `not_released` | Stage `none` (both release settings explicitly false) | no |
 | `access_denied` | The request was refused (401/403) although nothing above says why | yes |
 | `api_error` | Timeout, `5xx`, invalid answer | yes |

@@ -175,7 +175,8 @@ class SchulmanagerOnlineCalendar(SchoolBoundEntityMixin, CoordinatorEntity, Cale
             _LOGGER.error("Error getting next event (%s)", type(e).__name__)
             return None
 
-    @property
+    # CalendarEntity.state is final in Home Assistant; this override predates the check.
+    @property  # type: ignore[misc]
     def state(self) -> str:
         """Return the state of the calendar."""
         try:

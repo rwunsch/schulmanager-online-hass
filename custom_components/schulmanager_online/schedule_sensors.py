@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import re
-from datetime import datetime
 from typing import Any, Dict, List, Optional
 
 from .free_hours_utils import (
@@ -15,7 +14,6 @@ from .free_hours_utils import (
     format_lesson_summary,
 )
 from .const import (
-    ATTR_CLASS_NAME,
     ATTR_COMMENT,
     ATTR_END_TIME,
     ATTR_IS_SUBSTITUTION,
