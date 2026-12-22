@@ -51,8 +51,9 @@ async def test_no_meeting_entities_when_the_school_lacks_the_modules(hass, serve
     entry = await add(hass)
     assert entity_id(hass, "calendar", "schulmanager_parent_teacher_meetings_101") is None
     assert entity_id(hass, "sensor", "schulmanager_next_parent_teacher_meeting_101") is None
-    # Not requested at all: the known module list does not name them.
-    assert not [s for s in server.seen if s[0] in ("meetings", "parenttalks", "conferences", "learning")]
+    # Not in the known module list: asked once per school as a probe, which delivered nothing.
+    probed = [s[0] for s in server.seen if s[0] in ("meetings", "parenttalks", "conferences", "learning")]
+    assert sorted(probed) == ["conferences", "conferences", "meetings", "meetings", "parenttalks", "parenttalks"]
     assert meetings(hass, entry).source_states(1) == {
         "meetings": "not_active", "parenttalks": "not_active", "conferences": "not_active"}
 

@@ -34,8 +34,10 @@ LOCATION_KEYS = ("room", "location", "place")
 class Appointment:
     """One meeting, parent talk or conference.
 
-    ``student_id`` is None for an item that names no student: it is shown for every
-    student of the school. All-day items use dates with an exclusive end.
+    ``student_id`` is None for an item that names no student. Only a conference
+    without a student is shown for every student of the school; a meeting or a
+    parent talk without one belongs to nobody known and is not shown. All-day items
+    use dates with an exclusive end.
     """
 
     uid: str
@@ -59,7 +61,9 @@ class Appointment:
         return first < end and last > start
 
     def for_student(self, student_id: Any) -> bool:
-        return self.student_id is None or str(self.student_id) == str(student_id)
+        if self.student_id is None:
+            return self.kind == KIND_CONFERENCE
+        return str(self.student_id) == str(student_id)
 
 
 def _text(value: Any) -> str | None:
@@ -99,10 +103,12 @@ def _student_ref(item: dict) -> Any:
     return value
 
 
-def _parse_moment(value: Any) -> datetime | date | time | None:
+def _parse_moment(value: Any, zone: tzinfo = UTC) -> datetime | date | time | None:
     """A full timestamp (aware), a date, or a time of day; anything else is None.
 
-    Timestamps without an offset are taken as UTC, like the API's ``Z`` values.
+    Timestamps without an offset are local time in ``zone`` (Home Assistant's time
+    zone), as the schedule and exam times are read. Unverified for these modules:
+    the live answers seen so far carried a ``Z``.
     """
     if not isinstance(value, str) or not value.strip():
         return None
@@ -121,12 +127,12 @@ def _parse_moment(value: Any) -> datetime | date | time | None:
         parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
     except ValueError:
         return None
-    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=zone)
 
 
 def _day(value: Any, zone: tzinfo) -> date | None:
     """The calendar day of a date field: a date, or a timestamp (00:00 UTC is that UTC date)."""
-    moment = _parse_moment(value)
+    moment = _parse_moment(value, zone)
     if isinstance(moment, datetime):
         utc = moment.astimezone(UTC)
         return utc.date() if utc.time() == time(0) else moment.astimezone(zone).date()
@@ -134,7 +140,7 @@ def _day(value: Any, zone: tzinfo) -> date | None:
 
 
 def _point(value: Any, day: date | None, zone: tzinfo) -> datetime | None:
-    moment = _parse_moment(value)
+    moment = _parse_moment(value, zone)
     if isinstance(moment, datetime):
         return moment
     if isinstance(moment, time) and day is not None:
@@ -163,7 +169,7 @@ def item_times(
         # A date-only "start" is a day, too.
         day = day or next(
             (d for src in sources for k in START_KEYS
-             if isinstance(d := _parse_moment(src.get(k)), date) and not isinstance(d, datetime)),
+             if isinstance(d := _parse_moment(src.get(k), zone), date) and not isinstance(d, datetime)),
             None,
         )
         if day is None:
@@ -228,8 +234,8 @@ def parse_conferences(data: Any, zone: tzinfo) -> list[Appointment] | None:
     return out
 
 
-def _instant(value: Any) -> datetime | None:
-    moment = _parse_moment(value)
+def _instant(value: Any, zone: tzinfo) -> datetime | None:
+    moment = _parse_moment(value, zone)
     return moment if isinstance(moment, datetime) else None
 
 
@@ -249,7 +255,7 @@ def parse_rounds(
     for round_index, rnd in enumerate(data):
         if not isinstance(rnd, dict):
             continue
-        opens, closes = _instant(rnd.get("inscriptionStart")), _instant(rnd.get("inscriptionEnd"))
+        opens, closes = _instant(rnd.get("inscriptionStart"), zone), _instant(rnd.get("inscriptionEnd"), zone)
         if opens is not None and opens > now:
             continue
         label = _text(rnd.get("label"))

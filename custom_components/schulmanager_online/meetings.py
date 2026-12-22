@@ -10,9 +10,12 @@ Per school, at most every REFRESH_INTERVAL and with the school's current session
   ``learning/get-learning-courses`` and ``learning/get-new-learning-units-by-course``.
   Nothing that opens a learning unit is ever requested, so nothing is marked as seen.
 
-A module missing from the school's known module list is not requested. A refused
-part (HTTP or nested 401/403) is not asked again for REFUSAL_WINDOW; any other
-failure or an odd answer keeps the previous data of that part for up to
+A module missing from the school's known module list gets no entities and is asked
+at most once per UNLISTED_PROBE_INTERVAL (see the coordinator); when that probe
+delivers entries, the entry is reloaded once so the entities are created. A refused
+part (HTTP 403, or 401/403 inside the answer) is not asked again for REFUSAL_WINDOW.
+An HTTP 401 means the session ended: the parts are asked again at the next interval.
+Any other failure or an odd answer keeps the previous data of that part for up to
 MAX_DATA_AGE. Nothing here can break the 15-minute refresh. See
 documentation/Meetings.md for what is verified and what is not.
 """
@@ -112,6 +115,8 @@ class MeetingsData:
         # school -> part -> state (see OK, REFUSED, ...)
         self.sources: dict[Any, dict[str, str]] = {}
         self._refused: dict[tuple, datetime] = {}
+        # (school, part) of modules the module list lacks, asked in the current request.
+        self._probing: set[tuple] = set()
         self._fetched: dict[Any, datetime] = {}
         self._listeners: list[CALLBACK_TYPE] = []
         self._lock = asyncio.Lock()
@@ -176,8 +181,13 @@ class MeetingsData:
         return bool(old)
 
     def _skip(self, school: Any, part: str, module: str, now: datetime) -> str | None:
+        self._probing.discard((school, part))
         if self._inactive(school, module):
-            return NOT_ACTIVE
+            due = getattr(self.coordinator, "unlisted_probe_due", None)
+            if due is None or due(school, module) is not True:
+                return NOT_ACTIVE
+            self._probing.add((school, part))
+            return None
         refused = self._refused.get((school, part))
         if refused is not None and now - refused < REFUSAL_WINDOW:
             return REFUSED
@@ -234,6 +244,9 @@ class MeetingsData:
             refused = failure_reason(err) == "access_denied" and failure_api_status(err) in (401, 403, None)
             _LOGGER.debug("Meetings request failed (%s)", failure_reason(err))
             for part in {p if not p.startswith("learning") else LEARNING_MODULE for p, _ in slots}:
+                if (school, part) in self._probing:
+                    sources[part] = NOT_ACTIVE  # unlisted and not answered: stays without entities
+                    continue
                 sources[part] = REFUSED if refused else ERROR
                 if refused:
                     self._refused[(school, part)] = now
@@ -259,7 +272,11 @@ class MeetingsData:
                 else:
                     entry[part] = data
                 continue
+            probing = (school, part) in self._probing
             if status in (401, 403):
+                if probing:
+                    sources[part] = NOT_ACTIVE
+                    continue
                 sources[part] = REFUSED
                 self._refused[(school, part)] = now
                 changed |= parts.pop(part, None) is not None
@@ -272,6 +289,13 @@ class MeetingsData:
                     parsed = parse_conferences(data, zone)
                 else:
                     parsed = parse_rounds(data, zone, local_now)
+            if probing:
+                if not _has_entries(parsed):
+                    sources[part] = NOT_ACTIVE  # unlisted, nothing delivered: no entities
+                    continue
+                confirm = getattr(self.coordinator, "confirm_unlisted_module", None)
+                if confirm is not None:
+                    confirm(school, MEETING_PARTS[part])
             if parsed is None:
                 sources[part] = ERROR  # failed or odd answer: the previous data stays
                 continue
@@ -286,6 +310,17 @@ class MeetingsData:
     def _store_learning(self, school: Any, learning: dict, state: str | None, now: datetime) -> bool:
         parts = self.schools.setdefault(school, {})
         sources = self.sources.setdefault(school, {})
+        if (school, LEARNING_MODULE) in self._probing:
+            found = any(
+                parse_new_units(answers.get("learning_units"), parse_courses(answers.get("learning_courses")))
+                for answers in learning.values()
+            )
+            if state == REFUSED or not found:
+                sources[LEARNING_MODULE] = NOT_ACTIVE
+                return False
+            confirm = getattr(self.coordinator, "confirm_unlisted_module", None)
+            if confirm is not None:
+                confirm(school, LEARNING_MODULE)
         if state == REFUSED:
             sources[LEARNING_MODULE] = REFUSED
             self._refused[(school, LEARNING_MODULE)] = now
@@ -340,6 +375,13 @@ class MeetingsData:
     def new_units(self, institution_id: Any, student_id: Any) -> list[dict[str, Any]] | None:
         data = self._part(institution_id, LEARNING_MODULE)
         return None if data is None else data.get(str(student_id))
+
+
+def _has_entries(parsed: Any) -> bool:
+    """A parsed part with at least one appointment or an open booking round."""
+    if isinstance(parsed, tuple):
+        return bool(parsed[0]) or parsed[1] is not None
+    return bool(parsed)
 
 
 def get_meetings(hass: HomeAssistant, entry: Any) -> MeetingsData:

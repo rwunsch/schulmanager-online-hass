@@ -47,6 +47,15 @@ MODULE_STATUS_RETRY = timedelta(minutes=5)
 # asked again after this.
 LIST_UNCONFIRMED_MODULES = frozenset({"homework", "grades"})
 UNLISTED_REFUSAL_WINDOW = timedelta(hours=6)
+# Optional modules (sick notes, meetings, school calendar, ...) the module list does not
+# name: no entities, but one request at most this often. When it delivers entries, the
+# entry is reloaded once per module and Home Assistant run so the entities appear.
+UNLISTED_PROBE_INTERVAL = timedelta(hours=24)
+# hass.data key: {"probes": {(entry, school, module): last probe}, "confirmed": {(entry, school, module)}}
+_UNLISTED_MODULES = "schulmanager_online_unlisted_modules"
+# A school that failed at setup is probed with a full login; the gap doubles up to the maximum.
+PENDING_PROBE_FIRST_GAP = timedelta(minutes=15)
+PENDING_PROBE_MAX_GAP = timedelta(hours=6)
 # Fields of a student's data that depend on the current time, not only on the server's answer.
 TIME_DERIVED_FIELDS = (
     "current_lesson", "next_lesson", "today_lessons", "today_changes",
@@ -108,6 +117,8 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
         self.login_problems: Dict[Any, str] = {}
         self.report_login_problems: Optional[Callable[[Dict[Any, str]], None]] = None
         self.resume_school: Optional[Callable[[Any], Awaitable[bool]]] = None
+        # Per pending school: (earliest next probe, current gap); see PENDING_PROBE_*.
+        self._pending_backoff: Dict[Any, tuple] = {}
         self._last_class_hours: Dict[Any, Any] = {}
         self._last_letters: Dict[Any, List[Dict[str, Any]]] = {}
         self._account_sources: Dict[str, Dict[Any, Dict[str, Any]]] = {}
@@ -643,9 +654,51 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
         return self._is_blocked(self._module_source(key, module, data))
 
     def school_module_inactive(self, institution_id: Any, module: str) -> bool:
-        """True only when the school's module list is known and does not name the module."""
+        """True only when the school's module list is known and does not name the module.
+
+        A module that delivered entries although the list lacks it counts as active.
+        """
         modules = (self._module_info.get(institution_id) or {}).get("active_modules")
-        return modules is not None and module not in modules
+        if modules is None or module in modules:
+            return False
+        return self._unlisted_key(institution_id, module) not in self._unlisted_store()["confirmed"]
+
+    def _unlisted_store(self) -> Dict[str, Any]:
+        """Kept in hass.data, so a reload neither repeats a probe nor a reload."""
+        data = getattr(self.hass, "data", None)
+        if not isinstance(data, dict):  # no Home Assistant data: this coordinator only
+            data = self.__dict__.setdefault("_unlisted_local", {})
+        return data.setdefault(_UNLISTED_MODULES, {"probes": {}, "confirmed": set()})
+
+    def _unlisted_key(self, school: Any, module: str) -> tuple:
+        return (self.config_entry.entry_id if self.config_entry else None, school, module)
+
+    def unlisted_probe_due(self, school: Any, module: str) -> bool:
+        """For a module the list lacks: True at most once per UNLISTED_PROBE_INTERVAL.
+
+        A True answer counts as the probe; the caller sends the request.
+        """
+        probes = self._unlisted_store()["probes"]
+        key = self._unlisted_key(school, module)
+        now = _now_local()
+        last = probes.get(key)
+        if last is not None and now - last < UNLISTED_PROBE_INTERVAL:
+            return False
+        probes[key] = now
+        return True
+
+    def confirm_unlisted_module(self, school: Any, module: str) -> None:
+        """A probe of an unlisted module delivered entries: reload once so entities exist."""
+        confirmed = self._unlisted_store()["confirmed"]
+        key = self._unlisted_key(school, module)
+        if key in confirmed or self.config_entry is None:
+            return
+        confirmed.add(key)
+        if self._reload_scheduled:
+            return  # one reload covers every module confirmed meanwhile
+        self._reload_scheduled = True
+        _LOGGER.info("A school module missing from the module list delivered data; reloading once")
+        self.hass.config_entries.async_schedule_reload(self.config_entry.entry_id)
 
     def _reload_if_blocking_changed(self, data: Dict[str, Any]) -> None:
         """Reload the entry once when a module the entities were built for changed.
@@ -732,9 +785,16 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
             or self.config_entry is None
         ):
             return
+        now = _now_local()
         for school_id in sorted(self.pending_school_ids):
+            due, gap = self._pending_backoff.get(school_id, (None, None))
+            if due is not None and now < due:
+                continue
+            gap = PENDING_PROBE_FIRST_GAP if gap is None else min(gap * 2, PENDING_PROBE_MAX_GAP)
+            self._pending_backoff[school_id] = (now + gap, gap)
             try:
                 if await self.resume_school(school_id):
+                    self._pending_backoff.pop(school_id, None)
                     _LOGGER.info("A school that was unavailable at setup is reachable again; reloading")
                     self.hass.config_entries.async_schedule_reload(self.config_entry.entry_id)
                     return

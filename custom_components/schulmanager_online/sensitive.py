@@ -5,8 +5,13 @@ All three are off by default and each has its own option. Rules shared by all of
 * Reads are optional. They never log in (no ``relogin``, no session renewal) and are
   not sent without a valid session; the refresh's own schedule request keeps the
   session alive.
-* A refused read (401/403) marks the source of that school skipped for
-  ``REFUSAL_WINDOW``; nothing is asked during that time.
+* A refused read (HTTP 403, or 401/403 inside the answer) marks the source of that
+  school skipped for ``REFUSAL_WINDOW``; nothing is asked during that time. An HTTP
+  401 means the session ended: the source is asked again at its next interval and
+  keeps its data.
+* A module the school's module list does not name gets no entities and is asked at
+  most once per ``UNLISTED_PROBE_INTERVAL`` (see the coordinator). When that probe
+  delivers entries, the entry is reloaded once so the entities are created.
 * A source is read at most once per ``FETCH_INTERVAL`` per school. A failure keeps the
   last valid content of every student.
 * Odd answers never break the refresh: every parser accepts anything and drops what it
@@ -404,11 +409,10 @@ class SensitiveModules:
             return self._status.get(key, module_status.UNKNOWN)
 
         info = await self._module_info(school, api)
-        active = info.get("active_modules") if isinstance(info, dict) else None
-        if active is not None and SOURCE_MODULES[source] not in active:
-            self._cache[key] = {"fetched": now, "data": {student_key(s): self._empty(source) for s in students}}
-            self._status[key] = module_status.NOT_ACTIVE
-            return module_status.NOT_ACTIVE
+        module = SOURCE_MODULES[source]
+        probing = self._unlisted(school, module, info)
+        if probing and not self._probe_due(school, module):
+            return self._not_active(key, now, students, source)
 
         try:
             fetched = await getattr(self, f"_fetch_{source}")(school, api, students)
@@ -416,6 +420,8 @@ class SensitiveModules:
             reason = failure_reason(err)
             _LOGGER.debug("Optional source %s not read (%s)", source, reason)
             self._last_outage = is_temporary_connection_error(err) or reason in ("timeout", "cannot_connect")
+            if probing and reason != "no_session":
+                return self._not_active(key, now, students, source)
             if reason == "access_denied":
                 self._refused[key] = now
                 status = module_status.ACCESS_DENIED
@@ -426,15 +432,38 @@ class SensitiveModules:
             self._status[key] = status
             return status
 
+        entries = sum(self._count(source, payload) for payload in fetched.values())
+        if probing:
+            if not entries:
+                return self._not_active(key, now, students, source)
+            confirm = getattr(self.coordinator, "confirm_unlisted_module", None)
+            if confirm is not None:
+                confirm(school, module)
         self._refused.pop(key, None)
         previous = (cached or {}).get("data", {})
         merged = {**previous, **fetched}
         self._cache[key] = {"fetched": now, "data": merged}
         self._fresh.add(key)
-        entries = sum(self._count(source, payload) for payload in fetched.values())
         status = module_status.AVAILABLE if entries else module_status.EMPTY
         self._status[key] = status
         return status
+
+    def _not_active(self, key: Tuple[str, Any], now: datetime, students: List[Dict[str, Any]], source: str) -> str:
+        self._cache[key] = {"fetched": now, "data": {student_key(s): self._empty(source) for s in students}}
+        self._status[key] = module_status.NOT_ACTIVE
+        return module_status.NOT_ACTIVE
+
+    def _unlisted(self, school: Any, module: str, info: Any) -> bool:
+        """True when the school's module list is known and does not name the module."""
+        inactive = getattr(self.coordinator, "school_module_inactive", None)
+        if inactive is not None:
+            return inactive(school, module) is True
+        active = info.get("active_modules") if isinstance(info, dict) else None
+        return active is not None and module not in active
+
+    def _probe_due(self, school: Any, module: str) -> bool:
+        due = getattr(self.coordinator, "unlisted_probe_due", None)
+        return due is not None and due(school, module) is True
 
     async def _module_info(self, school: Any, api: Any) -> Dict[str, Any]:
         reader = getattr(self.coordinator, "_module_info_for", None)
@@ -584,14 +613,15 @@ class SensitiveModules:
             entries = payloads[key].get("entries") or []
             seeded = key in self._seeded_classbook
             self._seeded_classbook.add(key)
-            name = f"{student.get('firstname', '')} {student.get('lastname', '')}".strip()
             for entry, entry_key in zip(entries, classbook_keys(key, entries)):
                 if entry_key in self._seen_classbook:
                     continue
                 self._seen_classbook.add(entry_key)
                 if seeded:
+                    # Events land in the recorder's events table: no names, no entry text.
+                    # The text and the teacher are on the Class Book calendar.
                     self.coordinator.hass.bus.async_fire(EVENT_CLASSBOOK_NEW, {
                         "student_id": key,
-                        "student_name": name,
-                        **{f: entry.get(f) for f in ("date", "type", "subject", "teacher", "text")},
+                        "entry_id": entry_key,
+                        **{f: entry.get(f) for f in ("date", "type", "subject")},
                     })

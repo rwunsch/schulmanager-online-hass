@@ -38,12 +38,17 @@ real answer**.
   request.
 - The request uses the school's **current session and never signs in** (like the
   school calendar). Without a valid session it is skipped until the next interval.
-- A module that the school's known module list does not name is **not requested**
-  and its entities are not created (unknown list: requested and created). The
-  meetings entities exist when at least one of `meetings`, `parenttalks`,
+- A module that the school's known module list does not name gets **no entities**
+  (unknown list: requested and created). It is still asked **at most once every
+  24 hours**, because the module names in the list are partly guessed (see above).
+  When that probe delivers at least one appointment (or an open booking round, or
+  new learning units), the entry is **reloaded once per module and Home Assistant
+  run** and the entities are created. A refused or empty probe stays `not_active`.
+  The meetings entities exist when at least one of `meetings`, `parenttalks`,
   `conferences` may be active.
-- A **refused** part (HTTP or nested 401/403) is not asked again for **six hours**
-  and its data is dropped. Any other failure (other status, timeout) or an answer
+- A **refused** part (HTTP 403, or 401/403 inside the answer) is not asked again
+  for **six hours** and its data is dropped. An HTTP 401 means the session ended:
+  the data stays and the parts are asked again at the next interval. Any other failure (other status, timeout) or an answer
   of the wrong type keeps the previous data of that part for up to two days.
   Nothing here can make the 15-minute refresh fail.
 - The `sources` attribute of the sensor shows each part's state: `ok`, `refused`,
@@ -59,10 +64,13 @@ Because the fields are mostly unknown, every field is optional:
   `timeSlot`, `meetingHour` or `hour` object. A date without any time becomes an
   all-day event. A missing end is start + `appointmentLength` of the round (parent
   talks), 15 minutes (meetings) or 60 minutes (conferences). Timestamps without an
-  offset are read as UTC.
+  offset are read in **Home Assistant's time zone**, like the schedule and exam
+  times. **Unverified:** the answers seen so far carried a `Z` (UTC) or were empty.
 - An item **without a usable date is skipped**; `cancelled: true` is left out.
-- **Student**: `studentId` or `student.id`. An item that names no student
-  (for example a general conference) is shown for **every student of the school**.
+- **Student**: `studentId` or `student.id`. Only a **conference** that names no
+  student is shown for **every student of the school**. A booked meeting or a
+  parent-talk appointment without a student is not shown at all: the parent-talk
+  round lists the appointments of other families, too.
 - **Summary**: the item's `label`/`name`/`title`/`subject`, else the teacher's name
   (meetings), the round's `label` (parent talks), or a fixed English fallback.
   Parent-talk appointments only carry a `teacherId`, so they show no teacher name.
