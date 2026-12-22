@@ -16,6 +16,7 @@ from .accounts import AccountLogin, async_update_school, login_issue_id
 from .api import SchulmanagerTwoFactorError, failure_reason
 from .schedule_filter import OPT_EXCLUDED_SUBJECTS
 from .sensitive import SOURCE_OPTIONS
+from .sso import SSO_TITLE, SsoFlowMixin, is_sso_entry
 from .const import (
     CONF_LOOKAHEAD_WEEKS, 
     DEFAULT_LOOKAHEAD_WEEKS, 
@@ -64,7 +65,7 @@ def _error_key(err: Exception) -> str:
     return "unknown" if reason == "unexpected_error" else "cannot_connect"
 
 
-class SchulmanagerOnlineConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
+class SchulmanagerOnlineConfigFlow(SsoFlowMixin, config_entries.ConfigFlow, domain=DOMAIN):
     """Handle a config flow for Schulmanager Online."""
 
     VERSION = 3
@@ -77,7 +78,13 @@ class SchulmanagerOnlineConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     async def async_step_user(
         self, user_input: Optional[Dict[str, Any]] = None
     ) -> FlowResult:
-        """Handle the initial step."""
+        """Choose e-mail and password or the school account (SSO, experimental)."""
+        return self.async_show_menu(step_id="user", menu_options=["credentials", "sso"])
+
+    async def async_step_credentials(
+        self, user_input: Optional[Dict[str, Any]] = None
+    ) -> FlowResult:
+        """Log in with e-mail and password."""
         errors: Dict[str, str] = {}
         if user_input is not None:
             await self.async_set_unique_id(user_input[CONF_EMAIL])
@@ -88,7 +95,7 @@ class SchulmanagerOnlineConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 return result
 
         return self.async_show_form(
-            step_id="user", data_schema=STEP_USER_DATA_SCHEMA, errors=errors
+            step_id="credentials", data_schema=STEP_USER_DATA_SCHEMA, errors=errors
         )
 
     async def async_step_reauth(self, entry_data: Mapping[str, Any]) -> FlowResult:
@@ -99,6 +106,8 @@ class SchulmanagerOnlineConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         self, user_input: Optional[Dict[str, Any]] = None
     ) -> FlowResult:
         """Handle the password of the existing account."""
+        if is_sso_entry(self._get_reauth_entry().data):
+            return await self.async_start_sso_reauth(self._get_reauth_entry())
         return await self._async_step_password(
             "reauth_confirm", self._get_reauth_entry(), user_input
         )
@@ -107,6 +116,8 @@ class SchulmanagerOnlineConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         self, user_input: Optional[Dict[str, Any]] = None
     ) -> FlowResult:
         """Let the user change the password or look for new schools at any time."""
+        if is_sso_entry(self._get_reconfigure_entry().data):
+            return await self.async_start_sso_reauth(self._get_reconfigure_entry())
         return await self._async_step_password(
             "reconfigure", self._get_reconfigure_entry(), user_input
         )
@@ -251,7 +262,7 @@ class SchulmanagerOnlineConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
         # Create the config entry
         return self.async_create_entry(
-            title=f"Schulmanager ({self._data[CONF_EMAIL]})",
+            title=SSO_TITLE if is_sso_entry(self._data) else f"Schulmanager ({self._data[CONF_EMAIL]})",
             data=self._data,
             options=user_input,
         )

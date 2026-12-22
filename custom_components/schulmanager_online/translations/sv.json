@@ -3,6 +3,14 @@
     "step": {
       "user": {
         "title": "Schulmanager Online Inställning",
+        "description": "Hur loggar du in på Schulmanager Online?",
+        "menu_options": {
+          "credentials": "E-post och lösenord",
+          "sso": "Skolkonto / enkel inloggning (experimentell)"
+        }
+      },
+      "credentials": {
+        "title": "Schulmanager Online Inställning",
         "description": "Ange dina Schulmanager Online-inloggningsuppgifter",
         "data": {
           "email": "E-post",
@@ -43,6 +51,26 @@
         "data": {
           "password": "Lösenord"
         }
+      },
+      "sso": {
+        "title": "Logga in med ditt skolkonto (experimentell)",
+        "description": "**Experimental: not yet tested with real single sign-on schools.** For schools that sign in with IServ, Office 365/Microsoft, ID-Broker, VIDIS or logoDIDACT instead of a Schulmanager password.\n\nEnter the name or town of your school to get its direct sign-in link (recommended). Leave the field empty to continue with the general page {start_url}.",
+        "data": {
+          "school": "Skolans namn eller ort (valfritt)"
+        }
+      },
+      "sso_school": {
+        "title": "Välj din skola",
+        "data": {
+          "school_id": "Skola"
+        }
+      },
+      "sso_url": {
+        "title": "Klistra in adressen efter inloggningen",
+        "description": "**Experimental.**\n\n1. Open in a browser:\n{links}\n2. Sign in with your school account.\n3. After the sign-in, copy the **full address** from the address bar. It contains `#userdevice=`.\n4. Paste it here.\n\nIf the address has no `#userdevice=` after signing in on the general page, go back and search for your school: its direct link asks Schulmanager for that address. Keep the address private, it grants access to your account. Home Assistant only stores the remembered device it contains.",
+        "data": {
+          "url": "Adress (URL)"
+        }
       }
     },
     "error": {
@@ -53,7 +81,9 @@
       "timeout": "Connection timeout - please try again",
       "invalid_response": "Received invalid response from server",
       "invalid_code": "The code was not accepted",
-      "untrusted_network": "Skolan tillåter bara inloggning från betrodda nätverk; detta nätverk är blockerat"
+      "untrusted_network": "Skolan tillåter bara inloggning från betrodda nätverk; detta nätverk är blockerat",
+      "invalid_sso_url": "Adressen innehåller inga inloggningsuppgifter (#userdevice=…). Kopiera hela adressen från adressfältet efter inloggningen.",
+      "no_schools_found": "Ingen skola hittades"
     },
     "abort": {
       "already_configured": "Kontot är redan konfigurerat",
@@ -64,7 +94,8 @@
       "no_students": "Inga studenter hittades för detta konto",
       "timeout": "Connection timeout - please try again",
       "invalid_response": "Received invalid response from server",
-      "unknown": "Oväntat fel inträffade"
+      "unknown": "Oväntat fel inträffade",
+      "sso_account_mismatch": "Den här inloggningen hör till ett annat Schulmanager-konto"
     }
   },
   "options": {

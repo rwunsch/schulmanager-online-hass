@@ -3,6 +3,14 @@
     "step": {
       "user": {
         "title": "Schulmanager Online Setup",
+        "description": "How do you sign in to Schulmanager Online?",
+        "menu_options": {
+          "credentials": "E-mail and password",
+          "sso": "School account / single sign-on (experimental)"
+        }
+      },
+      "credentials": {
+        "title": "Schulmanager Online Setup",
         "description": "Enter your Schulmanager Online credentials",
         "data": {
           "email": "Email",
@@ -41,6 +49,26 @@
         "data": {
           "password": "Password"
         }
+      },
+      "sso": {
+        "title": "Sign in with your school account (experimental)",
+        "description": "**Experimental: not yet tested with real single sign-on schools.** For schools that sign in with IServ, Office 365/Microsoft, ID-Broker, VIDIS or logoDIDACT instead of a Schulmanager password.\n\nEnter the name or town of your school to get its direct sign-in link (recommended). Leave the field empty to continue with the general page {start_url}.",
+        "data": {
+          "school": "School name or town (optional)"
+        }
+      },
+      "sso_school": {
+        "title": "Choose your school",
+        "data": {
+          "school_id": "School"
+        }
+      },
+      "sso_url": {
+        "title": "Paste the address after signing in",
+        "description": "**Experimental.**\n\n1. Open in a browser:\n{links}\n2. Sign in with your school account.\n3. After the sign-in, copy the **full address** from the address bar. It contains `#userdevice=`.\n4. Paste it here.\n\nIf the address has no `#userdevice=` after signing in on the general page, go back and search for your school: its direct link asks Schulmanager for that address. Keep the address private, it grants access to your account. Home Assistant only stores the remembered device it contains.",
+        "data": {
+          "url": "Address (URL)"
+        }
       }
     },
     "error": {
@@ -51,7 +79,9 @@
       "invalid_response": "Received invalid response from server",
       "unknown": "Unexpected error occurred - check logs for details",
       "invalid_code": "The code was not accepted",
-      "untrusted_network": "The school only allows logins from trusted networks; this network is blocked"
+      "untrusted_network": "The school only allows logins from trusted networks; this network is blocked",
+      "invalid_sso_url": "The address contains no sign-in data (#userdevice=…). Copy the full address from the address bar after signing in.",
+      "no_schools_found": "No school found for this search"
     },
     "abort": {
       "already_configured": "Account is already configured",
@@ -62,7 +92,8 @@
       "no_students": "No students found for this account",
       "timeout": "Connection timeout - please try again",
       "invalid_response": "Received invalid response from server",
-      "unknown": "Unexpected error occurred - check logs for details"
+      "unknown": "Unexpected error occurred - check logs for details",
+      "sso_account_mismatch": "This sign-in belongs to a different Schulmanager account"
     }
   },
   "options": {

@@ -36,6 +36,10 @@ class Server:
         # Additive hooks: endpoint name -> handler(uid, request) giving the data; every
         # request as (uid, request); teacher records per user for the login answer.
         self.handlers, self.calls, self.teachers = {}, [], {}
+        # Public calls (no session): school directory and SSO probes.
+        self.schools = [{"id": 1, "name": "Schule 1", "zipcode": "10115", "city": "Berlin"}]
+        self.sso_probes = {}  # institution id -> {probe endpoint: answer}
+        self.public_calls = []
 
     def login(self, body):
         self.logins.append(body)
@@ -82,6 +86,18 @@ class Server:
         return {"jwt": f"tok{uid}", "user": {"id": uid, "institutionId": None if self.no_institution else ACCOUNTS[uid][0],
                      "associatedParents": [{"student": dict(self.students[uid])}] if self.students[uid] else [], "associatedStudent": None,
                      **({"associatedTeachers": self.teachers[uid]} if uid in self.teachers else {})}}
+
+    def public_call(self, body):
+        self.public_calls.append(body)
+        out = []
+        for req in body["requests"]:
+            name, params = req.get("endpointName"), req.get("parameters") or {}
+            if name == "find-schools":
+                data = [s for s in self.schools if params["query"].lower() in s["name"].lower()]
+            else:
+                data = self.sso_probes.get(params.get("institutionId"), {}).get(name)
+            out.append({"status": 200, "data": data})
+        return 200, {"results": out}
 
     def call(self, uid, body):
         inst, _, start = ACCOUNTS[uid]
@@ -141,6 +157,8 @@ def server(aioclient_mock, enable_custom_integrations):
         elif url.path == "/api/delete-user-device":
             srv.deleted.append(data["device"]["id"]); srv.devices.pop(data["device"]["id"], None)
             status, body = 200, {}
+        elif "Authorization" not in headers:
+            status, body = srv.public_call(data)
         else:
             status, body = srv.call(int(headers["Authorization"].removeprefix("Bearer tok")), data)
         return AiohttpClientMockResponse(method, url, status=status, json=body)
@@ -156,6 +174,7 @@ def server(aioclient_mock, enable_custom_integrations):
 
 async def add(hass):
     result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": config_entries.SOURCE_USER})
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {"next_step_id": "credentials"})
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {"email": "a@example.com", "password": "old"})
     assert result["step_id"] == "options", result
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
