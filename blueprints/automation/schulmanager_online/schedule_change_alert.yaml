@@ -1,0 +1,137 @@
+blueprint:
+  name: Schulmanager Online – schedule change alert
+  description: >-
+    Sends a message when a lesson of today or the next school day (Friday: Monday) is
+    changed or cancelled: when "Schedule changed" turns on, or when its number of
+    changes grows. Each change is one line: ❌ cancelled, 🔁 substitution, 🚪 room,
+    then the day, the period in brackets and the subject. During quiet hours the
+    message waits until they end and then lists the changes known at that time.
+    Restarting Home Assistant does not send anything.
+  domain: automation
+  source_url: https://github.com/rwunsch/schulmanager-online-hass/blob/main/blueprints/automation/schulmanager_online/schedule_change_alert.yaml
+  homeassistant:
+    min_version: 2026.10.0
+  input:
+    schedule_changed:
+      name: Schedule changed
+      description: The "Schedule changed" binary sensor of one student.
+      selector:
+        entity:
+          filter:
+            - integration: schulmanager_online
+              domain: binary_sensor
+    quiet:
+      name: Quiet hours
+      icon: mdi:sleep
+      input:
+        quiet_hours:
+          name: Use quiet hours
+          default: true
+          selector:
+            boolean: {}
+        quiet_start:
+          name: Quiet from
+          default: "21:00:00"
+          selector:
+            time: {}
+        quiet_end:
+          name: Quiet until
+          default: "06:30:00"
+          selector:
+            time: {}
+    notification:
+      name: Notification
+      icon: mdi:cellphone-message
+      input:
+        notify_action:
+          name: Notify action
+          description: >-
+            A notify action, for example notify.mobile_app_my_phone (the Companion
+            app of a phone) or notify.notify. Leave empty to only run the actions below.
+          default: notify.notify
+          selector:
+            text: {}
+        title:
+          name: Title
+          default: Schulmanager 🔄
+          selector:
+            text: {}
+        extra_actions:
+          name: Additional actions
+          description: Run after the message; the text is available as {{ message }}.
+          default: []
+          selector:
+            action: {}
+
+# A newer change while waiting for the end of quiet hours starts over; the message then
+# lists every change known when it is sent.
+mode: restart
+max_exceeded: silent
+
+triggers:
+  # No "to": fires on attribute changes as well, so a growing count is seen.
+  - trigger: state
+    entity_id: !input schedule_changed
+
+variables:
+  schedule_changed: !input schedule_changed
+  quiet_hours: !input quiet_hours
+  notify_action: !input notify_action
+  title: !input title
+
+conditions:
+  # Only a real increase: from a known state (never after a restart or while
+  # unavailable) to "on" with more changes than before.
+  - condition: template
+    value_template: >-
+      {% set old = trigger.from_state %}{% set new = trigger.to_state %}
+      {{ old is not none and new is not none
+         and old.state in ['on', 'off'] and new.state == 'on'
+         and (new.attributes.get('count', 0) | int(0))
+             > ((old.attributes.get('count', 0) | int(0)) if old.state == 'on' else 0) }}
+
+actions:
+  - if:
+      - condition: template
+        value_template: "{{ quiet_hours }}"
+      - condition: time
+        after: !input quiet_start
+        before: !input quiet_end
+    then:
+      - wait_for_trigger:
+          - trigger: time
+            at: !input quiet_end
+  - variables:
+      changes: >-
+        {% set items = state_attr(schedule_changed, 'changes') %}
+        {{ items if items is list and is_state(schedule_changed, 'on') else [] }}
+      message: >-
+        {% set lines = namespace(items=[]) %}
+        {% for c in changes if c is mapping %}
+          {% if c.change == 'cancelled' %}{% set icon = '❌' %}
+          {% elif c.original_room and c.original_room != c.room %}{% set icon = '🚪' %}
+          {% else %}{% set icon = '🔁' %}{% endif %}
+          {% set d = c.date | string %}
+          {% set day = d[8:10] ~ '.' ~ d[5:7] ~ '.' if d | length >= 10 else '' %}
+          {% set hour = ' (' ~ c.hour ~ ')' if c.hour not in [none, ''] else '' %}
+          {% set subject = c.subject or c.original_subject or '?' %}
+          {% if icon == '🔁' and c.original_subject and c.original_subject != c.subject %}
+            {% set subject = c.original_subject ~ ' → ' ~ subject %}
+          {% endif %}
+          {% set room = ' → ' ~ c.room if icon == '🚪' and c.room else '' %}
+          {% set lines.items = lines.items + [(icon ~ ' ' ~ day ~ hour ~ ' ' ~ subject ~ room) | trim] %}
+        {% endfor %}
+        {{ lines.items | join('\n') }}
+  # Nothing left to report (for example all changes withdrawn during quiet hours).
+  - condition: template
+    value_template: "{{ changes | count > 0 }}"
+  - if:
+      - condition: template
+        value_template: "{{ notify_action | string | trim | length > 0 }}"
+    then:
+      - action: "{{ notify_action | trim }}"
+        data:
+          title: "{{ title }}"
+          message: "{{ message }}"
+  - choose: []
+    default: !input extra_actions

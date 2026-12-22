@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import copy
 import logging
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 
 from homeassistant.config_entries import ConfigEntry
@@ -137,6 +137,8 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
         # a later change reloads the entry once so entities match the school again.
         self._blocked_seen: Dict[tuple, bool] = {}
         self._reload_scheduled = False
+        # End of the last refresh that published data (aware UTC); the "Last fetch" sensor.
+        self.last_success_time: Optional[datetime] = None
         # Opt-in sensitive modules and teacher timetables; they never fail a refresh.
         self.sensitive = SensitiveModules(self)
         self.teachers = TeacherTimetables(self)
@@ -420,6 +422,7 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
             }
             self._reload_if_blocking_changed(data)
 
+            self.last_success_time = datetime.now(UTC)
             return data
 
         except ConfigEntryAuthFailed:

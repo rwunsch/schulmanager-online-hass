@@ -212,7 +212,7 @@ async def async_setup_entry(
     coordinator = data["coordinator"]
     students = data["students"]
     
-    entities = []
+    entities: List[SensorEntity] = []
     
     # Create sensors for each student
     for student in students:
@@ -333,6 +333,17 @@ async def async_setup_entry(
     from .meetings import meeting_sensor_entities
 
     entities.extend(meeting_sensor_entities(hass, config_entry, coordinator))
+
+    # Traffic light per student and the entry's "Last fetch" diagnostic sensor
+    from .school_calendar import get_school_calendar
+    from .status_sensors import LastFetchSensor, SchoolStatusSensor
+
+    get_school_calendar(hass, config_entry)  # shared with the binary sensors; follow its updates
+
+    entities.extend(
+        SchoolStatusSensor(coordinator, student) for student in students if student_key(student)
+    )
+    entities.append(LastFetchSensor(coordinator, config_entry.entry_id, data))
 
     # Opt-in sensitive sensors and a teacher's own lessons (imported here: they span platforms)
     from . import sensitive_entities, teacher_entities

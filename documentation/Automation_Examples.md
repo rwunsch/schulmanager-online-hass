@@ -4,6 +4,72 @@
 
 This documentation shows practical automation examples for the Schulmanager Online integration. All examples use the new unified sensor attributes, especially the `subject_sanitized` field for clean subject names.
 
+## 🧩 Blueprints
+
+The repository ships automation blueprints in
+[`blueprints/automation/schulmanager_online`](../blueprints/automation/schulmanager_online).
+Import one with its button, or paste its GitHub URL under **Settings → Automations &
+scenes → Blueprints → Import blueprint**. Each automation covers one student: create one
+per child. Messages use symbols, numbers and subject names only, so they read the same
+in every language.
+
+The notify action is a text, for example `notify.mobile_app_my_phone` (Companion app) or
+`notify.notify`; leave it empty to only run the **Additional actions**, which can use
+the text as `{{ message }}` (for example a TTS announcement).
+
+### Morning summary
+
+[![Import blueprint](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Frwunsch%2Fschulmanager-online-hass%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fschulmanager_online%2Fmorning_summary.yaml)
+
+At a set time (default 06:45) on the chosen weekdays (default Monday to Friday):
+
+```text
+🏫 07:30–13:05 (6)
+🔄 ❌ Mathe (3) · 🚪 Deutsch (4) → R12 · 🔁 Englisch (5)
+📝 Bio
+📚 Mathe
+☑️ 5
+```
+
+| Line | From |
+| --- | --- |
+| 🏫 start–end (lessons) | School Start, School End (optional), Lessons Today |
+| 🔄 changes: ❌ cancelled, 🔁 substitution or changed lesson, 🚪 room change (with the new room) | `changes` of Changes Today |
+| 📝 exams | `exams` of Exams Today (optional) |
+| 📚 homework | `homework` of Homework Due Today (optional): items dated today |
+| ☑️ open items | The homework to-do list (optional). "Homework Overdue" is always unknown, because Schulmanager has no due dates; the open items take its place |
+
+Options: **Only when there is school** (default on) sends nothing unless School Today is
+on. **Only when something is due** (default off) sends nothing without changes, exams or
+homework today. Unknown or unavailable entities only drop their line; with nothing at
+all the text is `🏫 –`.
+
+### Schedule change alert
+
+[![Import blueprint](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Frwunsch%2Fschulmanager-online-hass%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fschulmanager_online%2Fschedule_change_alert.yaml)
+
+Watches the **Schedule Changed** binary sensor, which covers today and the next school
+day (on a Friday: Monday). It sends a message when the sensor turns on or its `count`
+grows; fewer changes, a restart of Home Assistant or a return from `unavailable` send
+nothing. One line per change: kind, day, period in brackets, subject:
+
+```text
+❌ 07.01. (3) Mathe
+🚪 08.01. (2) Deutsch → R12
+🔁 08.01. Musik → Kunst
+```
+
+**Quiet hours** (default 21:00–06:30, can be switched off): a change in that time is
+sent when the quiet hours end, listing the changes known then; when none are left,
+nothing is sent.
+
+### Clean up homework
+
+[![Import blueprint](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Frwunsch%2Fschulmanager-online-hass%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fschulmanager_online%2Fcleanup_homework.yaml)
+
+Deletes items from the homework to-do lists that were ticked off more than N days ago
+(default 14), once a day.
+
 ## 📢 Voice Announcements (TTS - Text-to-Speech)
 
 ### 1. Morning School Announcement (Alexa)

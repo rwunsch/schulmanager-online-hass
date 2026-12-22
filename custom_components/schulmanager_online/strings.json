@@ -256,6 +256,17 @@
       },
       "absences": {
         "name": "Absences"
+      },
+      "last_fetch": {
+        "name": "Last fetch"
+      },
+      "school_status": {
+        "name": "School status",
+        "state": {
+          "red": "Red",
+          "yellow": "Yellow",
+          "green": "Green"
+        }
       }
     },
     "calendar": {

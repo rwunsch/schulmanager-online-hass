@@ -1,0 +1,238 @@
+blueprint:
+  name: Schulmanager Online – morning summary
+  description: >-
+    Sends one short message in the morning with the school day of a student: school
+    hours and number of lessons, changed or cancelled lessons, exams today, homework
+    dated today and open items of the homework list. The text uses symbols, numbers
+    and subject names only, so it reads the same in every language:
+    🏫 school hours (lessons), 🔄 changes (❌ cancelled, 🔁 substitution, 🚪 room),
+    📝 exams, 📚 homework dated today, ☑️ open items of the homework list.
+    Pick the entities of one student; the optional ones can stay empty.
+  domain: automation
+  source_url: https://github.com/rwunsch/schulmanager-online-hass/blob/main/blueprints/automation/schulmanager_online/morning_summary.yaml
+  homeassistant:
+    min_version: 2026.10.0
+  input:
+    student:
+      name: Student
+      description: Entities of one student (all on the student's device).
+      icon: mdi:account-school
+      input:
+        school_today:
+          name: School today
+          description: The "School today" binary sensor.
+          selector:
+            entity:
+              filter:
+                - integration: schulmanager_online
+                  domain: binary_sensor
+        lessons_today:
+          name: Lessons today
+          selector:
+            entity:
+              filter:
+                - integration: schulmanager_online
+                  domain: sensor
+        changes_today:
+          name: Changes today
+          selector:
+            entity:
+              filter:
+                - integration: schulmanager_online
+                  domain: sensor
+        school_start:
+          name: School start (optional)
+          default: ""
+          selector:
+            entity:
+              filter:
+                - integration: schulmanager_online
+                  domain: sensor
+        school_end:
+          name: School end (optional)
+          default: ""
+          selector:
+            entity:
+              filter:
+                - integration: schulmanager_online
+                  domain: sensor
+        exams_today:
+          name: Exams today (optional)
+          default: ""
+          selector:
+            entity:
+              filter:
+                - integration: schulmanager_online
+                  domain: sensor
+        homework_due_today:
+          name: Homework due today (optional)
+          default: ""
+          selector:
+            entity:
+              filter:
+                - integration: schulmanager_online
+                  domain: sensor
+        homework_list:
+          name: Homework list (optional)
+          description: >-
+            The homework to-do list; its number of open items is shown. Schulmanager
+            has no due dates, so the "Homework overdue" sensor is always unknown and
+            this count takes its place.
+          default: ""
+          selector:
+            entity:
+              filter:
+                - integration: schulmanager_online
+                  domain: todo
+    schedule:
+      name: When
+      icon: mdi:clock-outline
+      input:
+        time:
+          name: Time
+          default: "06:45:00"
+          selector:
+            time: {}
+        weekdays:
+          name: Weekdays
+          default: [mon, tue, wed, thu, fri]
+          selector:
+            select:
+              multiple: true
+              mode: list
+              options:
+                - label: Monday
+                  value: mon
+                - label: Tuesday
+                  value: tue
+                - label: Wednesday
+                  value: wed
+                - label: Thursday
+                  value: thu
+                - label: Friday
+                  value: fri
+                - label: Saturday
+                  value: sat
+                - label: Sunday
+                  value: sun
+        only_school_days:
+          name: Only when there is school
+          description: Send nothing when "School today" is not on (holidays, all lessons cancelled).
+          default: true
+          selector:
+            boolean: {}
+        only_when_due:
+          name: Only when something is due
+          description: Send nothing without changes, exams or homework today.
+          default: false
+          selector:
+            boolean: {}
+    notification:
+      name: Notification
+      icon: mdi:cellphone-message
+      input:
+        notify_action:
+          name: Notify action
+          description: >-
+            A notify action, for example notify.mobile_app_my_phone (the Companion
+            app of a phone) or notify.notify. Leave empty to only run the actions below.
+          default: notify.notify
+          selector:
+            text: {}
+        title:
+          name: Title
+          default: Schulmanager
+          selector:
+            text: {}
+        extra_actions:
+          name: Additional actions
+          description: Run after the message; the text is available as {{ message }}.
+          default: []
+          selector:
+            action: {}
+
+mode: single
+
+triggers:
+  - trigger: time
+    at: !input time
+    weekday: !input weekdays
+
+variables:
+  school_today: !input school_today
+  lessons_today: !input lessons_today
+  changes_today: !input changes_today
+  school_start: !input school_start
+  school_end: !input school_end
+  exams_today: !input exams_today
+  homework_due_today: !input homework_due_today
+  homework_list: !input homework_list
+  only_school_days: !input only_school_days
+  only_when_due: !input only_when_due
+  notify_action: !input notify_action
+  title: !input title
+  # Lists of the sensors' attributes; anything unknown or unavailable counts as empty.
+  changes: >-
+    {% set items = state_attr(changes_today, 'changes') if changes_today else none %}
+    {{ items if items is list else [] }}
+  exams: >-
+    {% set items = state_attr(exams_today, 'exams') if exams_today else none %}
+    {{ items if items is list else [] }}
+  homework: >-
+    {% set items = state_attr(homework_due_today, 'homework') if homework_due_today else none %}
+    {{ items if items is list else [] }}
+  something_due: "{{ changes | count > 0 or exams | count > 0 or homework | count > 0 }}"
+  message: >-
+    {% set lines = namespace(items=[]) %}
+    {% set start = states(school_start) if school_start else 'unknown' %}
+    {% set end = states(school_end) if school_end else 'unknown' %}
+    {% set count = states(lessons_today) %}
+    {% set hours = '' %}
+    {% if start not in ['unknown', 'unavailable', ''] and end not in ['unknown', 'unavailable', ''] %}
+      {% set hours = start ~ '–' ~ end %}
+    {% endif %}
+    {% if count | is_number %}
+      {% set hours = (hours ~ ' (' ~ (count | int) ~ ')') | trim %}
+    {% endif %}
+    {% if hours %}{% set lines.items = lines.items + ['🏫 ' ~ hours] %}{% endif %}
+    {% if changes | count > 0 %}
+      {% set parts = namespace(items=[]) %}
+      {% for c in changes if c is mapping %}
+        {% if c.type == 'cancelledLesson' %}{% set icon = '❌' %}
+        {% elif c.original_room and c.original_room != c.room and not c.is_substitution %}{% set icon = '🚪' %}
+        {% else %}{% set icon = '🔁' %}{% endif %}
+        {% set hour = ' (' ~ c.class_hour ~ ')' if c.class_hour not in [none, ''] else '' %}
+        {% set room = ' → ' ~ c.room if icon == '🚪' and c.room else '' %}
+        {% set parts.items = parts.items + [icon ~ ' ' ~ (c.subject or '?') ~ hour ~ room] %}
+      {% endfor %}
+      {% set lines.items = lines.items + ['🔄 ' ~ parts.items | join(' · ')] %}
+    {% endif %}
+    {% if exams | count > 0 %}
+      {% set lines.items = lines.items + ['📝 ' ~ exams | selectattr('subject', 'defined') | map(attribute='subject') | join(', ')] %}
+    {% endif %}
+    {% if homework | count > 0 %}
+      {% set lines.items = lines.items + ['📚 ' ~ homework | selectattr('subject', 'defined') | map(attribute='subject') | join(', ')] %}
+    {% endif %}
+    {% set open = states(homework_list) if homework_list else 'unknown' %}
+    {% if open | is_number and open | int > 0 %}
+      {% set lines.items = lines.items + ['☑️ ' ~ (open | int)] %}
+    {% endif %}
+    {{ lines.items | join('\n') if lines.items else '🏫 –' }}
+
+conditions:
+  - condition: template
+    value_template: "{{ not only_school_days or is_state(school_today, 'on') }}"
+  - condition: template
+    value_template: "{{ not only_when_due or something_due }}"
+
+actions:
+  - if:
+      - condition: template
+        value_template: "{{ notify_action | string | trim | length > 0 }}"
+    then:
+      - action: "{{ notify_action | trim }}"
+        data:
+          title: "{{ title }}"
+          message: "{{ message }}"
+  - choose: []
+    default: !input extra_actions

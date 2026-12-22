@@ -93,6 +93,8 @@ Each student also gets a **School Calendar** with the events and holidays of the
 
 A device of a student who is no longer on the account can be deleted from the device page.
 
+Per student, **School Status** is a traffic light (red: exam today or tomorrow, or a lesson changed today; yellow: homework dated tomorrow or an exam within three days; green otherwise) with the `reasons` as an attribute. The account device has a diagnostic **Last Fetch** sensor: the time of the last successful refresh and the state of every source (`ok`, `error`, `refused`, `not_active`, `skipped`). Rules: [Sensors](documentation/Sensors_Documentation.md#school-status-traffic-light).
+
 ### Sick notes, class book and absences (opt-in, sensitive)
 
 Three separate options, **all off by default**, load sensitive data about your child: **sick notes** (binary sensor *Sick Today* with `unexcused_count`, calendar *Sick Notes*), **class book entries** (calendar *Class Book*, a counter for the school year and the event `schulmanager_online_classbook_new`) and **absence statistics** (sensor *Absences* with days and lessons, excused and unexcused). Once on, the data is in Home Assistant's history database and backups and visible to every Home Assistant user. They are read at most hourly, never log in, are skipped for six hours after a refusal and never appear in diagnostics. A teacher account additionally gets its own timetable on a teacher device (**untested**). Details, request shapes and what is verified: [Sensitive modules](documentation/Sensitive_Modules.md).
@@ -228,6 +230,16 @@ entities:
 ```
 
 Homework and exam calendar entities only exist when their options are enabled.
+
+## Blueprints
+
+Ready-made automations; import with the button or under **Settings → Automations & scenes → Blueprints → Import blueprint**:
+
+- **Morning summary** ([import](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Frwunsch%2Fschulmanager-online-hass%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fschulmanager_online%2Fmorning_summary.yaml)): one message at a set time on chosen weekdays with school hours, lessons, changes, exams, homework dated today and open to-do items; optionally only on school days or only when something is due.
+- **Schedule change alert** ([import](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Frwunsch%2Fschulmanager-online-hass%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fschulmanager_online%2Fschedule_change_alert.yaml)): a message when a lesson of today or the next school day changes or is cancelled, held back during quiet hours.
+- **Clean up homework** ([import](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Frwunsch%2Fschulmanager-online-hass%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fschulmanager_online%2Fcleanup_homework.yaml)): deletes ticked-off homework after N days.
+
+Details: [Automation examples](documentation/Automation_Examples.md#-blueprints).
 
 ## Automation example
 

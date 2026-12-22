@@ -56,6 +56,9 @@ class SchoolCalendarData:
         self.coordinator = coordinator
         # school ID -> {"events": [SchoolEvent], "fetched": datetime}
         self.schools: dict[Any, dict[str, Any]] = {}
+        # school ID -> result of the last attempt: "ok", "refused", "error" or "not_active".
+        # Only read by the "Last fetch" diagnostic sensor.
+        self.status: dict[Any, str] = {}
         self._listeners: list[CALLBACK_TYPE] = []
         self._lock = asyncio.Lock()
 
@@ -99,6 +102,7 @@ class SchoolCalendarData:
                 if probing:
                     due = getattr(self.coordinator, "unlisted_probe_due", None)
                     if due is None or due(school_id, CALENDAR_MODULE) is not True:
+                        self.status.setdefault(school_id, "not_active")
                         continue
                 try:
                     events = await self._async_fetch(api)
@@ -107,17 +111,22 @@ class SchoolCalendarData:
                         "School calendar not available (%s)",
                         err if isinstance(err, CalendarUnavailable) else type(err).__name__,
                     )
+                    self.status[school_id] = (
+                        "not_active" if probing else _failure_state(err)
+                    )
                     if data and now - data["fetched"] > MAX_DATA_AGE:
                         self.schools.pop(school_id, None)
                         changed = True
                     continue
                 if probing:
                     if not events:
+                        self.status[school_id] = "not_active"
                         continue  # unlisted and empty: no entities, nothing to keep
                     confirm = getattr(self.coordinator, "confirm_unlisted_module", None)
                     if confirm is not None:
                         confirm(school_id, CALENDAR_MODULE)
                 self.schools[school_id] = {"events": events, "fetched": now}
+                self.status[school_id] = "ok"
                 changed = True
             if changed:
                 for update in list(self._listeners):
@@ -177,6 +186,14 @@ class SchoolCalendarData:
         if events is None:
             raise CalendarUnavailable("unknown answer shape")
         return events
+
+
+def _failure_state(err: Exception) -> str:
+    """``refused`` for a 401/403 answer, ``skipped`` without a session, else ``error``."""
+    text = str(err) if isinstance(err, CalendarUnavailable) else ""
+    if text == "no valid session":
+        return "skipped"  # never signs in for the calendar; asked again at the next interval
+    return "refused" if text in ("HTTP 401", "HTTP 403", "status 401", "status 403") else "error"
 
 
 def get_school_calendar(hass: HomeAssistant, entry: Any) -> SchoolCalendarData:
