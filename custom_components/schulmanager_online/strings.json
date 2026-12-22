@@ -50,7 +50,8 @@
       "timeout": "Connection timeout - please try again",
       "invalid_response": "Received invalid response from server",
       "unknown": "Unexpected error occurred - check logs for details",
-      "invalid_code": "The code was not accepted"
+      "invalid_code": "The code was not accepted",
+      "untrusted_network": "The school only allows logins from trusted networks; this network is blocked"
     },
     "abort": {
       "already_configured": "Account is already configured",
@@ -98,6 +99,111 @@
     "school_login_failed": {
       "title": "Login failed at {school}",
       "description": "{school} rejected the saved password. The other schools of this account keep working.\n\nEach school can have its own password. Set the same password for all schools of the account in Schulmanager, then open the integration and choose **Reconfigure**."
+    },
+    "school_untrusted_network": {
+      "title": "{school} blocks logins from this network",
+      "description": "{school} only accepts Schulmanager logins from trusted networks, and the network of this Home Assistant is not one of them. This is a setting of the school, not a wrong password.\n\nThe integration keeps retrying slowly. Ask the school to allow logins from your network, or run Home Assistant from a network the school accepts."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "school_start": {
+        "name": "School Start"
+      },
+      "school_end": {
+        "name": "School End"
+      },
+      "lesson_current": {
+        "name": "Current Lesson"
+      },
+      "lesson_next": {
+        "name": "Next Lesson"
+      },
+      "lessons_today": {
+        "name": "Lessons Today"
+      },
+      "lessons_changes_today": {
+        "name": "Changes Today"
+      },
+      "lessons_tomorrow": {
+        "name": "Lessons Tomorrow"
+      },
+      "lessons_next_school_day": {
+        "name": "Lessons Next School Day"
+      },
+      "lessons_this_week": {
+        "name": "Lessons This Week"
+      },
+      "lessons_next_week": {
+        "name": "Lessons Next Week"
+      },
+      "changes_detected": {
+        "name": "Changes Detected"
+      },
+      "homework_due_today": {
+        "name": "Homework Due Today"
+      },
+      "homework_due_tomorrow": {
+        "name": "Homework Due Tomorrow"
+      },
+      "homework_overdue": {
+        "name": "Homework Overdue"
+      },
+      "homework_upcoming": {
+        "name": "Homework Upcoming"
+      },
+      "homework_overview": {
+        "name": "Homework Overview"
+      },
+      "exams_today": {
+        "name": "Exams Today"
+      },
+      "exams_this_week": {
+        "name": "Exams This Week"
+      },
+      "exams_next_week": {
+        "name": "Exams Next Week"
+      },
+      "exams_upcoming": {
+        "name": "Exams Upcoming"
+      },
+      "grades_average_subject": {
+        "name": "Grades Average {subject}"
+      },
+      "grades_overall_average": {
+        "name": "Grades Overall Average"
+      },
+      "grades_overview": {
+        "name": "Grades Overview"
+      },
+      "unread_letters": {
+        "name": "Unread Letters"
+      },
+      "unread_messages": {
+        "name": "Unread Messages"
+      },
+      "unread_letters_school": {
+        "name": "Unread Letters {school}"
+      },
+      "unread_messages_school": {
+        "name": "Unread Messages {school}"
+      }
+    },
+    "calendar": {
+      "schedule": {
+        "name": "Lessons"
+      },
+      "homework": {
+        "name": "Homework"
+      },
+      "exams": {
+        "name": "Exams"
+      }
+    },
+    "todo": {
+      "homework_list": {
+        "name": "Homework List"
+      }
     }
   }
 }

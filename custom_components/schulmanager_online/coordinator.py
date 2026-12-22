@@ -36,6 +36,13 @@ from .student_utils import get_api_for_student, student_key
 
 # How long a school's active modules and release settings are trusted before they are read again.
 MODULE_STATUS_TTL = timedelta(hours=1)
+# When nothing of them could be read, try again after this long instead of a full period.
+MODULE_STATUS_RETRY = timedelta(minutes=5)
+# Fields of a student's data that depend on the current time, not only on the server's answer.
+TIME_DERIVED_FIELDS = (
+    "current_lesson", "next_lesson", "today_lessons", "today_changes",
+    "tomorrow_lessons", "next_school_day", "this_week", "next_week",
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -95,6 +102,10 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
         # Per school: active modules and release settings, re-read at most once per
         # MODULE_STATUS_TTL. A failed read keeps the last valid parts.
         self._module_info: Dict[Any, Dict[str, Any]] = {}
+        # Which modules the platforms found blocked when they created their entities;
+        # a later change reloads the entry once so entities match the school again.
+        self._blocked_seen: Dict[tuple, bool] = {}
+        self._reload_scheduled = False
 
         super().__init__(
             hass,
@@ -368,6 +379,7 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
                 student_id: {"schedule": student_data.get("schedule", [])}
                 for student_id, student_data in data.get("students", {}).items()
             }
+            self._reload_if_blocking_changed(data)
 
             return data
 
@@ -429,7 +441,8 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
 
         One read per school and period, shared by all its students. Parts that cannot
         be read stay unknown (None) and never block a request; a failed read keeps
-        the last valid parts and is retried after the period.
+        the last valid parts. A read that delivered nothing is retried after
+        MODULE_STATUS_RETRY, one that delivered a part after the full period.
         """
         now = _now_local()
         info = self._module_info.get(institution_id)
@@ -442,10 +455,13 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
         except Exception as err:  # noqa: BLE001 - unknown availability must not stop the refresh
             _LOGGER.debug("Could not read module availability (%s)", failure_reason(err))
             result = {}
+        read = False
         for part in ("active_modules", "settings"):
             if result.get(part) is not None:
                 info[part] = result[part]
-        info["checked"] = now
+                read = True
+        # Trusted for a full period only when something was read; otherwise retry soon.
+        info["checked"] = now if read else now - MODULE_STATUS_TTL + MODULE_STATUS_RETRY
         self._module_info[institution_id] = info
         return info
 
@@ -495,13 +511,21 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
             self._mark_student_data_partial(student_data, f"{module}: API request failed ({reason})")
 
     def _report_login_problems(self) -> None:
-        """Pass on which schools rejected the login while others still work."""
+        """Pass on which schools rejected the login while others still work.
+
+        ``untrusted_network`` (the school blocks logins from this network) is no
+        credential problem: it only gets a repair issue and clears with the next login.
+        """
         for school_id, api in self.api_instances.items():
             if getattr(api, "auth_rejected", False) is True:
                 self.login_problems[school_id] = (
                     "two_factor" if getattr(api, "two_factor_required", False) is True
                     else "password"
                 )
+            elif getattr(api, "untrusted_network", False) is True:
+                self.login_problems[school_id] = "untrusted_network"
+            elif self.login_problems.get(school_id) == "untrusted_network":
+                del self.login_problems[school_id]
         if self.report_login_problems is not None:
             self.report_login_problems(self.login_problems)
 
@@ -538,23 +562,75 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
         )
 
     def account_source_blocked(self, name: str, school_id: Any) -> bool:
-        """True when the school did not enable an account-wide module."""
-        return self._is_blocked(self._account_sources.get(name, {}).get(school_id))
+        """True when the school did not enable an account-wide module.
+
+        Platforms ask this when they create entities; the answer is remembered so a
+        later change can reload the entry (see ``_reload_if_blocking_changed``).
+        """
+        blocked = self._is_blocked(self._account_sources.get(name, {}).get(school_id))
+        self._blocked_seen[("account", name, school_id)] = blocked
+        return blocked
 
     def module_blocked(self, key: Any, module: str) -> bool:
-        """True when the school did not enable a module for this student."""
-        source = self._module_source(key, module)
+        """True when the school did not enable a module for this student.
+
+        Remembered like ``account_source_blocked``.
+        """
+        blocked = self._module_blocked_in(self.data, key, module)
+        self._blocked_seen[("module", key, module)] = blocked
+        return blocked
+
+    def _module_blocked_in(self, data: Any, key: Any, module: str) -> bool:
+        source = self._module_source(key, module, data)
         return self._is_blocked(source) or (
             isinstance(source, dict) and source.get("availability") == module_status.NOT_ACTIVE
         )
 
-    def module_loaded(self, key: Any, module: str) -> bool:
-        """False when a module was requested but never delivered data."""
-        source = self._module_source(key, module)
-        return not isinstance(source, dict) or source.get("status") not in {"not_loaded", "unavailable"}
+    def _reload_if_blocking_changed(self, data: Dict[str, Any]) -> None:
+        """Reload the entry once when a module the entities were built for changed.
 
-    def _module_source(self, key: Any, module: str) -> Any:
-        student_data = (self.data or {}).get("students", {}).get(key) or {}
+        Entities of a module the school does not offer are not created at setup. When
+        that changes later (a module is booked or dropped), one reload creates or
+        drops them; until then they stay available with their ``availability``.
+        """
+        if self._reload_scheduled or not self._blocked_seen or self.config_entry is None:
+            return
+        for (kind, first, second), was in self._blocked_seen.items():
+            source = (
+                self._module_source(first, second, data) if kind == "module"
+                else self._account_sources.get(first, {}).get(second)
+            )
+            now = (
+                self._module_blocked_in(data, first, second) if kind == "module"
+                else self._is_blocked(source)
+            )
+            # "No longer blocked" needs data that actually arrived: a timeout or another
+            # failure of a blocked source says nothing new and must not reload.
+            if was and not now and not (isinstance(source, dict) and source.get("status") == "ok"):
+                continue
+            if now != was:
+                self._reload_scheduled = True
+                _LOGGER.info("A school module was %s; reloading once", "dropped" if now else "added")
+                self.hass.config_entries.async_schedule_reload(self.config_entry.entry_id)
+                return
+
+    def module_loaded(self, key: Any, module: str) -> bool:
+        """False when a module was requested but never delivered data.
+
+        A module the school is known not to offer or release ("unavailable") counts as
+        loaded: its entities show the empty value and say why in ``availability``.
+        """
+        source = self._module_source(key, module)
+        return not isinstance(source, dict) or source.get("status") != "not_loaded"
+
+    def module_availability(self, key: Any, module: str) -> Optional[str]:
+        """``availability`` of a homework or grades source (see ``module_status``)."""
+        source = self._module_source(key, module)
+        return source.get("availability") if isinstance(source, dict) else None
+
+    def _module_source(self, key: Any, module: str, data: Any = None) -> Any:
+        data = self.data if data is None else data
+        student_data = (data or {}).get("students", {}).get(key) or {}
         return student_data.get("_sources", {}).get(module)
 
     @staticmethod
@@ -568,8 +644,17 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
 
     @staticmethod
     def _release_info(module: str, settings: Any) -> Optional[Dict[str, Any]]:
-        """What the school's settings say about releasing grades; nothing for homework."""
-        if module != "grades" or settings is None:
+        """What the school's settings say about releasing grades or homework.
+
+        For homework the classbook flag is reported only; it never gates the request.
+        """
+        if settings is None:
+            return None
+        if module == "homework":
+            return {"release": {
+                "homework_visible_for_students": module_status.homework_released(settings),
+            }}
+        if module != "grades":
             return None
         release = module_status.grade_release(settings)
         return {"release": {
@@ -603,6 +688,8 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
                 )
             except Exception as e:
                 _LOGGER.debug("School still unavailable (%s)", failure_reason(e))
+                if failure_reason(e) == "untrusted_network":
+                    self.login_problems[school_id] = "untrusted_network"
 
     def _build_student_data(
         self,
@@ -633,6 +720,44 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
             "_last_error": last_error,
         }
 
+    def _apply_time_derived(self, student_data: Dict[str, Any]) -> None:
+        """Recompute the time-dependent fields from the cached schedule, without requests."""
+        schedule = student_data.get("schedule")
+        if not isinstance(schedule, list):
+            return
+        student_data["current_lesson"] = self._get_current_lesson(schedule)
+        student_data["next_lesson"] = self._get_next_lesson(schedule)
+        student_data["today_lessons"] = self._get_today_lessons(schedule)
+        student_data["today_changes"] = self._get_today_changes(schedule)
+        student_data["tomorrow_lessons"] = self._get_tomorrow_lessons(schedule)
+        student_data["next_school_day"] = self._get_next_school_day_lessons(schedule)
+        student_data["this_week"] = self._get_this_week_lessons(schedule)
+        student_data["next_week"] = self._get_next_week_lessons(schedule)
+
+    def async_refresh_time_dependent(self) -> None:
+        """Bring current/next lesson, today/tomorrow etc. up to the current time.
+
+        Runs every minute (and so right after midnight) from cached data: no server
+        request. The server is still polled only at the normal interval.
+        """
+        if not self.data:
+            return
+        for student_data in (self.data.get("students") or {}).values():
+            if isinstance(student_data, dict):
+                self._apply_time_derived(student_data)
+        self.async_update_listeners()
+
+    def async_start_clock(self) -> Callable[[], None]:
+        """Start the minute clock; returns the function that stops it."""
+        from homeassistant.core import callback
+        from homeassistant.helpers.event import async_track_time_change
+
+        @callback
+        def _tick(_now: Any) -> None:
+            self.async_refresh_time_dependent()
+
+        return async_track_time_change(self.hass, _tick, second=0)
+
     def _get_empty_student_data(
         self,
         student: Dict[str, Any],
@@ -651,6 +776,8 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
             fallback = copy.deepcopy(previous)
             fallback["_data_status"] = "stale"
             fallback["_last_error"] = last_error
+            # The schedule is stale, the clock is not: today/next lesson follow the time.
+            self._apply_time_derived(fallback)
             return fallback
 
         return self._get_empty_student_data(student, "not_loaded", last_error)

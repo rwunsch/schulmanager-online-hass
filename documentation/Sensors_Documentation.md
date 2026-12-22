@@ -28,7 +28,7 @@ student ID, preserving entity identity across student display-name changes.
 | Homework Overdue | `unknown`: Schulmanager sends no due date and no completion state, so nothing can be overdue. Attribute `reason` says why |
 | Homework Upcoming | Items dated in the next seven days after today; count and `homework` entries |
 | Homework Overview | Count of all items; `by_date` groups (newest day first, last 28 days and everything ahead, at most 100 items), `truncated`. Not stored in the recorder database |
-| Grades Overall Average / Grades Average per subject | Unweighted mean of the 1–6 grades (the integration's own calculation, `average_type: unweighted`, `official_average: false`); `none` while the school does not release averages (`average_released: false`) |
+| Grades Overall Average / Grades Average per subject | Unweighted mean of the 1–6 grades (the integration's own calculation, `average_type: unweighted`, `official_average: false`); stays the state when the school does not release averages; `average_released: false` says so |
 | Grades Overview | Count of single grades of the selected period; `subjects` grouped by subject with single grades (`date`, `value`, `kind`, `block`, `type`, `weighting`), final grades and the unweighted `average`. Not stored in the recorder database |
 | Exams Today / This Week / Next Week / Upcoming | Count and `exams` entries; upcoming covers the next 30 days |
 
@@ -66,12 +66,12 @@ Every sensor has a `source_status` attribute with one entry per source. For home
 | `available` | Module active, data delivered |
 | `empty` | Module active, successful answer without entries |
 | `not_active` | The school's active modules do not list it; no request is sent |
-| `not_released` | The school's release setting for parents and students is explicitly off; no request is sent |
+| `not_released` | Grades only: the school releases no grades at all (stage `none`); no request is sent |
 | `access_denied` | The request was refused (401/403) |
 | `api_error` | Technical failure (timeout, server error, invalid answer); the last valid data is kept |
 | `unknown` | Nothing established |
 
-`status` is `unavailable` for `not_active` and `not_released`. The school's active modules and release settings are re-read once per hour. The grades entry also carries `release` (`stage` of `none`, `grades`, `final_grades`, `all` or `unknown`, and `delay_days`). See [Grades and homework](Grades_API_Documentation.md).
+`status` is `unavailable` for `not_active` and `not_released`. The entities themselves stay available: they show the empty value and carry an `availability` attribute with the same value. The school's active modules and release settings are re-read once per hour (after five minutes when nothing could be read). These reads never log in: a refused read stays `unknown` and is not asked again for 24 hours. When a module is added or dropped after setup, the entry reloads once so its entities are created or removed. The grades entry also carries `release` (`stage` of `none`, `grades`, `final_grades`, `all` or `unknown`, and `delay_days`). See [Grades and homework](Grades_API_Documentation.md).
 
 ## Lesson list format
 

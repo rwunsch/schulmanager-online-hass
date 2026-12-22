@@ -159,17 +159,20 @@ class AveragesAreLabelledTests(module_tests.CoordinatorGateTests):
         self.assertIs(overall.extra_state_attributes["average_released"], True)
         self.assertEqual(overall.extra_state_attributes["release_stage"], "all")
 
-    async def test_single_grades_alone_do_not_release_an_average(self):
+    async def test_single_grades_alone_keep_the_average_and_say_it_is_not_released(self):
         coordinator, (overall, per_subject) = await self.sensors_for(grades=True, final=False)
         student = coordinator.data["students"][STUDENT_A]
         # The single grades themselves are delivered and kept.
         self.assertEqual(len(student["grades"]["grades"]), 4)
-        self.assertIsNone(overall.native_value)
-        self.assertIsNone(per_subject["Ma"].native_value)
+        # The integration's own average stays the state; the attribute says the school
+        # does not show averages.
+        self.assertEqual(overall.native_value, 2.5)
+        self.assertEqual(per_subject["Ma"].native_value, 2.33)
         attributes = overall.extra_state_attributes
         self.assertIs(attributes["average_released"], False)
         self.assertEqual(attributes["release_stage"], "grades")
-        self.assertEqual(attributes["subjects"], {})
+        self.assertEqual(attributes["subjects"]["Ma"], 2.33)
+        self.assertIs(per_subject["Ma"].extra_state_attributes["average_released"], False)
         # The count of grades itself is not an average and stays visible.
         self.assertEqual(per_subject["Ma"].extra_state_attributes["grades_count"], 3)
 
@@ -181,7 +184,9 @@ class AveragesAreLabelledTests(module_tests.CoordinatorGateTests):
                     self.assertIsNone(overall.native_value)
                     self.assertEqual(per_subject, {})
                 else:
-                    self.assertIsNone(overall.native_value)
+                    # Grades that were delivered keep their computed average.
+                    self.assertEqual(overall.native_value, 2.5)
+                    self.assertIs(overall.extra_state_attributes["average_released"], False)
                     self.assertEqual(overall.extra_state_attributes["release_stage"], stage)
 
     async def test_unknown_release_does_not_withhold_the_average(self):
@@ -283,8 +288,18 @@ class OverviewTests(module_tests.CoordinatorGateTests):
         self.assertIs(attributes["average_released"], False)
         self.assertEqual(sensor.native_value, 4)
         for subject in attributes["subjects"]:
-            self.assertIsNone(subject["average"])
+            self.assertIsNotNone(subject["average"])
             self.assertTrue(subject["grades"])
+
+    async def test_grades_none_with_final_grades_list(self):
+        sensor_module = self.sensor
+        overview = sensor_module.build_grades_overview({"grades": {
+            "grades": None,
+            "final_grades": [{"subject": {"name": "Mathematik", "abbreviation": "Ma"}, "value": "2"}],
+        }})
+        self.assertEqual(overview["count"], 0)
+        self.assertEqual(overview["subjects"][0]["final_grades"][0]["value"], "2")
+        self.assertIsNone(overview["subjects"][0]["average"])
 
     async def test_empty_and_unavailable_states(self):
         school = self.school(info=grades_tests.empty_info(),

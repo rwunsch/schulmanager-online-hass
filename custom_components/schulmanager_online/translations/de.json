@@ -50,7 +50,8 @@
       "unknown": "Unerwarteter Fehler aufgetreten",
       "timeout": "Connection timeout - please try again",
       "invalid_response": "Received invalid response from server",
-      "invalid_code": "Der Code wurde nicht angenommen"
+      "invalid_code": "Der Code wurde nicht angenommen",
+      "untrusted_network": "Die Schule erlaubt Anmeldungen nur aus vertrauenswürdigen Netzwerken; dieses Netzwerk ist gesperrt"
     },
     "abort": {
       "already_configured": "Konto ist bereits konfiguriert",
@@ -100,6 +101,111 @@
     "school_login_failed": {
       "title": "Anmeldung bei {school} fehlgeschlagen",
       "description": "{school} hat das gespeicherte Passwort abgelehnt. Die anderen Schulen dieses Kontos funktionieren weiter.\n\nJede Schule kann ein eigenes Passwort haben. Setze im Schulmanager für alle Schulen des Kontos dasselbe Passwort. Öffne danach die Integration und wähle **Neu konfigurieren**."
+    },
+    "school_untrusted_network": {
+      "title": "{school} sperrt Anmeldungen aus diesem Netzwerk",
+      "description": "{school} erlaubt Anmeldungen im Schulmanager nur aus vertrauenswürdigen Netzwerken, und das Netzwerk dieses Home Assistant gehört nicht dazu. Das ist eine Einstellung der Schule, kein falsches Passwort.\n\nDie Integration versucht es langsam weiter. Bitte die Schule, Anmeldungen aus deinem Netzwerk zu erlauben, oder betreibe Home Assistant in einem Netzwerk, das die Schule akzeptiert."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "school_start": {
+        "name": "Schulbeginn"
+      },
+      "school_end": {
+        "name": "Schulende"
+      },
+      "lesson_current": {
+        "name": "Aktuelle Stunde"
+      },
+      "lesson_next": {
+        "name": "Nächste Stunde"
+      },
+      "lessons_today": {
+        "name": "Stunden heute"
+      },
+      "lessons_changes_today": {
+        "name": "Änderungen heute"
+      },
+      "lessons_tomorrow": {
+        "name": "Stunden morgen"
+      },
+      "lessons_next_school_day": {
+        "name": "Stunden nächster Schultag"
+      },
+      "lessons_this_week": {
+        "name": "Stunden diese Woche"
+      },
+      "lessons_next_week": {
+        "name": "Stunden nächste Woche"
+      },
+      "changes_detected": {
+        "name": "Erkannte Änderungen"
+      },
+      "homework_due_today": {
+        "name": "Hausaufgaben fällig heute"
+      },
+      "homework_due_tomorrow": {
+        "name": "Hausaufgaben fällig morgen"
+      },
+      "homework_overdue": {
+        "name": "Hausaufgaben überfällig"
+      },
+      "homework_upcoming": {
+        "name": "Hausaufgaben anstehend"
+      },
+      "homework_overview": {
+        "name": "Hausaufgaben-Übersicht"
+      },
+      "exams_today": {
+        "name": "Arbeiten heute"
+      },
+      "exams_this_week": {
+        "name": "Arbeiten diese Woche"
+      },
+      "exams_next_week": {
+        "name": "Arbeiten nächste Woche"
+      },
+      "exams_upcoming": {
+        "name": "Arbeiten anstehend"
+      },
+      "grades_average_subject": {
+        "name": "Notendurchschnitt {subject}"
+      },
+      "grades_overall_average": {
+        "name": "Notendurchschnitt gesamt"
+      },
+      "grades_overview": {
+        "name": "Noten-Übersicht"
+      },
+      "unread_letters": {
+        "name": "Ungelesene Elternbriefe"
+      },
+      "unread_messages": {
+        "name": "Ungelesene Nachrichten"
+      },
+      "unread_letters_school": {
+        "name": "Ungelesene Elternbriefe {school}"
+      },
+      "unread_messages_school": {
+        "name": "Ungelesene Nachrichten {school}"
+      }
+    },
+    "calendar": {
+      "schedule": {
+        "name": "Stundenplan"
+      },
+      "homework": {
+        "name": "Hausaufgaben"
+      },
+      "exams": {
+        "name": "Arbeiten"
+      }
+    },
+    "todo": {
+      "homework_list": {
+        "name": "Hausaufgabenliste"
+      }
     }
   }
 }

@@ -128,6 +128,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             elif isinstance(err, SchulmanagerAuthError):
                 login_problems[school["id"]] = "password"
             elif is_temporary_connection_error(err):
+                if reason == "untrusted_network":
+                    # Not the credentials: a repair issue explains it, retried slowly.
+                    login_problems[school["id"]] = "untrusted_network"
                 retry_reason = reason
                 pending_school_ids.add(school["id"])
             _LOGGER.warning("Failed to set up a school (%s)", reason)
@@ -139,7 +142,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if not all_students:
         # Ask the user before retrying: each retry would repeat the rejected login.
         # If a school accepted the password, a new password would not help.
-        if "two_factor" in login_problems.values() or (login_problems and not accepted_logins):
+        credential_problems = {
+            school_id: problem for school_id, problem in login_problems.items()
+            if problem in ("password", "two_factor")
+        }
+        if "two_factor" in credential_problems.values() or (
+            credential_problems and not accepted_logins
+        ):
             raise ConfigEntryAuthFailed("Schulmanager rejected the stored credentials")
         _async_report_login_problems(hass, entry, names, login_problems)
         if retry_reason is not None:
@@ -192,6 +201,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # Set up platforms
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
+    # Current/next lesson and today/tomorrow follow the clock between polls.
+    entry.async_on_unload(coordinator.async_start_clock())
+
     # Set up options update listener
     entry.async_on_unload(entry.add_update_listener(async_update_options))
 
@@ -226,21 +238,27 @@ def _async_report_login_problems(
     """Tell the user which school does not work while the others do.
 
     A missing two-factor code can be entered in the reauthentication dialog. A
-    rejected password can belong to one school only, so that school is named.
+    rejected password can belong to one school only, so that school is named. A
+    school that blocks logins from this network gets its own explanation; that is
+    not fixable by new credentials, so no reauth flow is started for it.
     """
     if "two_factor" in problems.values():
         entry.async_start_reauth(hass)
     for school_id, name in names.items():
         if problems.get(school_id) == "two_factor":
             async_update_school(hass, entry, school_id, needs_code=True)
-        if problems.get(school_id) == "password":
+        issue = {
+            "password": "school_login_failed",
+            "untrusted_network": "school_untrusted_network",
+        }.get(problems.get(school_id))
+        if issue is not None:
             ir.async_create_issue(
                 hass,
                 DOMAIN,
                 login_issue_id(entry, school_id),
                 is_fixable=False,
                 severity=ir.IssueSeverity.WARNING,
-                translation_key="school_login_failed",
+                translation_key=issue,
                 translation_placeholders={"school": name},
             )
         else:

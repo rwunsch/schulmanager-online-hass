@@ -892,19 +892,22 @@ class GradesThroughCoordinatorTests(CoordinatorTestCase):
             "subjects": {"Ma": 2.35, "De": 3.15}, "total_numeric_grades": 4,
             # Additive labels: the average is the integration's own, unweighted calculation.
             "excluded_grades": 2, "average_type": "unweighted", "official_average": False,
-            "grading_system": "grade_1_6", "average_released": None, "release_stage": None})
+            "grading_system": "grade_1_6", "average_released": None, "release_stage": None,
+            "availability": "available"})
         self.assertEqual(set(per_subject), {"Ma", "De"})
         self.assertEqual(per_subject["Ma"].native_value, 2.35)
         self.assertEqual(per_subject["De"].native_value, 3.15)
         self.assertEqual(per_subject["De"].extra_state_attributes, {
             "subject": "Deutsch", "subject_abbrev": "De", "grades_count": 2,
             "average_type": "unweighted", "official_average": False, "grading_system": "grade_1_6",
-            "average_released": None, "release_stage": None})
-        # Entity identity and names are unchanged.
+            "average_released": None, "release_stage": None, "availability": "available"})
+        # Entity identity is unchanged.
         self.assertEqual(overall._attr_unique_id, f"schulmanager_grades_overall_{STUDENT_A}")
         self.assertEqual(per_subject["Ma"]._attr_unique_id, f"schulmanager_grades_avg_{STUDENT_A}_ma")
-        self.assertEqual(overall._attr_name, "Grades Overall Average")
-        self.assertEqual(per_subject["Ma"]._attr_name, "Grades Average Ma")
+        # Names are short and translated; Home Assistant puts the student's device name first.
+        self.assertEqual(overall._attr_translation_key, "grades_overall_average")
+        self.assertEqual(per_subject["Ma"]._attr_translation_key, "grades_average_subject")
+        self.assertEqual(per_subject["Ma"]._attr_translation_placeholders, {"subject": "Ma"})
 
     async def test_valid_empty_answer_replaces_previous_grades(self):
         school = self.school_a()

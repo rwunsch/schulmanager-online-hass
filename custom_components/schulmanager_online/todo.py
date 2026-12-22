@@ -60,6 +60,8 @@ class HomeworkTodoList(
     """Homework of one student. Items can be ticked off, in Home Assistant only."""
 
     _attr_supported_features = TodoListEntityFeature.UPDATE_TODO_ITEM
+    _attr_has_entity_name = True
+    _attr_translation_key = "homework_list"
     _attr_icon = "mdi:clipboard-check-multiple-outline"
     _module = "homework"
 
@@ -76,9 +78,7 @@ class HomeworkTodoList(
         self.student_info = student
         self._store = store
         self._all_completed = completed  # shared by all lists of the entry
-        name = f"{student.get('firstname', '')} {student.get('lastname', '')}".strip()
         self._attr_unique_id = f"schulmanager_homework_todo_{self.student_id}"
-        self._attr_name = f"Homework List - {name}"
         self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, str(self.student_id))})
         self._update_items()
 

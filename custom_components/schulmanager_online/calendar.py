@@ -88,6 +88,8 @@ async def async_setup_entry(
 class SchulmanagerOnlineCalendar(SchoolBoundEntityMixin, CoordinatorEntity, CalendarEntity):
     """Representation of a Schulmanager Online calendar."""
 
+    _attr_has_entity_name = True
+
     def __init__(
         self,
         coordinator: SchulmanagerDataUpdateCoordinator,
@@ -104,14 +106,9 @@ class SchulmanagerOnlineCalendar(SchoolBoundEntityMixin, CoordinatorEntity, Cale
         self.calendar_type = calendar_type
         self._module = calendar_type
         
-        # Set entity attributes
-        calendar_names = {
-            "schedule": "Lessons",
-            "homework": "Homework",
-            "exams": "Exams"
-        }
-
-        self._attr_name = f"{calendar_names[calendar_type]} - {student_name}"
+        # Short translated name ("Lessons", "Homework", "Exams"); Home Assistant puts
+        # the student's device name in front of it.
+        self._attr_translation_key = calendar_type
         # unique_id is keyed by the stable student_id (not the name, which can
         # collide between siblings or change) - see the migration in __init__.py
         # for entities created before this fix.
@@ -127,14 +124,8 @@ class SchulmanagerOnlineCalendar(SchoolBoundEntityMixin, CoordinatorEntity, Cale
 
     @property
     def device_info(self) -> Dict[str, Any]:
-        """Return device information."""
-        return {
-            "identifiers": {(DOMAIN, str(self.student_id))},
-            "name": f"Schulmanager - {self.student_name}",
-            "manufacturer": "Schulmanager Online",
-            "model": "Student Schedule",
-            "sw_version": "1.0.0",
-        }
+        """Link to the student's device; its name is set in devices.py only."""
+        return {"identifiers": {(DOMAIN, str(self.student_id))}}
 
     @property
     def student_info(self) -> Dict[str, Any]:

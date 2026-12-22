@@ -127,7 +127,12 @@ def averages_released(stage: str) -> Optional[bool]:
 
 
 def homework_released(settings: Any) -> Optional[bool]:
-    """``homeworkIsVisibleForStudents`` of the classbook, or None when unknown."""
+    """``homeworkIsVisibleForStudents`` of the classbook, or None when unknown.
+
+    Reported only. It is not proven that this flag decides what parents see (an
+    account with the flag false and ``showHomework`` true still receives homework),
+    so it never blocks the homework request; see ``gate``.
+    """
     return _flag(setting_value(settings, "classbook", "homeworkIsVisibleForStudents"))
 
 
@@ -135,16 +140,17 @@ def gate(source: str, active: Optional[FrozenSet[str]], settings: Any) -> Option
     """The reason a request is pointless, or None when it should be sent.
 
     Only two firm facts block a request: the module is missing from a usable list of
-    active modules, or the school's own setting is explicitly false. A request error
-    never leads here; it is classified after the request, from the error itself.
+    active modules, or the school releases no grades at all ("Keine Noten"). Homework
+    is never gated on a setting: ``homeworkIsVisibleForStudents`` is not proven to
+    hide homework from parents, so only a refused request says it is not available.
+    A request error never leads here; it is classified after the request, from the
+    error itself.
     """
     module = MODULE_NAMES.get(source)
     if module is None:
         return None
     if active is not None and module not in active:
         return NOT_ACTIVE
-    if source == "homework" and homework_released(settings) is False:
-        return NOT_RELEASED
     if source == "grades" and grade_release(settings)["stage"] == STAGE_NONE:
         return NOT_RELEASED
     return None

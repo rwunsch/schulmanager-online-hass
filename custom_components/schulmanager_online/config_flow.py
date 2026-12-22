@@ -57,7 +57,7 @@ STEP_OPTIONS_DATA_SCHEMA = vol.Schema(
 def _error_key(err: Exception) -> str:
     """Map a failure to a config flow error."""
     reason = failure_reason(err)
-    if reason in ("invalid_auth", "no_students", "timeout", "invalid_response"):
+    if reason in ("invalid_auth", "no_students", "timeout", "invalid_response", "untrusted_network"):
         return reason
     return "unknown" if reason == "unexpected_error" else "cannot_connect"
 
