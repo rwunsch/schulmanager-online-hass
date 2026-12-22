@@ -2,7 +2,6 @@
 from datetime import timedelta
 
 import pytest
-from homeassistant import config_entries
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.helpers import device_registry as dr, entity_registry as er, issue_registry as ir
 from homeassistant.util import dt as dt_util
@@ -21,6 +20,7 @@ async def configure(hass, result, data):
 
 async def start(hass):
     result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": "user"})
+    result = await configure(hass, result, {"next_step_id": "credentials"})
     return await configure(hass, result, dict(LOGIN))
 
 
@@ -225,7 +225,7 @@ async def test_entry_without_school_list(hass, server):
 # --- data
 
 async def test_unread_counts_per_school(hass, server):
-    entry = await add(hass)
+    await add(hass)
     states = {s.entity_id: s.state for s in hass.states.async_all("sensor") if "unread" in s.entity_id}
     assert sorted(states.values()) == ["1", "1", "2", "2"], states
 

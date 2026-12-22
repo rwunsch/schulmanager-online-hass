@@ -3,6 +3,14 @@
     "step": {
       "user": {
         "title": "Schulmanager Online Inställning",
+        "description": "Hur loggar du in på Schulmanager Online?",
+        "menu_options": {
+          "credentials": "E-post och lösenord",
+          "sso": "Skolkonto / enkel inloggning (experimentell)"
+        }
+      },
+      "credentials": {
+        "title": "Schulmanager Online Inställning",
         "description": "Ange dina Schulmanager Online-inloggningsuppgifter",
         "data": {
           "email": "E-post",
@@ -43,6 +51,26 @@
         "data": {
           "password": "Lösenord"
         }
+      },
+      "sso": {
+        "title": "Logga in med ditt skolkonto (experimentell)",
+        "description": "**Experimental: not yet tested with real single sign-on schools.** For schools that sign in with IServ, Office 365/Microsoft, ID-Broker, VIDIS or logoDIDACT instead of a Schulmanager password.\n\nEnter the name or town of your school to get its direct sign-in link (recommended). Leave the field empty to continue with the general page {start_url}.",
+        "data": {
+          "school": "Skolans namn eller ort (valfritt)"
+        }
+      },
+      "sso_school": {
+        "title": "Välj din skola",
+        "data": {
+          "school_id": "Skola"
+        }
+      },
+      "sso_url": {
+        "title": "Klistra in adressen efter inloggningen",
+        "description": "**Experimental.**\n\n1. Open in a browser:\n{links}\n2. Sign in with your school account.\n3. After the sign-in, copy the **full address** from the address bar. It contains `#userdevice=`.\n4. Paste it here.\n\nIf the address has no `#userdevice=` after signing in on the general page, go back and search for your school: its direct link asks Schulmanager for that address. Keep the address private, it grants access to your account. Home Assistant only stores the remembered device it contains.",
+        "data": {
+          "url": "Adress (URL)"
+        }
       }
     },
     "error": {
@@ -53,7 +81,9 @@
       "timeout": "Connection timeout - please try again",
       "invalid_response": "Received invalid response from server",
       "invalid_code": "The code was not accepted",
-      "untrusted_network": "Skolan tillåter bara inloggning från betrodda nätverk; detta nätverk är blockerat"
+      "untrusted_network": "Skolan tillåter bara inloggning från betrodda nätverk; detta nätverk är blockerat",
+      "invalid_sso_url": "Adressen innehåller inga inloggningsuppgifter (#userdevice=…). Kopiera hela adressen från adressfältet efter inloggningen.",
+      "no_schools_found": "Ingen skola hittades"
     },
     "abort": {
       "already_configured": "Kontot är redan konfigurerat",
@@ -64,7 +94,8 @@
       "no_students": "Inga studenter hittades för detta konto",
       "timeout": "Connection timeout - please try again",
       "invalid_response": "Received invalid response from server",
-      "unknown": "Oväntat fel inträffade"
+      "unknown": "Oväntat fel inträffade",
+      "sso_account_mismatch": "Den här inloggningen hör till ett annat Schulmanager-konto"
     }
   },
   "options": {
@@ -78,13 +109,21 @@
           "include_exams": "Inkludera prov/tester",
           "include_letters": "Inkludera brev/meddelanden",
           "include_grades": "Inkludera betyg (experimentell)",
+          "include_learning": "Include learning courses",
           "schedule_highlight": "Markera schemaändringar (använd emojis)",
           "schedule_hide_cancelled_no_highlight": "Dölj inställda lektioner när markering är av",
           "include_messages": "Include unread messages",
-          "excluded_subjects": "Uteslut ämnen från schemat (kommaseparerade förkortningar)"
+          "excluded_subjects": "Uteslut ämnen från schemat (kommaseparerade förkortningar)",
+          "include_sick_notes": "Load sick notes (sensitive)",
+          "include_classbook": "Load class book entries (sensitive)",
+          "include_absences": "Load absence statistics (sensitive)"
         },
         "data_description": {
-          "excluded_subjects": "Lektioner i dessa ämnen (förkortning eller namn, t.ex. \"Ku, Mu\") utesluts från alla schemasensorer, kalendrar och get_schedule. Lämna tomt för att visa alla."
+          "include_learning": "Shows the number of new learning units per course. Only the course list and the new-unit counts are read; a unit is never opened, so nothing is marked as seen.",
+          "excluded_subjects": "Lektioner i dessa ämnen (förkortning eller namn, t.ex. \"Ku, Mu\") utesluts från alla schemasensorer, kalendrar och get_schedule. Lämna tomt för att visa alla.",
+          "include_sick_notes": "Loads your children's sick notes from Schulmanager into Home Assistant: a \"Sick Today\" binary sensor and a \"Sick Notes\" calendar. These are health data about your child. Home Assistant stores them in its history database and in backups, and every Home Assistant user can see them. Off by default.",
+          "include_classbook": "Loads your children's class book entries (for example remarks on behaviour) into Home Assistant: a \"Class Book\" calendar, a counter for the school year and the event schulmanager_online_classbook_new with the entry text. These are sensitive data about your child. Home Assistant stores them in its history database and in backups, and every Home Assistant user can see them. Off by default.",
+          "include_absences": "Loads your children's absence totals for the school year (days and lessons, excused and unexcused) into Home Assistant as an \"Absences\" sensor. These are sensitive data about your child. Home Assistant stores them in its history database and in backups, and every Home Assistant user can see them. Off by default."
         }
       }
     }
@@ -209,6 +248,18 @@
       },
       "unread_messages_school": {
         "name": "Olästa meddelanden {school}"
+      },
+      "next_parent_teacher_meeting": {
+        "name": "Next Parent-Teacher Meeting"
+      },
+      "new_learning_units": {
+        "name": "New Learning Units"
+      },
+      "classbook_entries": {
+        "name": "Class Book Entries"
+      },
+      "absences": {
+        "name": "Absences"
       }
     },
     "calendar": {
@@ -223,6 +274,15 @@
       },
       "school_calendar": {
         "name": "Skolkalender"
+      },
+      "parent_teacher_meetings": {
+        "name": "Parent-Teacher Meetings"
+      },
+      "sick_notes": {
+        "name": "Sick Notes"
+      },
+      "classbook": {
+        "name": "Class Book"
       }
     },
     "todo": {
@@ -239,6 +299,9 @@
       },
       "schedule_changed": {
         "name": "Schema ändrat"
+      },
+      "sick_today": {
+        "name": "Sick Today"
       }
     },
     "button": {

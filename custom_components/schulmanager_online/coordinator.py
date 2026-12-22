@@ -34,16 +34,28 @@ from .free_hours_utils import (
 )
 from .student_utils import get_api_for_student, student_key
 from .schedule_filter import filter_excluded
+from .sensitive import SensitiveModules
+from .teacher import TeacherTimetables, account_teachers
 
 # How long a school's active modules and release settings are trusted before they are read again.
 MODULE_STATUS_TTL = timedelta(hours=1)
 # When nothing of them could be read, try again after this long instead of a full period.
 MODULE_STATUS_RETRY = timedelta(minutes=5)
 # Modules requested even when the school's module list does not name them: the name
-# mapping (homework -> "classbook") rests on one observed account. Only a refusal of a
-# module missing from the list makes it "not_active"; it is then asked again after this.
-LIST_UNCONFIRMED_MODULES = frozenset({"homework"})
+# mapping (homework -> "classbook", grades -> "grades") rests on one observed account.
+# Only a refusal of a module missing from the list makes it "not_active"; it is then
+# asked again after this.
+LIST_UNCONFIRMED_MODULES = frozenset({"homework", "grades"})
 UNLISTED_REFUSAL_WINDOW = timedelta(hours=6)
+# Optional modules (sick notes, meetings, school calendar, ...) the module list does not
+# name: no entities, but one request at most this often. When it delivers entries, the
+# entry is reloaded once per module and Home Assistant run so the entities appear.
+UNLISTED_PROBE_INTERVAL = timedelta(hours=24)
+# hass.data key: {"probes": {(entry, school, module): last probe}, "confirmed": {(entry, school, module)}}
+_UNLISTED_MODULES = "schulmanager_online_unlisted_modules"
+# A school that failed at setup is probed with a full login; the gap doubles up to the maximum.
+PENDING_PROBE_FIRST_GAP = timedelta(minutes=15)
+PENDING_PROBE_MAX_GAP = timedelta(hours=6)
 # Fields of a student's data that depend on the current time, not only on the server's answer.
 TIME_DERIVED_FIELDS = (
     "current_lesson", "next_lesson", "today_lessons", "today_changes",
@@ -105,6 +117,8 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
         self.login_problems: Dict[Any, str] = {}
         self.report_login_problems: Optional[Callable[[Dict[Any, str]], None]] = None
         self.resume_school: Optional[Callable[[Any], Awaitable[bool]]] = None
+        # Per pending school: (earliest next probe, current gap); see PENDING_PROBE_*.
+        self._pending_backoff: Dict[Any, tuple] = {}
         self._last_class_hours: Dict[Any, Any] = {}
         self._last_letters: Dict[Any, List[Dict[str, Any]]] = {}
         self._account_sources: Dict[str, Dict[Any, Dict[str, Any]]] = {}
@@ -123,6 +137,9 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
         # a later change reloads the entry once so entities match the school again.
         self._blocked_seen: Dict[tuple, bool] = {}
         self._reload_scheduled = False
+        # Opt-in sensitive modules and teacher timetables; they never fail a refresh.
+        self.sensitive = SensitiveModules(self)
+        self.teachers = TeacherTimetables(self)
 
         super().__init__(
             hass,
@@ -172,7 +189,8 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
                         continue
                 self.students = all_students
 
-            if not self.students:
+            # A teacher account has no children: only its own timetable is read.
+            if not self.students and not account_teachers(self.api_instances):
                 stale_data = self._get_stale_data("No students loaded")
                 if stale_data:
                     return stale_data
@@ -188,7 +206,7 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
             start_date = today - timedelta(days=today.weekday())  # Monday of this week
             end_date = start_date + timedelta(weeks=weeks_ahead)
             
-            data = {"students": {}, "last_update": _now_local().isoformat()}
+            data: Dict[str, Any] = {"students": {}, "last_update": _now_local().isoformat()}
 
             # Class hours (period-to-time grid) are institution-wide, not
             # per-student, so fetch each institution's grid at most once per
@@ -374,6 +392,8 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
                 _LOGGER.debug("Retrieved %d letters across all schools", len(all_letters))
 
             data["unread"] = await self._async_get_unread_counts(include_letters)
+            await self.sensitive.async_update(data)
+            await self.teachers.async_update(data)
 
             data["sources"] = {
                 **copy.deepcopy(self._account_sources),
@@ -506,9 +526,10 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
         requested at all. That is a known state, not a failure: its content is the
         valid empty default, and ``availability`` in the source entry says why.
 
-        Homework is the exception for the module list (``LIST_UNCONFIRMED_MODULES``):
-        it is still requested when the list does not name it, and only a refusal makes
-        it ``not_active``. After such a refusal it is skipped for a while.
+        The module list alone never skips homework or grades (``LIST_UNCONFIRMED_MODULES``):
+        they are still requested when the list does not name them, and only a refusal
+        makes them ``not_active``. After such a refusal they are skipped for a while.
+        Grades the school releases to nobody ("Keine Noten") are still not requested.
         """
         info = module_info or {}
         gated = module_status.gate(module, info.get("active_modules"), info.get("settings"))
@@ -517,7 +538,9 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
         if gated == module_status.NOT_ACTIVE and module in LIST_UNCONFIRMED_MODULES:
             refused = self._unlisted_refusals.get((school, module))
             if refused is None or _now_local() - refused >= UNLISTED_REFUSAL_WINDOW:
-                gated, unlisted = None, True
+                # Only the release setting can still gate it (grades: "Keine Noten").
+                gated = module_status.gate(module, None, info.get("settings"))
+                unlisted = gated is None
         elif module_info is not None and gated is None:
             self._unlisted_refusals.pop((school, module), None)
         if gated is not None:
@@ -631,9 +654,51 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
         return self._is_blocked(self._module_source(key, module, data))
 
     def school_module_inactive(self, institution_id: Any, module: str) -> bool:
-        """True only when the school's module list is known and does not name the module."""
+        """True only when the school's module list is known and does not name the module.
+
+        A module that delivered entries although the list lacks it counts as active.
+        """
         modules = (self._module_info.get(institution_id) or {}).get("active_modules")
-        return modules is not None and module not in modules
+        if modules is None or module in modules:
+            return False
+        return self._unlisted_key(institution_id, module) not in self._unlisted_store()["confirmed"]
+
+    def _unlisted_store(self) -> Dict[str, Any]:
+        """Kept in hass.data, so a reload neither repeats a probe nor a reload."""
+        data = getattr(self.hass, "data", None)
+        if not isinstance(data, dict):  # no Home Assistant data: this coordinator only
+            data = self.__dict__.setdefault("_unlisted_local", {})
+        return data.setdefault(_UNLISTED_MODULES, {"probes": {}, "confirmed": set()})
+
+    def _unlisted_key(self, school: Any, module: str) -> tuple:
+        return (self.config_entry.entry_id if self.config_entry else None, school, module)
+
+    def unlisted_probe_due(self, school: Any, module: str) -> bool:
+        """For a module the list lacks: True at most once per UNLISTED_PROBE_INTERVAL.
+
+        A True answer counts as the probe; the caller sends the request.
+        """
+        probes = self._unlisted_store()["probes"]
+        key = self._unlisted_key(school, module)
+        now = _now_local()
+        last = probes.get(key)
+        if last is not None and now - last < UNLISTED_PROBE_INTERVAL:
+            return False
+        probes[key] = now
+        return True
+
+    def confirm_unlisted_module(self, school: Any, module: str) -> None:
+        """A probe of an unlisted module delivered entries: reload once so entities exist."""
+        confirmed = self._unlisted_store()["confirmed"]
+        key = self._unlisted_key(school, module)
+        if key in confirmed or self.config_entry is None:
+            return
+        confirmed.add(key)
+        if self._reload_scheduled:
+            return  # one reload covers every module confirmed meanwhile
+        self._reload_scheduled = True
+        _LOGGER.info("A school module missing from the module list delivered data; reloading once")
+        self.hass.config_entries.async_schedule_reload(self.config_entry.entry_id)
 
     def _reload_if_blocking_changed(self, data: Dict[str, Any]) -> None:
         """Reload the entry once when a module the entities were built for changed.
@@ -720,9 +785,16 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
             or self.config_entry is None
         ):
             return
+        now = _now_local()
         for school_id in sorted(self.pending_school_ids):
+            due, gap = self._pending_backoff.get(school_id, (None, None))
+            if due is not None and now < due:
+                continue
+            gap = PENDING_PROBE_FIRST_GAP if gap is None else min(gap * 2, PENDING_PROBE_MAX_GAP)
+            self._pending_backoff[school_id] = (now + gap, gap)
             try:
                 if await self.resume_school(school_id):
+                    self._pending_backoff.pop(school_id, None)
                     _LOGGER.info("A school that was unavailable at setup is reachable again; reloading")
                     self.hass.config_entries.async_schedule_reload(self.config_entry.entry_id)
                     return
@@ -935,7 +1007,10 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
             event_room = ""
             if isinstance(event_rooms, list) and event_rooms and isinstance(event_rooms[0], dict):
                 event_room = event_rooms[0].get("name", "")
-            lesson_teachers = event_data.get("teachers", []) if lesson.get("type") == "event" else actual_lesson.get("teachers", [])
+            lesson_teachers = (
+                event_data.get("teachers", []) if lesson.get("type") == "event"
+                else actual_lesson.get("teachers", [])
+            )
             original_lesson = self._get_original_lesson_data(lesson, actual_lesson)
             original_subject_data = (
                 original_lesson.get("subject") or lesson.get("originalSubject") or {}
@@ -1481,7 +1556,10 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
                 "current": current,
                 "previous": previous,
                 "field_changes": changes_found,
-                "description": f"Changes in {current.get('subject', 'Unknown')}: {', '.join([c['display_name'] for c in changes_found])}"
+                "description": (
+                    f"Changes in {current.get('subject', 'Unknown')}: "
+                    f"{', '.join([c['display_name'] for c in changes_found])}"
+                )
             }
         
         return None

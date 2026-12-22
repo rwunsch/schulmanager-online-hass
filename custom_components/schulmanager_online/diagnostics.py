@@ -1,18 +1,21 @@
 """Diagnostics support for Schulmanager Online."""
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import UpdateFailed
 
+from . import module_status
 from .api import SchulmanagerAPIError, failure_reason, valid_api_status
 from .const import (
     CONF_LOOKAHEAD_WEEKS,
     OPT_SCHEDULE_HIDE_CANCELLED_NO_HIGHLIGHT,
     OPT_SCHEDULE_HIGHLIGHT,
 )
+from .sensitive import SOURCE_OPTIONS
 
 BOOLEAN_OPTIONS = (
     "include_homework",
@@ -22,9 +25,12 @@ BOOLEAN_OPTIONS = (
     "include_grades",
     OPT_SCHEDULE_HIGHLIGHT,
     OPT_SCHEDULE_HIDE_CANCELLED_NO_HIGHLIGHT,
+    *SOURCE_OPTIONS.values(),  # only whether they are on; their data is never exported
 )
 # Fixed module names: only these are exported, never keys taken from data.
-SOURCE_MODULES = ("schedule", "homework", "grades", "exams", "class_hours", "letters", "unread_letters", "unread_messages")
+SOURCE_MODULES = (
+    "schedule", "homework", "grades", "exams", "class_hours", "letters", "unread_letters", "unread_messages",
+)
 BUNDLE_SOURCES = (
     "not_detected",
     "detected",
@@ -32,6 +38,100 @@ BUNDLE_SOURCES = (
     "previous_detection",
     "emergency_fallback",
 )
+SOURCE_STATES = ("ok", "stale", "not_loaded", "unavailable")
+# Release stages and the module names Schulmanager uses; anything else is not exported.
+GRADE_STAGES = (
+    module_status.STAGE_NONE, module_status.STAGE_GRADES, module_status.STAGE_FINAL,
+    module_status.STAGE_ALL, module_status.STAGE_UNKNOWN,
+)
+MODULE_NAME_PATTERN = re.compile(r"[a-z][a-z0-9_-]{0,39}")
+
+
+def _count(value: Any) -> int | None:
+    return value if type(value) is int and value >= 0 else None
+
+
+def _active_modules(info: Any) -> list[str] | None:
+    """Sorted module names of a school (fixed shape only), None when unknown."""
+    modules = info.get("active_modules") if isinstance(info, dict) else None
+    if not isinstance(modules, (set, frozenset, list, tuple)):
+        return None
+    return sorted(
+        name for name in modules if isinstance(name, str) and MODULE_NAME_PATTERN.fullmatch(name)
+    )
+
+
+def _release(info: Any) -> dict[str, Any] | None:
+    """What the school's settings say about releasing grades and homework."""
+    settings = info.get("settings") if isinstance(info, dict) else None
+    if settings is None:
+        return None
+    grades = module_status.grade_release(settings)
+    return {
+        "homework_visible_for_students": module_status.homework_released(settings),
+        "grades_stage": grades["stage"] if grades["stage"] in GRADE_STAGES else "unknown",
+        "grades_delay_days": _count(grades["delay_days"]),
+    }
+
+
+def _school_sources(student_sources: list[Any]) -> tuple[dict, dict]:
+    """Counts of source status and availability over a school's students."""
+    status: dict[str, dict[str, int]] = {}
+    availability: dict[str, dict[str, int]] = {}
+    for sources in student_sources:
+        if not isinstance(sources, dict):
+            continue
+        for module in SOURCE_MODULES:
+            entry = sources.get(module)
+            if not isinstance(entry, dict):
+                continue
+            state = entry.get("status")
+            if state in SOURCE_STATES:
+                status.setdefault(module, {}).setdefault(state, 0)
+                status[module][state] += 1
+            avail = entry.get("availability")
+            if avail in module_status.AVAILABILITY_STATES:
+                availability.setdefault(module, {}).setdefault(avail, 0)
+                availability[module][avail] += 1
+    return status, availability
+
+
+def _schools(runtime: dict[str, Any], coordinator: Any) -> list[dict[str, Any]]:
+    """Per school, in setup order and without its ID or name: modules, release, sources."""
+    api_instances = runtime.get("api_instances", {})
+    students = runtime.get("students", [])
+    module_info = getattr(coordinator, "_module_info", None)
+    module_info = module_info if isinstance(module_info, dict) else {}
+    data = getattr(coordinator, "data", None)
+    student_data = data.get("students") if isinstance(data, dict) else None
+    student_data = student_data if isinstance(student_data, dict) else {}
+    result = []
+    for school_id, api in api_instances.items():
+        own = [
+            s for s in students if isinstance(s, dict)
+            and (s.get("_institution_id") == school_id or len(api_instances) == 1)
+        ]
+        sources = []
+        for student in own:
+            entry = student_data.get(student.get("_key") or student.get("id"))
+            sources.append(entry.get("_sources") if isinstance(entry, dict) else None)
+        status, availability = _school_sources(sources)
+        info = module_info.get(school_id)
+        bundle_source = getattr(api, "bundle_version_source", None)
+        result.append({
+            "students": len(own),
+            "active_modules": _active_modules(info),
+            "release": _release(info),
+            "source_status": status,
+            "availability": availability,
+            "bundle_version_source": (
+                bundle_source if type(bundle_source) is str and bundle_source in BUNDLE_SOURCES
+                else "unknown"
+            ),
+            "logins_since_start": _count(getattr(api, "login_count", None)),
+            "token_renewals_since_start": _count(getattr(api, "token_renewals", None)),
+        })
+    return result
 
 
 def _source_api_status_counts(coordinator_data: Any) -> dict[str, dict[str, int]]:
@@ -100,6 +200,7 @@ async def async_get_config_entry_diagnostics(
             ),
         })
 
+    error_reason: str | None
     if isinstance(last_exception, UpdateFailed):
         error_reason = "update_failed"
     elif isinstance(last_exception, SchulmanagerAPIError):
@@ -126,6 +227,7 @@ async def async_get_config_entry_diagnostics(
             ),
         },
         "service": services,
+        "schools": _schools(runtime, coordinator),
         "coordinator": {
             "last_update_success": last_update_success if type(last_update_success) is bool else None,
             "last_error_reason": error_reason,

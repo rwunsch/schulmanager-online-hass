@@ -22,7 +22,7 @@ async def async_manual_refresh(coordinator: Any) -> bool:
         return False
     try:
         await coordinator.async_request_refresh()
-        setattr(coordinator, "_last_manual_refresh", now)
+        coordinator._last_manual_refresh = now
     except Exception:
         _LOGGER.debug("Manual refresh failed")
         return False

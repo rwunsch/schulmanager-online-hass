@@ -28,7 +28,6 @@ from .api import (
     SchulmanagerAuthError,
     SchulmanagerTwoFactorError,
     failure_reason,
-    is_temporary_connection_error,
 )
 from .const import CONF_EMAIL, CONF_PASSWORD, DOMAIN
 from .coordinator import SchulmanagerDataUpdateCoordinator
@@ -36,6 +35,7 @@ from .devices import async_register_devices
 from .homework_store import homework_store
 from .manual_refresh import async_manual_refresh
 from .student_utils import student_key
+from .teacher import school_teachers
 
 if TYPE_CHECKING:
     from homeassistant.helpers.device_registry import DeviceEntry
@@ -50,6 +50,8 @@ PLATFORMS: list[Platform] = [
 _STUDENT_KEY = re.compile(r"[0-9]+(-[0-9]+)?")
 # Recorded instead of an owner when several schools shared an ID from the start.
 _SHARED_ID = "shared"
+# End of the unique ID of a teacher entity ("teacher_<school>_<teacher>"), never a student.
+_TEACHER_KEY = re.compile(r"teacher_-?[0-9]+_[0-9]+$")
 
 
 # Keys used by the legacy sensor and calendar classes before version 3.
@@ -79,6 +81,26 @@ _LEGACY_ENTITY_KEYS = {
 }
 
 
+
+# Setup retries come about every 80 s; a device refused this often is not a hiccup.
+DEVICE_REFUSALS_BEFORE_REAUTH = 3
+
+
+def _device_refusals(hass: HomeAssistant) -> dict:
+    return hass.data.setdefault(DOMAIN, {}).setdefault("_device_refusals", {})
+
+
+def _count_device_refusal(hass: HomeAssistant, entry: ConfigEntry, school_id: Any) -> bool:
+    """Count a refused device login; True once it is time to ask for a new sign-in."""
+    refusals = _device_refusals(hass)
+    key = (entry.entry_id, school_id)
+    refusals[key] = refusals.get(key, 0) + 1
+    if refusals[key] < DEVICE_REFUSALS_BEFORE_REAUTH:
+        return False
+    refusals.pop(key)
+    return True
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up Schulmanager Online from a config entry."""
     email = entry.data[CONF_EMAIL]
@@ -102,6 +124,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     pending_school_ids: set = set()
     login_problems: dict[Any, str] = {}
     accepted_logins = 0
+    # A teacher account has no children; its own timetable makes the entry usable.
+    teacher_count = 0
     retry_reason: str | None = None
     failure = "no_students"
 
@@ -127,6 +151,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             # Login result and roster are separate outcomes: an accepted login
             # proves the credentials even if the roster is empty.
             accepted_logins += 1
+            hass.data.get(DOMAIN, {}).get("_device_refusals", {}).pop((entry.entry_id, stored_id), None)
             if not school.get("id"):
                 school["id"] = api.institution_id or 0
             students = await async_load_school(api, school)
@@ -137,12 +162,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             raise
         except Exception as err:
             reason = failure = failure_reason(err)
+            if reason == "device_refused" and _count_device_refusal(hass, entry, stored_id):
+                # Refused again and again: ask for a new sign-in instead of retrying forever.
+                raise ConfigEntryAuthFailed("Schulmanager keeps refusing the remembered device") from err
             if isinstance(err, SchulmanagerTwoFactorError):
                 login_problems[school["id"]] = "two_factor"
                 async_update_school(hass, entry, school["id"], needs_code=True)
             elif isinstance(err, SchulmanagerAuthError):
                 login_problems[school["id"]] = "password"
-            elif is_temporary_connection_error(err):
+            else:
+                # Anything but rejected credentials is retried: an outage, a maintenance
+                # page instead of JSON, an unexpected HTTP status of the login.
                 if reason == "untrusted_network":
                     # Not the credentials: a repair issue explains it, retried slowly.
                     login_problems[school["id"]] = "untrusted_network"
@@ -151,10 +181,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             _LOGGER.warning("Failed to set up a school (%s)", reason)
             continue
         all_students.extend(students)
+        teacher_count += len(school_teachers(school["id"], api))
         api_instances[school["id"]] = api
 
     names = {school["id"]: school.get("name") or "Schulmanager" for school in schools}
-    if not all_students:
+    if not all_students and not teacher_count:
         # Ask the user before retrying: each retry would repeat the rejected login.
         # If a school accepted the password, a new password would not help.
         credential_problems = {
@@ -170,7 +201,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             raise ConfigEntryNotReady(f"Temporary Schulmanager setup failure ({retry_reason})")
         _LOGGER.error("Failed to sign in or load students (%s)", failure)
         return False
-    _LOGGER.info("Found %d students at %d schools", len(all_students), len(api_instances))
+    _LOGGER.info(
+        "Found %d students and %d teachers at %d schools",
+        len(all_students), teacher_count, len(api_instances),
+    )
 
     _async_update_legacy_unique_ids(hass, entry, all_students)
     all_students = _resolve_student_owners(
@@ -353,6 +387,8 @@ def _legacy_registry_entries(
     for entity in er.async_entries_for_config_entry(registry, entry_id):
         if entity.platform != DOMAIN:
             continue
+        if _TEACHER_KEY.search(entity.unique_id):
+            continue  # a teacher's timetable entity shares the prefixes, never a student
         for key in _LEGACY_ENTITY_KEYS.get(entity.domain, ()):
             prefix = f"schulmanager_{key}_"
             if entity.unique_id.startswith(prefix):
@@ -396,6 +432,7 @@ def _resolve_student_owners(
         existing_ids = {
             reg_entry.unique_id.rsplit("_", 1)[-1]
             for reg_entry in er.async_entries_for_config_entry(registry, entry.entry_id)
+            if not _TEACHER_KEY.search(reg_entry.unique_id)
         }
 
     dropped: set[int] = set()
@@ -432,12 +469,14 @@ def _resolve_student_owners(
 async def _async_probe_school(
     hass: HomeAssistant, entry: ConfigEntry, session: Any, school: dict[str, Any]
 ) -> bool:
-    """True when the school accepts the login and lists students again."""
+    """True when the school accepts the login and lists students or teachers again."""
     api = _create_api(hass, entry, session, school)
     try:
         await api.authenticate(**login_arguments(school))
     finally:
         _remember_untrusted_network(hass, entry, school.get("id"), api)
+    if school_teachers(school.get("id"), api):
+        return True
     return bool(await api.get_students())
 
 
@@ -541,7 +580,7 @@ async def _register_custom_cards(hass: HomeAssistant) -> None:
         www_path = Path(__file__).parent / "www"
         card_file = www_path / "schulmanager-schedule-card.js"
         
-        if not card_file.exists():
+        if not await hass.async_add_executor_job(card_file.exists):
             _LOGGER.warning("Card file not found: %s", card_file)
             return
         
@@ -559,7 +598,7 @@ async def _register_custom_cards(hass: HomeAssistant) -> None:
         
         # Copy file content asynchronously
         def copy_card():
-            with open(card_file, 'r', encoding='utf-8') as src:
+            with open(card_file, encoding='utf-8') as src:
                 content = src.read()
             with open(target_file, 'w', encoding='utf-8') as dst:
                 dst.write(content)
@@ -590,7 +629,7 @@ async def _register_custom_cards(hass: HomeAssistant) -> None:
         
         # Check if card content is valid JavaScript
         def check_js_content():
-            with open(target_file, 'r', encoding='utf-8') as f:
+            with open(target_file, encoding='utf-8') as f:
                 content = f.read()
             has_custom_element = 'customElements.define' in content
             has_class_def = 'class SchulmanagerScheduleCard' in content
@@ -612,7 +651,7 @@ async def _async_register_services(hass: HomeAssistant) -> None:
         return
 
     async def _svc_clear_cache(call):
-        for entry_id, data in hass.data.get(DOMAIN, {}).items():
+        for data in hass.data.get(DOMAIN, {}).values():
             api_instances = data.get("api_instances", {})
 
             for school_api in api_instances.values():
@@ -624,22 +663,25 @@ async def _async_register_services(hass: HomeAssistant) -> None:
 
     async def _svc_refresh(call):
         # At most once per 5 minutes per entry (shared with the Refresh button)
-        for entry_id, data in hass.data.get(DOMAIN, {}).items():
+        for data in hass.data.get(DOMAIN, {}).values():
             if coord := data.get("coordinator"):
                 await async_manual_refresh(coord)
 
-    async def _svc_clear_debug(call):
+    def _clear_debug_files() -> None:
+        """Runs in the executor: file system calls block."""
         from pathlib import Path
+        p = Path(hass.config.path("custom_components", "schulmanager_online", "debug"))
+        if p.exists():
+            for child in p.glob("*"):
+                try:
+                    if child.is_file():
+                        child.unlink()
+                except Exception:
+                    pass
+
+    async def _svc_clear_debug(call):
         try:
-            debug_dir = hass.config.path("custom_components", "schulmanager_online", "debug")
-            p = Path(debug_dir)
-            if p.exists():
-                for child in p.glob("*"):
-                    try:
-                        if child.is_file():
-                            child.unlink()
-                    except Exception:
-                        pass
+            await hass.async_add_executor_job(_clear_debug_files)
         except Exception:
             _LOGGER.debug("Clear debug failed")
 

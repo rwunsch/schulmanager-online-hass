@@ -3,6 +3,14 @@
     "step": {
       "user": {
         "title": "Configurazione Schulmanager Online",
+        "description": "Come accedi a Schulmanager Online?",
+        "menu_options": {
+          "credentials": "E-mail e password",
+          "sso": "Account scolastico / single sign-on (sperimentale)"
+        }
+      },
+      "credentials": {
+        "title": "Configurazione Schulmanager Online",
         "description": "Inserisci le tue credenziali Schulmanager Online",
         "data": {
           "email": "Email",
@@ -43,6 +51,26 @@
         "data": {
           "password": "Password"
         }
+      },
+      "sso": {
+        "title": "Accedi con l'account scolastico (sperimentale)",
+        "description": "**Experimental: not yet tested with real single sign-on schools.** For schools that sign in with IServ, Office 365/Microsoft, ID-Broker, VIDIS or logoDIDACT instead of a Schulmanager password.\n\nEnter the name or town of your school to get its direct sign-in link (recommended). Leave the field empty to continue with the general page {start_url}.",
+        "data": {
+          "school": "Nome o città della scuola (facoltativo)"
+        }
+      },
+      "sso_school": {
+        "title": "Scegli la tua scuola",
+        "data": {
+          "school_id": "Scuola"
+        }
+      },
+      "sso_url": {
+        "title": "Incolla l'indirizzo dopo l'accesso",
+        "description": "**Experimental.**\n\n1. Open in a browser:\n{links}\n2. Sign in with your school account.\n3. After the sign-in, copy the **full address** from the address bar. It contains `#userdevice=`.\n4. Paste it here.\n\nIf the address has no `#userdevice=` after signing in on the general page, go back and search for your school: its direct link asks Schulmanager for that address. Keep the address private, it grants access to your account. Home Assistant only stores the remembered device it contains.",
+        "data": {
+          "url": "Indirizzo (URL)"
+        }
       }
     },
     "error": {
@@ -53,7 +81,9 @@
       "timeout": "Connection timeout - please try again",
       "invalid_response": "Received invalid response from server",
       "invalid_code": "The code was not accepted",
-      "untrusted_network": "La scuola consente l'accesso solo da reti attendibili; questa rete è bloccata"
+      "untrusted_network": "La scuola consente l'accesso solo da reti attendibili; questa rete è bloccata",
+      "invalid_sso_url": "L'indirizzo non contiene dati di accesso (#userdevice=…). Copia l'indirizzo completo dalla barra degli indirizzi dopo l'accesso.",
+      "no_schools_found": "Nessuna scuola trovata per questa ricerca"
     },
     "abort": {
       "already_configured": "Account già configurato",
@@ -64,7 +94,8 @@
       "no_students": "Nessuno studente trovato per questo account",
       "timeout": "Connection timeout - please try again",
       "invalid_response": "Received invalid response from server",
-      "unknown": "Errore imprevisto"
+      "unknown": "Errore imprevisto",
+      "sso_account_mismatch": "Questo accesso appartiene a un altro account Schulmanager"
     }
   },
   "options": {
@@ -78,13 +109,21 @@
           "include_exams": "Includi esami/test",
           "include_letters": "Includi lettere/messaggi",
           "include_grades": "Includi voti (sperimentale)",
+          "include_learning": "Include learning courses",
           "schedule_highlight": "Evidenzia modifiche orario (usa emoji)",
           "schedule_hide_cancelled_no_highlight": "Nascondi cancellazioni quando evidenziazione disattivata",
           "include_messages": "Include unread messages",
-          "excluded_subjects": "Escludi materie dall'orario (abbreviazioni separate da virgole)"
+          "excluded_subjects": "Escludi materie dall'orario (abbreviazioni separate da virgole)",
+          "include_sick_notes": "Load sick notes (sensitive)",
+          "include_classbook": "Load class book entries (sensitive)",
+          "include_absences": "Load absence statistics (sensitive)"
         },
         "data_description": {
-          "excluded_subjects": "Le lezioni di queste materie (abbreviazione o nome, ad es. \"Ku, Mu\") vengono escluse da tutti i sensori dell'orario, dai calendari e da get_schedule. Lascia vuoto per mostrarle tutte."
+          "include_learning": "Shows the number of new learning units per course. Only the course list and the new-unit counts are read; a unit is never opened, so nothing is marked as seen.",
+          "excluded_subjects": "Le lezioni di queste materie (abbreviazione o nome, ad es. \"Ku, Mu\") vengono escluse da tutti i sensori dell'orario, dai calendari e da get_schedule. Lascia vuoto per mostrarle tutte.",
+          "include_sick_notes": "Loads your children's sick notes from Schulmanager into Home Assistant: a \"Sick Today\" binary sensor and a \"Sick Notes\" calendar. These are health data about your child. Home Assistant stores them in its history database and in backups, and every Home Assistant user can see them. Off by default.",
+          "include_classbook": "Loads your children's class book entries (for example remarks on behaviour) into Home Assistant: a \"Class Book\" calendar, a counter for the school year and the event schulmanager_online_classbook_new with the entry text. These are sensitive data about your child. Home Assistant stores them in its history database and in backups, and every Home Assistant user can see them. Off by default.",
+          "include_absences": "Loads your children's absence totals for the school year (days and lessons, excused and unexcused) into Home Assistant as an \"Absences\" sensor. These are sensitive data about your child. Home Assistant stores them in its history database and in backups, and every Home Assistant user can see them. Off by default."
         }
       }
     }
@@ -209,6 +248,18 @@
       },
       "unread_messages_school": {
         "name": "Messaggi non letti {school}"
+      },
+      "next_parent_teacher_meeting": {
+        "name": "Next Parent-Teacher Meeting"
+      },
+      "new_learning_units": {
+        "name": "New Learning Units"
+      },
+      "classbook_entries": {
+        "name": "Class Book Entries"
+      },
+      "absences": {
+        "name": "Absences"
       }
     },
     "calendar": {
@@ -223,6 +274,15 @@
       },
       "school_calendar": {
         "name": "Calendario scolastico"
+      },
+      "parent_teacher_meetings": {
+        "name": "Parent-Teacher Meetings"
+      },
+      "sick_notes": {
+        "name": "Sick Notes"
+      },
+      "classbook": {
+        "name": "Class Book"
       }
     },
     "todo": {
@@ -239,6 +299,9 @@
       },
       "schedule_changed": {
         "name": "Orario modificato"
+      },
+      "sick_today": {
+        "name": "Sick Today"
       }
     },
     "button": {

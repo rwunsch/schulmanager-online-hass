@@ -1,7 +1,6 @@
 """Stability tests for Schulmanager Online sensor helpers."""
 from __future__ import annotations
 
-import asyncio
 import importlib
 import sys
 import types
@@ -204,7 +203,7 @@ class CoordinatorFallbackTest(unittest.IsolatedAsyncioTestCase):
 
         api = coordinator.api_instances[1]
         private = "synthetic-student@example.invalid"
-        api.get_schedule.side_effect = asyncio.TimeoutError(private)
+        api.get_schedule.side_effect = TimeoutError(private)
 
         with self.assertLogs(self.coordinator_module._LOGGER, "DEBUG") as logs:
             data = await coordinator._async_update_data()
@@ -422,7 +421,7 @@ class PartialUpdateTest(unittest.IsolatedAsyncioTestCase):
             invalid.append(err)
         for status in (None, "500", True, 0, 600):
             invalid.append(self.module_failure(status))
-        invalid.append(asyncio.TimeoutError())
+        invalid.append(TimeoutError())
         invalid.append(self.error("missing_result"))
         for failure in invalid:
             with self.subTest(failure=repr(getattr(failure, "api_status", None))):
@@ -490,7 +489,7 @@ class PartialUpdateTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(data["students"][5]["homework"]["data"], [])
         self.assertEqual(data["students"][5]["_sources"]["homework"]["last_success"], self.T2.isoformat())
         for failure in (self.error("missing_result"), self.error("invalid_response"),
-                        self.error("access_denied"), asyncio.TimeoutError()):
+                        self.error("access_denied"), TimeoutError()):
             with self.subTest(failure=type(failure).__name__ + getattr(failure, "reason", "")):
                 api.get_homework.return_value = {"status": 200, "data": [{"id": "hw-9"}]}
                 await self.refresh(coordinator, self.T2)
@@ -516,7 +515,7 @@ class PartialUpdateTest(unittest.IsolatedAsyncioTestCase):
         api = self.fake_api()
         coordinator = self.coordinator_for({1: api}, [{"id": 5, "_institution_id": 1}])
         await self.refresh(coordinator, self.T1)
-        api.get_schedule.side_effect = asyncio.TimeoutError()
+        api.get_schedule.side_effect = TimeoutError()
         api.get_homework.reset_mock(); api.get_exams.reset_mock()
         data = await self.refresh(coordinator, self.T2)
         student = data["students"][5]
@@ -570,7 +569,7 @@ class PartialUpdateTest(unittest.IsolatedAsyncioTestCase):
         coordinator = self.coordinator_for({1: api}, [{"id": 5, "_institution_id": 1}])
         await self.refresh(coordinator, self.T1)
         for name in ("get_schedule", "get_class_hours", "get_homework", "get_exams", "get_letters"):
-            getattr(api, name).side_effect = asyncio.TimeoutError()
+            getattr(api, name).side_effect = TimeoutError()
         data = await self.refresh(coordinator, self.T2)
         self.assertEqual(data["students"][5]["_data_status"], "stale")
         self.assertEqual(data["letters"]["data"], [{"id": "l-1", "_institution_id": 1}])
@@ -613,7 +612,7 @@ class PartialUpdateTest(unittest.IsolatedAsyncioTestCase):
         async def probe(school_id):
             if school_id == 22:
                 raise self.api_module.SchulmanagerAuthError("rejected")
-            raise asyncio.TimeoutError()
+            raise TimeoutError()
         coordinator.resume_school = AsyncMock(side_effect=probe)
         await self.refresh(coordinator, self.T1)                 # setup refresh: no probe
         with self.assertLogs(self.coordinator_module._LOGGER, "WARNING"):
@@ -708,15 +707,17 @@ class PartialUpdateTest(unittest.IsolatedAsyncioTestCase):
         coordinator.hass = SimpleNamespace(config_entries=SimpleNamespace(async_schedule_reload=Mock()))
         coordinator.config_entry = SimpleNamespace(entry_id="e1")
         coordinator.pending_school_ids = {22}
-        probe = AsyncMock(side_effect=[asyncio.TimeoutError(), False, True])
+        probe = AsyncMock(side_effect=[TimeoutError(), False, True])
         coordinator.resume_school = probe
         data = await self.refresh(coordinator, self.T1)      # first refresh: no probe yet
         probe.assert_not_awaited()
         self.assertEqual(data["sources"]["pending_schools"], [22])
         await self.refresh(coordinator, self.T2)             # still unreachable
-        await self.refresh(coordinator, self.T2)             # reachable, but no students
+        await self.refresh(coordinator, self.T2)             # backoff: not probed again yet
+        self.assertEqual(probe.await_count, 1)
+        await self.refresh(coordinator, self.T3)             # reachable, but no students
         coordinator.hass.config_entries.async_schedule_reload.assert_not_called()
-        data = await self.refresh(coordinator, self.T3)
+        data = await self.refresh(coordinator, self.T3 + timedelta(minutes=30))
         coordinator.hass.config_entries.async_schedule_reload.assert_called_once_with("e1")
         self.assertEqual(data["students"][5]["_data_status"], "loaded")
 

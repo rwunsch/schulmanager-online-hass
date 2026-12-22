@@ -6,6 +6,10 @@ current session of a school and never signs in: without a valid session, or
 when the server refuses the request or answers in an unknown shape, the
 school simply has no calendar data (logged at debug level). The previous
 data is kept for a while, so a single refusal does not hide the holidays.
+
+A school whose module list does not name the calendar gets no calendar entities and
+is asked at most once per UNLISTED_PROBE_INTERVAL (see the coordinator). When that
+request delivers events, the entry is reloaded once so the entities are created.
 """
 from __future__ import annotations
 
@@ -44,9 +48,12 @@ class CalendarUnavailable(Exception):
 class SchoolCalendarData:
     """Calendar events per school, shared by all entities of a config entry."""
 
-    def __init__(self, hass: HomeAssistant, api_instances: dict[Any, Any]) -> None:
+    def __init__(
+        self, hass: HomeAssistant, api_instances: dict[Any, Any], coordinator: Any = None
+    ) -> None:
         self.hass = hass
         self.api_instances = api_instances
+        self.coordinator = coordinator
         # school ID -> {"events": [SchoolEvent], "fetched": datetime}
         self.schools: dict[Any, dict[str, Any]] = {}
         self._listeners: list[CALLBACK_TYPE] = []
@@ -88,6 +95,11 @@ class SchoolCalendarData:
                 data = self.schools.get(school_id)
                 if data and not force and now - data["fetched"] < REFRESH_INTERVAL - timedelta(minutes=5):
                     continue
+                probing = not school_has_calendar(self.coordinator, school_id)
+                if probing:
+                    due = getattr(self.coordinator, "unlisted_probe_due", None)
+                    if due is None or due(school_id, CALENDAR_MODULE) is not True:
+                        continue
                 try:
                     events = await self._async_fetch(api)
                 except Exception as err:  # never break anything else
@@ -99,6 +111,12 @@ class SchoolCalendarData:
                         self.schools.pop(school_id, None)
                         changed = True
                     continue
+                if probing:
+                    if not events:
+                        continue  # unlisted and empty: no entities, nothing to keep
+                    confirm = getattr(self.coordinator, "confirm_unlisted_module", None)
+                    if confirm is not None:
+                        confirm(school_id, CALENDAR_MODULE)
                 self.schools[school_id] = {"events": events, "fetched": now}
                 changed = True
             if changed:
@@ -128,14 +146,17 @@ class SchoolCalendarData:
             {"moduleName": "calendar", "endpointName": "get-event-categories", "parameters": {}},
         ]
         version = await api._ensure_bundle_version()  # noqa: SLF001  same client, no login
+        token = api.token
         async with asyncio.timeout(REQUEST_TIMEOUT):
             async with api.session.post(
                 CALLS_URL,
                 json={"bundleVersion": version, "requests": requests},
-                headers={"Authorization": f"Bearer {api.token}"},
+                headers={"Authorization": f"Bearer {token}"},
             ) as response:
                 if response.status != 200:
                     raise CalendarUnavailable(f"HTTP {response.status}")
+                if (renew := getattr(api, "adopt_renewed_token", None)) is not None:
+                    renew(response, token)
                 try:
                     body = await response.json()
                 except ValueError:
@@ -162,7 +183,9 @@ def get_school_calendar(hass: HomeAssistant, entry: Any) -> SchoolCalendarData:
     """The school calendar of an entry; created and started by the first platform."""
     runtime = hass.data[DOMAIN][entry.entry_id]
     if "school_calendar" not in runtime:
-        runtime["school_calendar"] = SchoolCalendarData(hass, runtime["api_instances"])
+        runtime["school_calendar"] = SchoolCalendarData(
+            hass, runtime["api_instances"], runtime.get("coordinator")
+        )
         runtime["school_calendar"].async_start(entry)
     return runtime["school_calendar"]
 
@@ -173,6 +196,8 @@ CALENDAR_MODULE = "calendar"
 
 def school_has_calendar(coordinator: Any, institution_id: Any) -> bool:
     """False only when the school's module list is known and lacks the calendar."""
+    if coordinator is None:
+        return True
     inactive = getattr(coordinator, "school_module_inactive", None)
     return not (inactive is not None and inactive(institution_id, CALENDAR_MODULE) is True)
 

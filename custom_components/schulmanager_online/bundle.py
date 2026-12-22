@@ -3,15 +3,26 @@ from __future__ import annotations
 
 import asyncio
 from collections import deque
+from collections.abc import Awaitable, Callable
+from datetime import datetime, timedelta
 from html.parser import HTMLParser
+import logging
 import re
+from typing import Any
 from urllib.parse import urldefrag, urljoin, urlsplit
+import weakref
 
 MAX_RESOURCES = 96
 MAX_DEPTH = 2
 MAX_BYTES = 4 * 1024 * 1024
 RESOURCE_TIMEOUT = 5
 DISCOVERY_TIMEOUT = 30
+# Historical version, used only when discovery failed and nothing better is known.
+EMERGENCY_BUNDLE_VERSION = "3505280ee7"
+# The public entry page is rate limited, so discovery runs at most this often.
+REDISCOVERY_MIN_GAP = timedelta(hours=1)
+
+_LOGGER = logging.getLogger(__name__)
 
 
 class BundleDetectionError(Exception):
@@ -107,7 +118,7 @@ async def detect_bundle_version(session, entry_url: str) -> str:
             # Main entrypoints precede polyfills; everything else keeps source order.
             scripts = sorted(page.scripts, key=lambda ref: "main" not in urlsplit(ref).path)
             queue = deque((resource_url(base, ref), 0) for ref in scripts + page.preloads)
-            seen = set()
+            seen: set[str] = set()
             failures = []
             while queue and len(seen) < MAX_RESOURCES:
                 url, depth = queue.popleft()
@@ -133,3 +144,100 @@ async def detect_bundle_version(session, entry_url: str) -> str:
             )
     except TimeoutError as err:
         raise BundleDetectionError("discovery timeout: total time limit reached") from err
+
+
+class BundleVersionCache:
+    """One bundleVersion for every client that shares an HTTP session.
+
+    Discovery runs once, on first use. A detected version is then kept for good
+    and discovered again only after the server rejected it (``invalidate``). A
+    fallback (discovery failed) is replaced by a new discovery as well. Neither
+    happens sooner than REDISCOVERY_MIN_GAP after the previous discovery. A
+    discovery cancelled by its caller (a timeout) does not count. All
+    schools and entries of one Home Assistant instance share the session and
+    therefore this cache (see ``shared_bundle_cache``).
+    """
+
+    def __init__(self) -> None:
+        self.version: str | None = None
+        self.source = "not_detected"
+        self.last_successful: str | None = None
+        self.last_discovery: datetime | None = None
+        self.discoveries = 0
+        self._rejected = False
+        # Set while the version is a fallback because the last discovery failed.
+        self._fallback = False
+        self._lock = asyncio.Lock()
+
+    def _due(self, now: datetime) -> bool:
+        if self.last_discovery is None or self.version is None:
+            return True
+        return (self._rejected or self._fallback) and (
+            now - self.last_discovery >= REDISCOVERY_MIN_GAP
+        )
+
+    async def get(self, detect: Callable[[], Awaitable[str]]) -> str:
+        """The version to send; discovers it when due, serialized across clients."""
+        async with self._lock:
+            now = datetime.now()
+            if not self._due(now):
+                return self.version  # type: ignore[return-value]
+            previous = self.last_discovery
+            self.last_discovery = now
+            self.discoveries += 1
+            try:
+                version = await detect()
+            except asyncio.CancelledError:
+                # The caller gave up (its own timeout): no attempt was completed.
+                self.last_discovery = previous
+                self.discoveries -= 1
+                raise
+            except BundleDetectionError as err:
+                if self.last_successful:
+                    version, self.source = self.last_successful, "last_api_success"
+                elif self.version and self.version != EMERGENCY_BUNDLE_VERSION:
+                    version, self.source = self.version, "previous_detection"
+                else:
+                    version, self.source = EMERGENCY_BUNDLE_VERSION, "emergency_fallback"
+                self._fallback = True
+                _LOGGER.warning(
+                    "bundleVersion discovery failed (%s); using %s until discovery succeeds",
+                    err, self.source,
+                )
+            else:
+                self.source = "detected"
+                self._rejected = False
+                self._fallback = False
+                _LOGGER.debug("Detected bundleVersion from public app")
+            self.version = version
+            return version
+
+    def invalidate(self, version: str) -> None:
+        """The server rejected ``version``; a later ``get`` may discover again.
+
+        A rejection of a version that was already replaced (another school saw
+        the same rejection first) changes nothing.
+        """
+        if version != self.version:
+            return
+        self._rejected = True
+        if self.last_successful == version:
+            self.last_successful = None
+
+    def confirm(self, version: str) -> None:
+        """The server accepted ``version``."""
+        self.last_successful = version
+
+
+_SHARED_CACHES: Any = weakref.WeakKeyDictionary()
+
+
+def shared_bundle_cache(session: Any) -> BundleVersionCache:
+    """The cache of an HTTP session; Home Assistant has one session per instance."""
+    try:
+        cache = _SHARED_CACHES.get(session)
+        if cache is None:
+            cache = _SHARED_CACHES[session] = BundleVersionCache()
+    except TypeError:  # session cannot be weakly referenced
+        return BundleVersionCache()
+    return cache

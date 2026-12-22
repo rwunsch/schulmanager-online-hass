@@ -1,5 +1,46 @@
 # Changelog
 
+## 2.0.0-beta.3 (2026-12-22)
+
+### Added
+
+- **Diagnostics per school** (without IDs or names): the school's active module names, what its release settings say (homework flag, grade stage and delay), counts of source status and `availability` per source over its students, where the `bundleVersion` came from, and the number of logins and token renewals since start.
+- **Token renewal without a password login.** When an `/api/calls` answer carries a new session token in the `x-new-bearer-token` header (as described by another Schulmanager integration), it replaces the current one; its expiry is read from the token (`exp`, unverified), otherwise one hour. The token is never logged. **Not verified against the live server:** if the header never comes, nothing changes.
+- Code checks in CI: a new `lint` job runs ruff (`E`, `F`, `W`, `I`, `B`, `UP`, line length 120) and a lenient mypy on `custom_components`. Configuration and the reasons for each ignored rule are in `pyproject.toml`.
+
+### Changed
+
+- **The `bundleVersion` is discovered once per Home Assistant start** and shared by all schools and entries, instead of once per school and hour. It is discovered again only after the server rejects it, and at most once an hour, because the public entry page is rate limited. The fallbacks are unchanged (last version the server accepted, previous detection, built-in value); while one is in use, discovery is tried again at most once an hour.
+- **Grades are no longer skipped only because the school's active-module list does not name them**, the same rule as for homework: they are requested anyway and become `not_active` only when the request is refused, and are then skipped for six hours. Grades a school releases to nobody (stage `none`) are still not requested.
+- A client without a password never sends a password login; it reports the login as rejected instead.
+- The first setup step is a menu; the e-mail/password form is now the step `credentials`.
+
+### Fixed
+
+- A duplicate `except` branch, an unused variable and unused imports; `get_schedule` and `get_exams` had invalid date annotations.
+- A server that keeps answering HTTP 401/403 no longer causes one password or device login per request: one new login per token, then none for a minute.
+- A maintenance page, an unexpected HTTP status or another non-credential failure at login no longer stops the setup for good; the setup is retried. Only rejected credentials start reauthentication.
+- A remembered device (the only credential of a school-account entry) is no longer deleted on any refused device login, only on HTTP 401 or an explicit "invalid device" answer; other refusals are retried, and after three in a row Home Assistant asks for a new sign-in instead of retrying forever.
+- An ended session (HTTP 401) on an optional read (meetings, sick notes, class book, absences, teacher timetable, module list) no longer counts as a refusal that hides the data for six hours; it is asked again at the next interval. The session lifetime is now taken from the login token's `exp`.
+- A failed `bundleVersion` discovery is tried again after an hour instead of only after a rejection; a request timeout during discovery no longer counts as an attempt.
+- Sick notes, class book, absences, meetings, parent talks, conferences, learning units and the school calendar are no longer silently dropped when the school's module list lacks their (partly guessed) name: such a module is asked once a day, and when it delivers entries the entry reloads once and its entities appear.
+- The event `schulmanager_online_classbook_new` no longer carries the child's name, the teacher or the entry text, because events are stored in the recorder; it now has an `entry_id`. How to exclude events from the recorder: [Sensitive modules](documentation/Sensitive_Modules.md).
+- Parent-talk appointments and booked meetings without a student are no longer shown for every child; only conferences without a student are.
+- Meeting timestamps without a time zone are read in Home Assistant's time zone, like schedule and exam times, instead of UTC (unverified, see [Meetings](documentation/Meetings.md)).
+- Teacher timetable entities no longer cause an "older version" warning at every start, and can no longer hold back a student whose ID equals the teacher's.
+- The "clear debug" service and the card registration no longer touch the file system in the event loop.
+- A late token renewal for an old session can no longer overwrite a newer login.
+- A school that was unreachable at setup is probed with a growing gap (15 minutes, doubling up to 6 hours) instead of a full login at every refresh.
+- **Parent-Teacher Meetings** calendar and **Next Parent-Teacher Meeting** sensor per student: booked meetings (`meetings`), parent-talk appointments (`parenttalks` rounds, cancelled ones left out) and upcoming conferences (`conferences`; one without a student is shown for every student of the school). The sensor's state is the start of the next appointment; attributes `count`, `booking_open` with `booking_label` and `booking_until` (a parent-talk round whose booking window is open), the upcoming list (not recorded) and per-part `sources`. Fetched at most every two hours per school with the existing session, never with a login; a refused part is skipped for six hours, an odd answer keeps the previous data. Entities exist only when the school's module list names one of the modules (or the list is unknown). The requests are verified live, but only with empty answers: the item fields are partly **inferred**, see [Meetings](documentation/Meetings.md).
+- Option **Include learning courses** (default off): sensor **New Learning Units** per student with the count per course (not recorded). Only `get-learning-courses` and `get-new-learning-units-by-course` are read; a learning unit is never opened, so nothing is marked as seen. The new-units request and answer are **not verified**.
+- **Opt-in sensitive modules, each off by default** ([Sensitive modules](documentation/Sensitive_Modules.md)). Their option descriptions state that they load sensitive data about the child into Home Assistant (history database, backups). All of them are read at most once per hour per school, never log in, are skipped for six hours after a refusal, survive odd answers without breaking the refresh, and are never part of diagnostics:
+  - **Sick notes**: binary sensor *Sick Today* (attribute `unexcused_count`) and calendar *Sick Notes*. Only the account's own children are requested (`studentId $in [...]`, notes ending in the last 30 days); `sick/get-unexcused-sick-notes` was verified on a live parent account and is not sent for accounts that also have teachers.
+  - **Class book entries**: calendar *Class Book*, sensor *Class Book Entries* (current school year) and the event `schulmanager_online_classbook_new`, fired only after a successful first fetch has seeded the known entries.
+  - **Absence statistics**: sensor *Absences* with days and lessons, excused and unexcused, when the school answers; skipped otherwise.
+- **Teacher accounts (untested)**: when the login lists `associatedTeachers`, the teacher's own timetable with substitutions as a calendar and current/next lesson sensors on a teacher device. Parent accounts are unchanged.
+- **Teacher-only accounts can be set up (untested against a real teacher account).** An account whose login lists `associatedTeachers` but no child is no longer refused with "no students", by e-mail/password or by school account (SSO). Setup loads, the teacher device with its timetable appears, and nothing per child is requested (no schedules, homework or meetings for children). An account with neither children nor teachers is still refused with "no students".
+- **Sign in with a school account (single sign-on) — EXPERIMENTAL, untested against real SSO schools.** For schools that use IServ, Office 365/Microsoft, ID-Broker, VIDIS or logoDIDACT instead of a Schulmanager password. Setup now starts with a choice between e-mail/password and school account. The school search shows the school's direct sign-in links; after signing in in the browser, paste the full address (with `#userdevice=`). The device in it is stored like a two-factor device and renewed the same way; no password is stored. A revoked device leads to reauthentication asking for a new address, never to a password login. Reconfigure works the same way. See [SSO login](documentation/SSO_Login.md). Probe endpoints and address format follow MichelFR/ha-schulmanager-online (MIT, see NOTICE).
+
 ## 2.0.0-beta.2
 
 ### Breaking changes
