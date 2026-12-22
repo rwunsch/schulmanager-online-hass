@@ -30,6 +30,8 @@ BREAKDOWN = (
     ("03-calendar-overrides.yaml", "03-kalenderregeln", 0, "03", "Platz für eigene Termine", "Projekttag, ausgeblendete Stunde und eine zusätzliche AG."),
     ("04-badges.yaml", "04-badges", 0, "04", "Schulstatus als Badges", "Fünf Kennzahlen aus dem Stundenplan, direkt oben im Dashboard."),
     ("05-week-grid.yaml", "05-wochentafel", 0, "05", "Die ganze Woche als Tafel", "Montag bis Freitag, mit Zeiten, Räumen, Änderungen und Prüfungen."),
+    ("06-grades.yaml", "06-noten", 0, "06", "Noten nach Fach", "Einzelnoten, Notenbereiche, Endnoten und ein klar gekennzeichneter eigener Durchschnitt."),
+    ("07-homework.yaml", "07-hausaufgaben", 0, "07", "Hausaufgaben nach Datum", "Nach Tag gruppiert, ohne erfundene Fälligkeit."),
 )
 
 
@@ -41,6 +43,67 @@ def lesson(day, hour, time, subject, room="", teacher="", kind="regularLesson", 
     return {
         "date": day, "class_hour": hour, "time": time, "subject": subject,
         "type": kind, "room": room, "teacher": teacher, **fields,
+    }
+
+
+GRADES = "sensor.example_grades_overview"
+HOMEWORK = "sensor.example_homework_overview"
+
+
+def grade(day, value, kind, block, weighting, system=0):
+    return {"date": day, "value": value, "kind": kind, "grading_system": system,
+            "weighting": weighting, "block": block, "type": ""}
+
+
+def grades_overview():
+    """Fictional grades by subject, shaped like the Grades Overview sensor (no real data)."""
+    written, oral = "Schriftliche Noten", "Mündliche Noten"
+    subjects = [
+        {"subject": "Biologie", "abbreviation": "Bio", "grades_count": 2, "average": 2.5,
+         "grades": [grade("2030-11-14", "2", "individual", oral, 1),
+                    grade("2031-01-16", "3", "grading_event", written, 2)],
+         "final_grades": []},
+        {"subject": "Deutsch", "abbreviation": "De", "grades_count": 3, "average": 2.77,
+         "grades": [grade("2030-10-09", "2+", "individual", oral, 1),
+                    grade("2030-12-04", "3", "grading_event", written, 2),
+                    grade("2031-01-22", "3-", "individual", oral, 1)],
+         "final_grades": [{"value": "3", "period": "firstSemester", "authorized": True}]},
+        {"subject": "Mathematik", "abbreviation": "Ma", "grades_count": 3, "average": 2.0,
+         "grades": [grade("2030-10-17", "1", "individual", oral, 1),
+                    grade("2030-12-12", "2", "grading_event", written, 2),
+                    grade("2031-01-29", "3", "grading_event", written, 2)],
+         "final_grades": [{"value": "2", "period": "firstSemester", "authorized": True}]},
+        {"subject": "Sport", "abbreviation": "Sp", "grades_count": 0, "average": "",
+         "grades": [grade("2031-01-20", "12", "individual", oral, 1, system=1)],
+         "final_grades": []},
+    ]
+    return {
+        "subjects": subjects, "grading_period_type": "entireYear", "count": 9, "shown_count": 9,
+        "truncated": False, "average_type": "unweighted", "official_average": False,
+        "grading_system": "grade_1_6", "average_released": True, "release_stage": "all",
+        "availability": "available", "source_status": {"status": "ok"},
+    }
+
+
+def homework_overview():
+    """Fictional homework grouped by date, shaped like the Homework Overview sensor."""
+    def day(offset):
+        return (DEMO_TIME + timedelta(days=offset)).date().isoformat()
+
+    def item(subject, text, offset):
+        return {"subject": subject, "homework": text, "date": day(offset)}
+
+    groups = [
+        {"date": day(3), "items": [item("Deutsch", "Aufsatz überarbeiten", 3)]},
+        {"date": day(1), "items": [item("Biologie", "Buch S. 43, Aufgabe 3", 1),
+                                   item("Englisch", "Vokabeln Unit 4 lernen", 1)]},
+        {"date": day(0), "items": [item("Mathematik", "Arbeitsblatt 7, Aufgaben 1–4", 0)]},
+        {"date": "2031-01-31", "items": [item("Kunst", "Skizze zum Thema Weltraum", 0) | {"date": "2031-01-31"}]},
+    ]
+    return {
+        "by_date": groups, "count": 5, "shown_count": 5, "truncated": False,
+        "window_days_back": 28, "date_meaning": "lesson_date", "due_date_available": False,
+        "availability": "available", "source_status": {"status": "ok"},
     }
 
 
@@ -85,6 +148,8 @@ def demo_fixture():
             (DEMO_TIME + timedelta(days=1)).date().isoformat()], "data_status": "loaded"}),
         "sensor.example_lessons_changes_today": ("2", {"count": 2}),
         "sensor.example_exams_upcoming": ("2", {"exams": [biology, french]}),
+        GRADES: ("9", grades_overview()),
+        HOMEWORK: ("5", homework_overview()),
     }
 
     def event(start, end, summary, description, location=""):
@@ -154,7 +219,7 @@ def cards(filename, index, states):
         return [("Übersicht am oberen Rand", f'<ul class="badges">{badges}</ul>')]
     return [
         (card["title"], environment(states).from_string(card["content"]).render())
-        for card in view["cards"]
+        for card in view["cards"] if card.get("type") == "markdown"
     ]
 
 
@@ -262,6 +327,8 @@ def automated_checks(source, events):
     check("grid-keeps-later-periods-and-excludes-weekends", "<th>9</th>" in grid_variant
           and "Späte Demo-Stunde" in grid_variant and "Wochenend-Termin" not in grid_variant)
 
+    grades_checks(source, check)
+
     package = yaml.safe_load(demo_package(source))
     rendered_ids = {}
     runtime = environment(source)
@@ -274,6 +341,69 @@ def automated_checks(source, events):
         rendered_ids[entity] = sensor["state"]
     check("demo-package-generates-all-expected-entities", rendered_ids.keys() == source.keys())
     return checks, {**source, RULE_SENSOR: (state, attrs)}
+
+
+def grades_checks(source, check):
+    """Grades and homework examples: grouping, labels and every empty or error state."""
+    def grades(**changes):
+        state, attrs = source[GRADES]
+        return cards("06-grades.yaml", 0, {**source, GRADES: (state, {**attrs, **changes})})[0][1]
+
+    def homework(**changes):
+        state, attrs = source[HOMEWORK]
+        return cards("07-homework.yaml", 0, {**source, HOMEWORK: (state, {**attrs, **changes})})[0][1]
+
+    page = grades()
+    check("grades-grouped-by-subject-with-blocks-and-weights", all(token in page for token in [
+        "Biologie", "Deutsch", "Mathematik", "Mündliche Noten", "Schriftliche Noten", "×2", "14.11."]))
+    check("grades-final-grades-have-their-own-column-and-period", "<th>Endnote</th>" in page
+          and "(1. Halbjahr)" in page and "<strong>2</strong> (1. Halbjahr)" in page)
+    check("grades-period-is-named", "Bewertungszeitraum:** Gesamtes Schuljahr" in page
+          or "Gesamtes Schuljahr" in page)
+    check("grades-average-is-labelled-unweighted-and-not-official",
+          "<th>Ø (eigene Berechnung)</th>" in page and "ungewichtete" in page
+          and "offizielle Schulmanager-Durchschnitt" in page and "2,50" in page)
+    check("grades-points-are-marked-and-get-no-average", "<strong>12</strong> P." in page
+          and "<td>–</td> </tr>" in page)
+    withheld = grades(average_released=False)
+    check("grades-withheld-average-is-explained-not-shown", "keine Durchschnitte frei" in withheld
+          and "offizielle Schulmanager-Durchschnitt" not in withheld)
+    check("grades-not-active-not-released-empty-and-missing-differ",
+          len({grades(availability="not_active", subjects=[]), grades(availability="not_released", subjects=[]),
+               grades(subjects=[]), cards("06-grades.yaml", 0, {})[0][1]}) == 4)
+    check("grades-state-texts", "nicht aktiv" in grades(availability="not_active")
+          and "nicht freigegeben" in grades(availability="not_released")
+          and "noch keine Noten" in grades(subjects=[]) and "Keine Notendaten" in cards("06-grades.yaml", 0, {})[0][1])
+    check("grades-stale-warning", "zuletzt geladenen Daten" in grades(source_status={"status": "stale"}))
+    check("grades-truncation-is-announced", "ersten 9 von 12" in grades(truncated=True, count=12))
+    check("grades-text-is-escaped", "&lt;script&gt;" in grades(subjects=[{
+        "subject": "<script>alert(1)</script>", "abbreviation": "x", "grades": [], "final_grades": [],
+        "average": "", "grades_count": 0}]))
+    check("grades-subject-without-name-is-labelled", "Ohne Fach" in grades(subjects=[{
+        "subject": "", "abbreviation": "", "grades": [], "final_grades": [], "average": "", "grades_count": 0}]))
+
+    page = homework()
+    check("homework-grouped-by-date-newest-first",
+          page.index("Do 06.02.") < page.index("Di 04.02.") < page.index("Mo 03.02.") < page.index("Fr 31.01."))
+    check("homework-subject-and-task-per-row", all(token in page for token in [
+        "Biologie", "Buch S. 43, Aufgabe 3", "Mathematik", "Arbeitsblatt 7"]))
+    check("homework-never-claims-due-or-overdue", "überfällig" not in page.lower()
+          and "fällig am" not in page.lower() and "kein Fälligkeitsdatum" in page)
+    check("homework-date-is-explained-as-lesson-date", "Tag der Unterrichtsstunde" in page)
+    check("homework-state-texts", "nicht aktiv" in homework(availability="not_active", by_date=[])
+          and "nicht freigegeben" in homework(availability="not_released", by_date=[])
+          and "keine Hausaufgaben eingetragen" in homework(by_date=[])
+          and "Keine Hausaufgabendaten" in cards("07-homework.yaml", 0, {})[0][1])
+    check("homework-undated-group-and-stale-warning",
+          "Ohne Datum" in homework(by_date=[{"date": None, "items": [
+              {"subject": "Ethik", "homework": "Text", "date": ""}]}])
+          and "zuletzt geladenen Daten" in homework(source_status={"status": "stale"}))
+    check("homework-text-is-escaped", "&lt;script&gt;" in homework(by_date=[{"date": DEMO_DAY, "items": [
+        {"subject": "<script>alert(1)</script>", "homework": "x", "date": DEMO_DAY}]}]))
+    check("homework-truncation-is-announced", "letzten 28 Tage" in homework(truncated=True, count=140))
+    check("homework-todo-card-is-local-only", any(
+        card.get("type") == "todo-list" and "lokal" in card["title"]
+        for card in yaml_file("07-homework.yaml")["views"][0]["cards"]))
 
 
 def table_markup(content):
@@ -323,7 +453,7 @@ def document(cards_content, index, title, subtitle):
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; base-uri 'none'; img-src 'none'">
 <title>{escape(title)} – Schulmanager Demo</title><style>{css}</style></head>
 <body><main><header><div class="eyebrow"><span>SCHULMANAGER ONLINE</span><span class="tag">PSEUDODATEN</span></div>
-<div class="hero"><div><p class="kicker">BEISPIEL {index} / 05</p><h1>{escape(title)}</h1>
+<div class="hero"><div><p class="kicker">BEISPIEL {index} / 07</p><h1>{escape(title)}</h1>
 <p class="subtitle">{escape(subtitle)}</p></div><div class="date"><b>03</b><span>FEB · 2031</span></div></div>
 <p class="identity">Demo-Schüler 01 <span>·</span> Fiktive Demo-Schule</p></header>
 {sections}<footer>ISOLIERTE DEMO · Alle Namen, Räume und Termine sind frei erfunden.</footer></main></body></html>"""

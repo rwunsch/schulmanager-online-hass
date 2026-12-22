@@ -70,7 +70,8 @@ def loaded():
             sys.modules[PRIVATE_PACKAGE] = package
             _LOADED = types.SimpleNamespace(**{
                 name: importlib.import_module(f"{PRIVATE_PACKAGE}.{name}")
-                for name in ("grades_utils", "response_utils", "api", "coordinator", "sensor")
+                for name in ("grades_utils", "response_utils", "module_status", "homework_sensors",
+                             "api", "coordinator", "sensor")
             })
     return _LOADED
 
@@ -888,12 +889,17 @@ class GradesThroughCoordinatorTests(CoordinatorTestCase):
         # points, annotations and final grades never enter an average.
         self.assertEqual(overall.native_value, 2.75)
         self.assertEqual(overall.extra_state_attributes, {
-            "subjects": {"Ma": 2.35, "De": 3.15}, "total_numeric_grades": 4})
+            "subjects": {"Ma": 2.35, "De": 3.15}, "total_numeric_grades": 4,
+            # Additive labels: the average is the integration's own, unweighted calculation.
+            "excluded_grades": 2, "average_type": "unweighted", "official_average": False,
+            "grading_system": "grade_1_6", "average_released": None, "release_stage": None})
         self.assertEqual(set(per_subject), {"Ma", "De"})
         self.assertEqual(per_subject["Ma"].native_value, 2.35)
         self.assertEqual(per_subject["De"].native_value, 3.15)
         self.assertEqual(per_subject["De"].extra_state_attributes, {
-            "subject": "Deutsch", "subject_abbrev": "De", "grades_count": 2})
+            "subject": "Deutsch", "subject_abbrev": "De", "grades_count": 2,
+            "average_type": "unweighted", "official_average": False, "grading_system": "grade_1_6",
+            "average_released": None, "release_stage": None})
         # Entity identity and names are unchanged.
         self.assertEqual(overall._attr_unique_id, f"schulmanager_grades_overall_{STUDENT_A}")
         self.assertEqual(per_subject["Ma"]._attr_unique_id, f"schulmanager_grades_avg_{STUDENT_A}_ma")

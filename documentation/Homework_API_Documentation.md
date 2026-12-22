@@ -1,406 +1,90 @@
-# Homework API - Detailed Documentation
+# Homework: what the data says and how the integration uses it
 
-## 🎯 Overview
+This page records what is known about homework in Schulmanager Online and what the integration claims from it. Every statement carries an evidence class (see below). Nothing on this page comes from a real account's homework data: no account with homework released for parents was available. Examples are synthetic.
 
-The Homework API enables retrieving homework assignments for students via the `classbook` module of the Schulmanager Online API. This documentation describes the implementation, data structures, and usage.
+## Evidence classes
 
-## 📡 API Endpoint
+| Class | Meaning |
+|---|---|
+| **A** Vendor documentation | Official help pages of Schulmanager Online (read December 2026) |
+| **B** Vendor screenshot | Official screenshot on a help page; shows the user interface, not field names |
+| **C** Static web-client analysis | Read from the public JavaScript the web application serves to everybody (no login) |
+| **D** Authenticated API test | Observed with a real account, status codes and counts only |
+| **E** Synthetic test data | Invented fixtures of this repository's tests; they test our code, not the API |
+| **F** Unconfirmed assumption | Plausible, but without evidence |
 
-### Retrieve Homework
+## The request
 
-**Endpoint**: `classbook/get-homework`
-**Method**: POST
-**Module**: `classbook`
-
-```http
-POST /api/calls
-Authorization: Bearer <jwt_token>
-Content-Type: application/json
-
-{
-  "bundleVersion": "3505280ee7",
-  "requests": [
-    {
-      "moduleName": "classbook",
-      "endpointName": "get-homework",
-      "parameters": {
-        "student": {"id": 1234567}
-      }
-    }
-  ]
-}
-```
-
-## 📊 Response Structure
-
-### Successful Response
+| Fact | Evidence |
+|---|---|
+| The homework page sends module `classbook`, endpoint `get-homework`, parameter `student: {id}` | C |
+| The page reads the answer as a list, sorts it by `date` and `subject`, newest first, and groups it by `date` | C |
+| Parents and students see a list headed by one day per group, with the subject and the task text below | B (screenshot of the parent view) |
+| The integration sends exactly this request and accepts `data: [...]`, `data: {homeworks: [...]}` and `homeworks: [...]` | E |
+| `classbook/get-homework` answered a nested `500` for one parent account whose school had not released homework | D |
 
 ```json
-{
-  "results": [
-    {
-      "status": 200,
-      "data": [
-        {
-          "id": 12345,
-          "subject": "Mathematics",
-          "homework": "Work on problems p. 45, No. 1-10",
-          "date": "2025-09-16",
-          "teacher": "Mr. Schmidt",
-          "completed": false,
-          "createdAt": "2025-09-11T08:30:00.000Z",
-          "updatedAt": "2025-09-11T08:30:00.000Z"
-        },
-        {
-          "id": 12346,
-          "subject": "German",
-          "homework": "Memorize poem 'Der Erlkönig'",
-          "date": "2025-09-17",
-          "teacher": "Mrs. Müller",
-          "completed": true,
-          "createdAt": "2025-09-10T14:20:00.000Z",
-          "updatedAt": "2025-09-12T16:45:00.000Z"
-        },
-        {
-          "id": 12347,
-          "subject": "English",
-          "homework": "Learn Vocabulary Unit 3",
-          "date": "2025-09-18",
-          "teacher": "Mrs. Johnson",
-          "completed": false,
-          "createdAt": "2025-09-12T10:15:00.000Z",
-          "updatedAt": "2025-09-12T10:15:00.000Z"
-        }
-      ]
-    }
-  ]
-}
+{"moduleName": "classbook", "endpointName": "get-homework", "parameters": {"student": {"id": 1}}}
 ```
 
-### Data Field Description
+## Fields
 
-| Field | Type | Description |
-|-------|------|-------------|
-| `id` | `number` | Unique homework assignment ID |
-| `subject` | `string` | Subject name (direct string) |
-| `homework` | `string` | Homework description |
-| `date` | `string` | Due date (ISO format: YYYY-MM-DD) |
-| `teacher` | `string` | Teacher name |
-| `completed` | `boolean` | Status: completed (true) or pending (false) |
-| `createdAt` | `string` | Creation date (ISO format) |
-| `updatedAt` | `string` | Last update (ISO format) |
+| Field | Status | Evidence |
+|---|---|---|
+| `date` | Confirmed field. Day of the lesson the homework was entered for, **not a due date** (see below) | C, B |
+| `subject` | Confirmed field, plain text | C |
+| `homework` | Confirmed field, plain text | C |
+| `id` | **Not confirmed.** Not used by the web client for homework; the integration does not rely on it | F |
+| `teacher` | **Not confirmed** | F |
+| `completed` | **Not confirmed.** The web client shows no completion state for homework | F |
+| `createdAt`, `updatedAt` | **Not confirmed** | F |
+| `dueDate` | **Not confirmed.** The web client has no homework due date (the only `dueDate` fields in the client belong to invoices) | C |
 
-## 🐍 Python Implementation
+Earlier versions of this page listed `id`, `teacher`, `completed`, `createdAt` and `updatedAt` as response fields with example values. Those came from an unverified description. They are not part of what the integration relies on.
 
-### API Client Method
+## What the `date` means
 
-```python
-async def get_homework(self, student_id: int) -> Dict[str, Any]:
-    """Get homework for a student using the classbook module."""
-    requests = [
-        {
-            "moduleName": "classbook",
-            "endpointName": "get-homework",
-            "parameters": {"student": {"id": student_id}}
-        }
-    ]
-    
-    try:
-        response = await self._make_api_call(requests)
-        responses = response.get("responses", [])
-        
-        if not responses:
-            raise SchulmanagerAPIError("No homework response")
-        
-        homework_data = responses[0]
-        
-        if homework_data.get("status") != 200:
-            raise SchulmanagerAPIError(f"Homework request failed: {homework_data.get('status')}")
-        
-        # Extract homework data - can be direct list or nested
-        homeworks = homework_data.get("homeworks", homework_data.get("data", []))
-        
-        _LOGGER.debug("Found %d homework assignments for student %d", len(homeworks), student_id)
-        
-        return homework_data
-        
-    except Exception as e:
-        _LOGGER.error("Failed to get homework for student %d: %s", student_id, e)
-        raise SchulmanagerAPIError(f"Failed to get homework: {e}") from e
-```
+* The classbook export of the web client lists homework as a column of a taught lesson: date, class hour, subject, lesson content, **homework**, comment (C).
+* The setting that releases homework to parents and students is described by the client as: parents and students see, for every day, a list of the homework that was *assigned* (“für jeden Tag eine Liste der aufgegebenen Hausaufgaben”) (C).
+* The web client has a teacher-side lookup `get-homework-of-day` keyed by date, lesson and substitution (C).
+* The vendor's help page on homework visibility does not say what the date is (A).
 
-### Fallback Implementation
+So the `date` is the date of the lesson the homework was entered for. The integration therefore treats it as a **lesson date** and does not claim that something is due on that day. Whether homework is usually due at the next lesson of the subject is a school habit, not something the data says.
 
-```python
-async def get_homework_legacy(self, student_id: int) -> Dict[str, Any]:
-    """Get homework using legacy method (fallback)."""
-    requests = [
-        {
-            "method": "homeworks/get-homeworks",
-            "data": {"studentId": student_id}
-        }
-    ]
-    
-    try:
-        response = await self._make_api_call(requests)
-        # ... similar implementation
-        return homework_data
-        
-    except Exception as e:
-        _LOGGER.error("Failed to get homework (legacy) for student %d: %s", student_id, e)
-        raise SchulmanagerAPIError(f"Failed to get homework (legacy): {e}") from e
-```
+## What the integration does with it
 
-## 📊 Sensor Integration
+| Feature | Behaviour |
+|---|---|
+| Homework Due Today / Due Tomorrow | Count the items dated today and tomorrow. Names and entity IDs are unchanged; attributes `date_meaning: lesson_date` and `due_date_available: false` say what the date is |
+| Homework Upcoming | Items dated within the next seven days after today |
+| Homework Overdue | **Unknown.** Without a due date and without a completion state nothing can be called overdue. The sensor has no value (`unknown`) and the attribute `reason` is `no_due_date_in_schulmanager_data`. Earlier versions counted every past item |
+| Homework Overview (new) | All items grouped by date, newest day first, for dashboards: the last 28 days and everything ahead, at most 100 items. The list is kept out of the recorder database |
+| To-do list | One list per student, newest date first. Items carry no due date. Ticking an item saves the status locally in Home Assistant across restarts without sending it to Schulmanager |
+| Calendar | One event per item on its date at a fixed 18:00 display slot. The slot is a display choice, not a deadline; the description says “lesson date, no due date provided” |
+| Event `schulmanager_homework_new` | Fired for new items; unchanged |
 
-### Homework Sensors
+Items whose `date` is missing or malformed belong to no day. They never raise an error, are counted in `undated_count`, and appear last in the overview and the to-do list.
 
-The Homework API is integrated into 4 different sensors:
+For automations: to be reminded in the evening of what was entered today, trigger on the count of “Homework Due Today” or on the new-homework event. Do not use “Homework Overdue”.
 
-1. **Homework Due Today** - Homework due today
-2. **Homework Due Tomorrow** - Homework due tomorrow
-3. **Homework Overdue** - Overdue homework
-4. **Homework Upcoming** - Upcoming homework (7 days)
+## Visibility, modules and errors
 
-### Sensor Logic
+| Fact | Evidence |
+|---|---|
+| By default parents and students cannot see homework; the school enables it in the classbook settings under “Sichtbar für Schüler/Eltern” | A, B |
+| The setting is `homeworkIsVisibleForStudents` of the classbook; `showHomework` and `topicsAreVisibleForStudents` are other settings (`showHomework` belongs to the teacher's column selection; neither decides release) | C |
+| The integration reads `main/get-active-modules` and `get-settings` once per school and hour. A school without the active module `classbook`, or with `homeworkIsVisibleForStudents` explicitly `false`, is not asked for homework | C (request shapes), D (module list seen once) |
+| For one school with the setting off, `get-homework` answered a nested `500` | D |
+| Whether the server also answers `500` for other reasons is not known; a `500` alone is therefore reported as `api_error`, not as “not released” | F |
 
-```python
-def get_homework_due_today_count(student_data: Dict[str, Any]) -> str:
-    """Get count of homework due today."""
-    homework_data = student_data.get("homework", {})
-    homeworks = _extract_homeworks(homework_data)
-    
-    today = datetime.now().date().isoformat()
-    
-    # Filter homework due today
-    due_today = [hw for hw in homeworks 
-                 if hw.get("date") == today and not hw.get("completed", False)]
-    
-    return str(len(due_today))
+`source_status.homework.availability` says which case applies: `available`, `empty`, `not_active`, `not_released`, `access_denied`, `api_error` or `unknown`. An unknown or unreadable setting never blocks the request.
 
-def get_homework_due_today_attributes(student_data: Dict[str, Any]) -> Dict[str, Any]:
-    """Get attributes for homework due today sensor."""
-    homework_data = student_data.get("homework", {})
-    homeworks = _extract_homeworks(homework_data)
-    
-    today = datetime.now().date().isoformat()
-    due_today = [hw for hw in homeworks 
-                 if hw.get("date") == today and not hw.get("completed", False)]
-    
-    # Get unique subjects
-    subjects = list(set(hw.get("subject", "Unknown") for hw in due_today))
-    
-    attributes = {
-        "homeworks": [_format_homework_info(hw) for hw in due_today],
-        "count": len(due_today),
-        "subjects": subjects,
-    }
-    
-    return attributes
-```
+## Still open
 
-### Data Transformation
+* What `get-homework` returns for an account whose school has released homework: the list length and window (whole year or recent weeks?), and whether further fields exist. Only such an account can show this.
+* Whether homework may be entered for future lessons (the integration handles both).
 
-```python
-def _format_homework_info(homework: Dict[str, Any]) -> Dict[str, Any]:
-    """Format homework data for consistent output."""
-    return {
-        "id": homework.get("id"),
-        "subject": homework.get("subject", "Unknown"),
-        "homework": homework.get("homework", "No description"),
-        "date": homework.get("date", ""),
-        "teacher": homework.get("teacher", ""),
-        "completed": homework.get("completed", False),
-        "days_until": calculate_days_until(homework.get("date", "")),
-        "days_overdue": calculate_days_overdue(homework.get("date", "")),
-    }
+## Related
 
-def calculate_days_until(date_str: str) -> int:
-    """Calculate days until due date."""
-    try:
-        due_date = datetime.strptime(date_str, "%Y-%m-%d").date()
-        today = datetime.now().date()
-        return (due_date - today).days
-    except (ValueError, TypeError):
-        return 0
-
-def calculate_days_overdue(date_str: str) -> int:
-    """Calculate days overdue (negative if not overdue)."""
-    try:
-        due_date = datetime.strptime(date_str, "%Y-%m-%d").date()
-        today = datetime.now().date()
-        days_diff = (today - due_date).days
-        return max(0, days_diff)  # Only positive values (overdue)
-    except (ValueError, TypeError):
-        return 0
-```
-
-## 🔄 Update Strategy
-
-### Coordinator Integration
-
-```python
-# In coordinator.py
-async def _async_update_data(self):
-    """Update data including homework."""
-    
-    # Get homework if enabled
-    if include_homework:
-        try:
-            homework_data = await self.api.get_homework(student_id)
-            student_data["homework"] = homework_data
-        except SchulmanagerAPIError as e:
-            _LOGGER.warning("Failed to get homework for %s: %s", student_name, e)
-            student_data["homework"] = {"homeworks": []}
-```
-
-### Update Interval
-
-- **Standard**: 15 minutes
-- **During school hours**: 15 minutes (no change needed)
-- **Outside school hours**: 1 hour (planned)
-
-## 🧪 Test Implementation
-
-### Test Script
-
-```python
-#!/usr/bin/env python3
-"""Test script for Homework API."""
-
-import asyncio
-import aiohttp
-from datetime import datetime
-
-async def test_homework_api():
-    """Test homework API functionality."""
-    
-    email = "<schulmanager-login>"
-    password = "<schulmanager-password>"
-    
-    async with aiohttp.ClientSession() as session:
-        api = SimpleSchulmanagerAPI(email, password, session)
-        
-        try:
-            # Authenticate
-            await api.authenticate()
-            print("✅ Authentication successful!")
-            
-            # Get students
-            students = await api.get_students()
-            student_id = students[0]['id']
-            
-            # Test homework API
-            homework_data = await api.get_homework(student_id)
-            
-            # Analyze data
-            homeworks = homework_data.get("data", [])
-            print(f"📚 Found {len(homeworks)} homework assignments")
-            
-            for i, hw in enumerate(homeworks[:3]):
-                print(f"   {i+1}. {hw.get('subject')}: {hw.get('homework')[:50]}...")
-                print(f"      Due: {hw.get('date')}, Completed: {hw.get('completed')}")
-            
-        except Exception as e:
-            print(f"❌ Error: {e}")
-
-if __name__ == "__main__":
-    asyncio.run(test_homework_api())
-```
-
-### Curl Test
-
-```bash
-# Test homework API with curl
-curl 'https://login.schulmanager-online.de/api/calls' \
-  -H 'authorization: Bearer YOUR_JWT_TOKEN' \
-  -H 'content-type: application/json' \
-  --data-raw '{
-    "bundleVersion":"3505280ee7",
-    "requests":[{
-      "moduleName":"classbook",
-      "endpointName":"get-homework",
-      "parameters":{"student":{"id":1234567}}
-    }]
-  }'
-```
-
-## 🚨 Error Handling
-
-### Common Errors
-
-| Error | Status | Cause | Solution |
-|-------|--------|-------|----------|
-| `No homework response` | - | API response empty | Implement retry logic |
-| `Homework request failed: 400` | 400 | Invalid parameters | Validate student ID |
-| `Homework request failed: 401` | 401 | Token expired | Renew token |
-| `Homework request failed: 403` | 403 | No permission | Check account type |
-
-### Error Recovery
-
-```python
-async def get_homework_with_retry(self, student_id: int, max_retries: int = 3) -> Dict[str, Any]:
-    """Get homework with automatic retry."""
-    
-    for attempt in range(max_retries):
-        try:
-            return await self.get_homework(student_id)
-        except SchulmanagerAPIError as e:
-            if "401" in str(e) and attempt < max_retries - 1:
-                # Token expired, re-authenticate
-                await self.authenticate()
-                continue
-            elif attempt == max_retries - 1:
-                # Last attempt failed
-                raise
-            else:
-                # Other error, wait and retry
-                await asyncio.sleep(2 ** attempt)
-    
-    raise SchulmanagerAPIError("Max retries exceeded")
-```
-
-## 📱 Dashboard Integration
-
-### Lovelace Cards
-
-```yaml
-# Homework Overview
-type: entities
-title: "Homework - Max"
-entities:
-  - entity: sensor.name_of_child_homework_due_today
-    name: "Due Today"
-  - entity: sensor.name_of_child_homework_due_tomorrow  
-    name: "Due Tomorrow"
-  - entity: sensor.name_of_child_homework_overdue
-    name: "Overdue"
-  - entity: sensor.name_of_child_homework_upcoming
-    name: "Upcoming"
-```
-
-### Automations
-
-```yaml
-# Reminder for overdue homework
-automation:
-  - alias: "Homework - Overdue"
-    trigger:
-      - platform: numeric_state
-        entity_id: sensor.name_of_child_homework_overdue
-        above: 0
-    action:
-      - service: notify.family
-        data:
-          title: "📚 Overdue Homework"
-          message: >
-            {{ states('sensor.name_of_child_homework_overdue') }} 
-            homework assignments are overdue!
-```
-
-## 📚 Further Documentation
-
-- [API Analysis](API_Analysis.md) - Complete API documentation
-- [Sensors Documentation](Sensors_Documentation.md) - Sensor details
-- [Integration Architecture](Integration_Architecture.md) - Architecture overview
-- [Troubleshooting Guide](Troubleshooting_Guide.md) - Problem solutions
+* [Grades and homework: how the web client retrieves them](Grades_API_Documentation.md)
+* [Sensors](Sensors_Documentation.md)

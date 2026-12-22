@@ -7,6 +7,7 @@ is accepted as valid is also shown. Supported shapes, in this order:
 """
 from __future__ import annotations
 
+from datetime import date
 from typing import Any, List, Optional
 
 
@@ -70,3 +71,24 @@ def homework_text(item: Any) -> str:
         return task
     description = item.get("description")
     return description if isinstance(description, str) else ""
+
+
+# What the ``date`` of a homework item means. The web client shows homework grouped by
+# this date as "the homework assigned on that day" and its classbook stores the homework
+# with the lesson of that date; it has no due date, no completion state and no
+# per-student state for homework. So ``date`` is the date of the lesson the homework was
+# entered for, not a due date. See documentation/Homework_API_Documentation.md.
+HOMEWORK_DATE_MEANING = "lesson_date"
+
+
+def homework_date(item: Any) -> Optional[date]:
+    """The ``date`` of a homework item as a day, or None when missing or malformed."""
+    if not isinstance(item, dict):
+        return None
+    value = item.get("date")
+    if isinstance(value, str) and len(value) >= 10:
+        try:
+            return date.fromisoformat(value[:10])
+        except ValueError:
+            return None
+    return None

@@ -588,7 +588,8 @@ class SchulmanagerOnlineCalendar(SchoolBoundEntityMixin, CoordinatorEntity, Cale
             # Parse date
             hw_date = datetime.strptime(date_str, "%Y-%m-%d").date()
             
-            # Set event time (homework due at 6 PM)
+            # Fixed display slot of 6 PM. The date is the lesson date of the entry, not a due
+            # date, and Schulmanager sends no time; the slot only places the event in the day.
             start_datetime = datetime.combine(
                 hw_date, 
                 time(18, 0)
@@ -604,7 +605,7 @@ class SchulmanagerOnlineCalendar(SchoolBoundEntityMixin, CoordinatorEntity, Cale
             if hw_title:
                 title += f" - {hw_title}"
             else:
-                title += " - Homework Due"
+                title += " - Homework"
             
             # Create description
             description_parts = []
@@ -616,8 +617,8 @@ class SchulmanagerOnlineCalendar(SchoolBoundEntityMixin, CoordinatorEntity, Cale
             # Subject
             description_parts.append(f"Subject: {subject}")
             
-            # Date assigned
-            description_parts.append(f"Due Date: {date_str}")
+            # Lesson date of the entry; Schulmanager provides no due date.
+            description_parts.append(f"Date: {date_str} (lesson date, no due date provided)")
             
             description = "\n".join(description_parts)
             

@@ -146,3 +146,57 @@ template:
       exams: '[{"date": "{{ (now().date() + timedelta(days=0)).isoformat() }}", "class_hour": 4, "subject": "Biologie", "title":
         "Zellkunde", "time": "10:50-11:35"}, {"date": "{{ (now().date() + timedelta(days=4)).isoformat() }}", "class_hour":
         3, "subject": "Französisch", "title": "Wortschatz", "time": "10:00-10:45"}]'
+  - name: example_grades_overview
+    unique_id: schulmanager_gallery_example_grades_overview
+    default_entity_id: sensor.example_grades_overview
+    state: '9'
+    attributes:
+      subjects: '[{"subject": "Biologie", "abbreviation": "Bio", "grades_count": 2, "average": 2.5, "grades": [{"date": "2030-11-14",
+        "value": "2", "kind": "individual", "grading_system": 0, "weighting": 1, "block": "Mündliche Noten", "type": ""},
+        {"date": "2031-01-16", "value": "3", "kind": "grading_event", "grading_system": 0, "weighting": 2, "block": "Schriftliche
+        Noten", "type": ""}], "final_grades": []}, {"subject": "Deutsch", "abbreviation": "De", "grades_count": 3, "average":
+        2.77, "grades": [{"date": "2030-10-09", "value": "2+", "kind": "individual", "grading_system": 0, "weighting": 1,
+        "block": "Mündliche Noten", "type": ""}, {"date": "2030-12-04", "value": "3", "kind": "grading_event", "grading_system":
+        0, "weighting": 2, "block": "Schriftliche Noten", "type": ""}, {"date": "2031-01-22", "value": "3-", "kind": "individual",
+        "grading_system": 0, "weighting": 1, "block": "Mündliche Noten", "type": ""}], "final_grades": [{"value": "3", "period":
+        "firstSemester", "authorized": true}]}, {"subject": "Mathematik", "abbreviation": "Ma", "grades_count": 3, "average":
+        2.0, "grades": [{"date": "2030-10-17", "value": "1", "kind": "individual", "grading_system": 0, "weighting": 1, "block":
+        "Mündliche Noten", "type": ""}, {"date": "2030-12-12", "value": "2", "kind": "grading_event", "grading_system": 0,
+        "weighting": 2, "block": "Schriftliche Noten", "type": ""}, {"date": "2031-01-29", "value": "3", "kind": "grading_event",
+        "grading_system": 0, "weighting": 2, "block": "Schriftliche Noten", "type": ""}], "final_grades": [{"value": "2",
+        "period": "firstSemester", "authorized": true}]}, {"subject": "Sport", "abbreviation": "Sp", "grades_count": 0, "average":
+        "", "grades": [{"date": "2031-01-20", "value": "12", "kind": "individual", "grading_system": 1, "weighting": 1, "block":
+        "Mündliche Noten", "type": ""}], "final_grades": []}]'
+      grading_period_type: entireYear
+      count: 9
+      shown_count: 9
+      truncated: false
+      average_type: unweighted
+      official_average: false
+      grading_system: grade_1_6
+      average_released: true
+      release_stage: all
+      availability: available
+      source_status:
+        status: ok
+  - name: example_homework_overview
+    unique_id: schulmanager_gallery_example_homework_overview
+    default_entity_id: sensor.example_homework_overview
+    state: '5'
+    attributes:
+      by_date: '[{"date": "{{ (now().date() + timedelta(days=3)).isoformat() }}", "items": [{"subject": "Deutsch", "homework":
+        "Aufsatz überarbeiten", "date": "{{ (now().date() + timedelta(days=3)).isoformat() }}"}]}, {"date": "{{ (now().date()
+        + timedelta(days=1)).isoformat() }}", "items": [{"subject": "Biologie", "homework": "Buch S. 43, Aufgabe 3", "date":
+        "{{ (now().date() + timedelta(days=1)).isoformat() }}"}, {"subject": "Englisch", "homework": "Vokabeln Unit 4 lernen",
+        "date": "{{ (now().date() + timedelta(days=1)).isoformat() }}"}]}, {"date": "{{ (now().date() + timedelta(days=0)).isoformat()
+        }}", "items": [{"subject": "Mathematik", "homework": "Arbeitsblatt 7, Aufgaben 1–4", "date": "{{ (now().date() + timedelta(days=0)).isoformat()
+        }}"}]}, {"date": "2031-01-31", "items": [{"subject": "Kunst", "homework": "Skizze zum Thema Weltraum", "date": "2031-01-31"}]}]'
+      count: 5
+      shown_count: 5
+      truncated: false
+      window_days_back: 28
+      date_meaning: lesson_date
+      due_date_available: false
+      availability: available
+      source_status:
+        status: ok

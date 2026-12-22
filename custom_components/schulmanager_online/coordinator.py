@@ -22,6 +22,7 @@ from .api import (
     valid_api_status,
 )
 from .const import DEFAULT_LOOKAHEAD_WEEKS, DOMAIN, UPDATE_INTERVAL
+from . import module_status
 from .response_utils import homework_subject, homework_text, items_or_empty
 from .free_hours_utils import (
     add_free_hours_to_schedule,
@@ -32,6 +33,9 @@ from .free_hours_utils import (
     is_free_hour,
 )
 from .student_utils import get_api_for_student, student_key
+
+# How long a school's active modules and release settings are trusted before they are read again.
+MODULE_STATUS_TTL = timedelta(hours=1)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -88,7 +92,10 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
         self._account_sources: Dict[str, Dict[Any, Dict[str, Any]]] = {}
         self._seen_homework: set = set()
         self._seen_grades: set = set()
-        
+        # Per school: active modules and release settings, re-read at most once per
+        # MODULE_STATUS_TTL. A failed read keeps the last valid parts.
+        self._module_info: Dict[Any, Dict[str, Any]] = {}
+
         super().__init__(
             hass,
             _LOGGER,
@@ -272,15 +279,22 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
                         if enabled:
                             self._record_source(sources, module, outage)
                 elif student_api is not None:
+                    module_info = None
+                    if include_homework or include_grades:
+                        module_info = await self._module_info_for(
+                            student.get("_institution_id"), student_api
+                        )
                     if include_homework:
                         await self._update_module(
                             student_data, sources, cache_key, "homework", {"homeworks": []},
                             lambda: student_api.get_homework(student_id),
+                            module_info=module_info,
                         )
                     if include_grades:
                         await self._update_module(
                             student_data, sources, cache_key, "grades", {"grades": []},
                             lambda: student_api.get_grades(student_id, today),
+                            module_info=module_info,
                         )
                     if include_exams:
                         # Extended range (8 weeks) for better coverage, including last week
@@ -368,14 +382,24 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
         name: str,
         error: Optional[str],
         api_status: Optional[int] = None,
+        *,
+        availability: Optional[str] = None,
+        extra: Optional[Dict[str, Any]] = None,
     ) -> None:
         """Record one source result; a failure keeps the last success time.
 
         The entry is rebuilt on every call, so a numeric API status of an earlier
         failure never survives a success or a failure without a valid status.
+        ``availability`` (see ``module_status``) is only set for homework and grades:
+        a module known to be inactive or not released is ``unavailable`` here, which
+        is neither a success nor a failure and keeps the last success time.
         """
         previous = sources.get(name, {}).get("last_success")
-        if error is None:
+        if availability in module_status.SKIPPED_STATES:
+            sources[name] = {
+                "status": "unavailable", "last_success": previous, "last_error": "",
+            }
+        elif error is None:
             sources[name] = {
                 "status": "ok", "last_success": _now_local().isoformat(), "last_error": "",
             }
@@ -387,6 +411,10 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
             }
             if valid_api_status(api_status) is not None:
                 sources[name]["last_api_status"] = api_status
+        if availability is not None:
+            sources[name]["availability"] = availability
+        if extra:
+            sources[name].update(extra)
 
     def _record_account_source(
         self, kind: str, institution_id: Any, error: Optional[str],
@@ -396,6 +424,31 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
             self._account_sources.setdefault(kind, {}), institution_id, error, api_status
         )
 
+    async def _module_info_for(self, institution_id: Any, api: Any) -> Dict[str, Any]:
+        """Active modules and release settings of one school, cached for MODULE_STATUS_TTL.
+
+        One read per school and period, shared by all its students. Parts that cannot
+        be read stay unknown (None) and never block a request; a failed read keeps
+        the last valid parts and is retried after the period.
+        """
+        now = _now_local()
+        info = self._module_info.get(institution_id)
+        if info is not None and now - info["checked"] < MODULE_STATUS_TTL:
+            return info
+        info = info or {"active_modules": None, "settings": None}
+        reader = getattr(api, "get_module_availability", None)
+        try:
+            result = await reader() if reader is not None else {}
+        except Exception as err:  # noqa: BLE001 - unknown availability must not stop the refresh
+            _LOGGER.debug("Could not read module availability (%s)", failure_reason(err))
+            result = {}
+        for part in ("active_modules", "settings"):
+            if result.get(part) is not None:
+                info[part] = result[part]
+        info["checked"] = now
+        self._module_info[institution_id] = info
+        return info
+
     async def _update_module(
         self,
         student_data: Dict[str, Any],
@@ -404,16 +457,41 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
         module: str,
         default: Any,
         fetch: Callable[[], Awaitable[Any]],
+        module_info: Optional[Dict[str, Any]] = None,
     ) -> None:
-        """Fetch one optional module; on failure keep its last valid content."""
+        """Fetch one optional module; on failure keep its last valid content.
+
+        With ``module_info`` (homework and grades) a module that is not active at the
+        school, or that the school does not release for parents and students, is not
+        requested at all. That is a known state, not a failure: its content is the
+        valid empty default, and ``availability`` in the source entry says why.
+        """
+        info = module_info or {}
+        gated = module_status.gate(module, info.get("active_modules"), info.get("settings"))
+        extra = self._release_info(module, info.get("settings")) if module_info is not None else None
+        if gated is not None:
+            student_data[module] = copy.deepcopy(default)
+            self._record_source(sources, module, None, availability=gated, extra=extra)
+            return
         try:
             student_data[module] = await fetch()
-            self._record_source(sources, module, None)
+            availability = None
+            if module_info is not None:
+                availability = module_status.classify(
+                    None, entries=self._entry_count(module, student_data[module])
+                )
+            self._record_source(sources, module, None, availability=availability, extra=extra)
         except Exception as e:
             reason = failure_reason(e)
             _LOGGER.warning("Failed to get %s (%s)", module, reason)
             student_data[module] = self._get_previous_field(cache_key, module, default)
-            self._record_source(sources, module, reason, failure_api_status(e))
+            availability = None
+            if module_info is not None:
+                availability = module_status.classify(None, error_reason=reason)
+            self._record_source(
+                sources, module, reason, failure_api_status(e),
+                availability=availability, extra=extra,
+            )
             self._mark_student_data_partial(student_data, f"{module}: API request failed ({reason})")
 
     def _report_login_problems(self) -> None:
@@ -465,16 +543,39 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
 
     def module_blocked(self, key: Any, module: str) -> bool:
         """True when the school did not enable a module for this student."""
-        return self._is_blocked(self._module_source(key, module))
+        source = self._module_source(key, module)
+        return self._is_blocked(source) or (
+            isinstance(source, dict) and source.get("availability") == module_status.NOT_ACTIVE
+        )
 
     def module_loaded(self, key: Any, module: str) -> bool:
         """False when a module was requested but never delivered data."""
         source = self._module_source(key, module)
-        return not isinstance(source, dict) or source.get("status") != "not_loaded"
+        return not isinstance(source, dict) or source.get("status") not in {"not_loaded", "unavailable"}
 
     def _module_source(self, key: Any, module: str) -> Any:
         student_data = (self.data or {}).get("students", {}).get(key) or {}
         return student_data.get("_sources", {}).get(module)
+
+    @staticmethod
+    def _entry_count(module: str, payload: Any) -> int:
+        """Number of entries of a successful homework or grades answer."""
+        if module == "homework":
+            return len(items_or_empty(payload, "homeworks"))
+        if isinstance(payload, dict):
+            return sum(len(payload.get(key) or []) for key in ("grades", "final_grades"))
+        return 0
+
+    @staticmethod
+    def _release_info(module: str, settings: Any) -> Optional[Dict[str, Any]]:
+        """What the school's settings say about releasing grades; nothing for homework."""
+        if module != "grades" or settings is None:
+            return None
+        release = module_status.grade_release(settings)
+        return {"release": {
+            "stage": release["stage"],
+            "delay_days": release["delay_days"],
+        }}
 
     async def _async_resume_pending_schools(self) -> None:
         """Probe schools that failed temporarily at setup; reload once one is back."""

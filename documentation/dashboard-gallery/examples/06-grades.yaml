@@ -1,0 +1,68 @@
+# Paste into a fresh dashboard's raw configuration editor.
+# Replace sensor.example_grades_overview with the "Grades Overview" sensor of your student.
+# Requires the option "Include grades"; the sensor is only created when it is on.
+title: Schule – Noten
+views:
+  - title: Noten
+    path: schule-noten
+    cards:
+      - type: markdown
+        title: Noten nach Fach
+        content: |-
+          {% set source = 'sensor.example_grades_overview' %}
+          {% set subjects = state_attr(source, 'subjects') %}
+          {% set availability = state_attr(source, 'availability') %}
+          {% set status = (state_attr(source, 'source_status') or {}).get('status', '') %}
+          {% set periods = {'entireYear': 'Gesamtes Schuljahr', 'firstSemester': '1. Halbjahr', 'secondSemester': '2. Halbjahr', 'halfYear': 'Halbjahr', 'undefinedPeriod': 'Letzte 12 Monate'} %}
+          {% if availability == 'not_active' %}
+          Das Modul Noten ist an dieser Schule nicht aktiv.
+          {% elif availability == 'not_released' %}
+          Die Schule hat Noten für Eltern und Schüler nicht freigegeben.
+          {% elif not has_value(source) or subjects is none %}
+          Keine Notendaten verfügbar.
+          {% elif subjects | length == 0 %}
+          Im ausgewählten Bewertungszeitraum liegen noch keine Noten vor.
+          {% else %}
+          {% set period = state_attr(source, 'grading_period_type') %}
+          **Bewertungszeitraum:** {{ periods.get(period, period) | default('–', true) | e }}
+          {% if status == 'stale' %}
+
+          **Hinweis:** Anzeige der zuletzt geladenen Daten.
+          {% endif %}
+
+          {% filter replace('\n', ' ') %}<table>
+          <thead><tr><th>Fach</th><th>Einzelnoten</th><th>Endnote</th><th>Ø (eigene Berechnung)</th></tr></thead>
+          <tbody>
+          {% for s in subjects %}
+          <tr>
+          <td><strong>{{ s.subject | default('Ohne Fach', true) | e }}</strong></td>
+          <td>
+          {% for g in s.grades %}
+          {{ (g.date | default('', true))[8:10] }}.{{ (g.date | default('', true))[5:7] }}. <strong>{{ g.value | default('–', true) | e }}</strong>{% if g.grading_system == 1 %} P.{% endif %}{% if g.block | default('', true) %} · {{ g.block | e }}{% endif %}{% if g.weighting | default('', true) %} · ×{{ g.weighting }}{% endif %}{% if not loop.last %}<br>{% endif %}
+          {% else %}–{% endfor %}
+          </td>
+          <td>
+          {% for f in s.final_grades %}
+          <strong>{{ f.value | default('–', true) | e }}</strong>{% if f.period | default('', true) %} ({{ periods.get(f.period, f.period) | e }}){% endif %}{% if not loop.last %}<br>{% endif %}
+          {% else %}–{% endfor %}
+          </td>
+          <td>{% if s.average | default('', true) != '' %}{{ '%.2f' | format(s.average) | replace('.', ',') }}{% else %}–{% endif %}</td>
+          </tr>
+          {% endfor %}
+          </tbody>
+          </table>{% endfilter %}
+
+          {% if state_attr(source, 'average_released') == false %}
+          Die Schule gibt keine Durchschnitte frei; es wird keiner angezeigt.
+          {% else %}
+          Ø = eigene, **ungewichtete** Berechnung der Integration (Noten 1–6).
+
+          Nicht der offizielle Schulmanager-Durchschnitt; Gewichtungen fehlen.
+
+          Endnoten und Notenpunkte fließen nicht ein.
+          {% endif %}
+          {% if state_attr(source, 'truncated') == true %}
+
+          Die Liste zeigt nur die ersten {{ state_attr(source, 'shown_count') }} von {{ state_attr(source, 'count') }} Noten.
+          {% endif %}
+          {% endif %}

@@ -21,10 +21,16 @@ from .const import DOMAIN
 from .coordinator import SchulmanagerDataUpdateCoordinator
 from .entity_utils import SchoolBoundEntityMixin
 from .homework_store import homework_store
-from .response_utils import homework_subject, homework_text, items_or_empty
+from .response_utils import homework_date, homework_subject, homework_text, items_or_empty
 from .student_utils import student_key
 
 SAVE_DELAY = 1
+
+
+def _sort_key(item: Dict[str, Any]) -> tuple:
+    """Sort newest lesson dates first, with undated items last."""
+    day = homework_date(item)
+    return (day.toordinal() if day else 0, homework_subject(item))
 
 
 async def async_setup_entry(
@@ -90,16 +96,18 @@ class HomeworkTodoList(
             self.student_id, self._entity_institution_id()
         ) or {}
         items: Dict[str, TodoItem] = {}
-        for homework in items_or_empty(student_data.get("homework"), "homeworks"):
-            if not isinstance(homework, dict):
-                continue
+        homeworks = items_or_empty(student_data.get("homework"), "homeworks")
+        for homework in sorted(
+            (item for item in homeworks if isinstance(item, dict)), key=_sort_key, reverse=True
+        ):
             subject, text = homework_subject(homework).strip(), homework_text(homework).strip()
             if not (subject or text):
                 continue
             uid = self._uid(homework)
             title = ": ".join(filter(None, (subject, text)))
-            if homework.get("date"):
-                title = f"[{homework['date']}] {title}"
+            day = homework_date(homework)
+            if day is not None:
+                title = f"[{day.isoformat()}] {title}"
             items[uid] = TodoItem(
                 uid=uid,
                 summary=title[:255],

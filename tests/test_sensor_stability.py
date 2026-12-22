@@ -386,6 +386,7 @@ class PartialUpdateTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sources["homework"], {
             "status": "stale", "last_success": self.T1.isoformat(),
             "last_error": "module_error", "last_api_status": 503,
+            "availability": "api_error",
         })
         # Other modules and the error summary are unchanged by the additive field.
         self.assertNotIn("last_api_status", sources["exams"])

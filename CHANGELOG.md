@@ -1,5 +1,28 @@
 # Changelog
 
+## Unreleased
+
+### Changed behaviour
+
+- **Homework "Overdue" has no value anymore.** It counted every past homework item as overdue, with no completion state to tell done from open. Schulmanager delivers neither a due date nor a completed status for homework, so nothing can be called overdue: the sensor now reports `unknown` and the attribute `reason` says why. Automations that trigger on it never fire. Use "Homework Due Today" or the new-homework event instead. See [Homework](documentation/Homework_API_Documentation.md).
+- **The homework `date` is the lesson date, not a due date.** The web client lists homework by the day of the lesson it was entered for. "Due Today", "Due Tomorrow" and "Upcoming" keep their names and entity IDs and count items by that date; their attributes gain `date_meaning: lesson_date` and `due_date_available: false`. The homework calendar event no longer says "Due" and its 18:00 slot is documented as a display slot.
+- **Averages are labelled and may be withheld.** The grade averages are the integration's own unweighted calculation and now say so (`average_type: unweighted`, `official_average: false`). The web client shows averages to parents only when final grades are released, so the integration withholds them (state `unknown`, `average_released: false`) when the school releases single grades without final grades. Without release information nothing changes.
+
+### Added
+
+- Tell apart a module that the school has not booked, one it has not released for parents and students, a refused request, a technical error and an empty answer. The school's active modules (`main/get-active-modules`) and release settings (`get-settings`) are read once per school and hour; `source_status` of homework and grades gains `availability` (`available`, `empty`, `not_active`, `not_released`, `access_denied`, `api_error`, `unknown`) and, for grades, `release` with the stage (`none`, `grades`, `final_grades`, `all`) and the delay in days. A module that is missing from a readable module list or whose release setting is explicitly off is not requested; unknown or unreadable settings never block a request. Multiple schools are handled independently.
+- New sensors **Homework Overview** (all homework grouped by date) and **Grades Overview** (grades grouped by subject, with grading block, weighting, final grades and the labelled average). Their long lists are kept out of the recorder database. Existing entities are unchanged.
+- Grades name their grading block and grade type when the answer lists them and pass weightings on unchanged.
+- Dashboard gallery: example 06 (grades by subject) and 07 (homework by date, with an optional local checklist), with empty, unavailable, not-active and not-released states, built from fictional data only.
+
+### Fixed
+
+- The homework to-do list was empty for the usual answer shape (`data: [...]`); it now reads every supported shape, sorts newest first, carries no due date, and no longer fails on subject objects. Items with a missing or malformed date no longer raise errors in the homework sensors.
+
+### Documentation
+
+- Homework and grades documentation now state an evidence class for each finding (vendor documentation, vendor screenshot, static web-client analysis, authenticated test, synthetic data, unconfirmed). The earlier list of homework response fields (`id`, `teacher`, `completed`, `createdAt`, `updatedAt`) is marked as unconfirmed. The grades page records the four release stages and how the web client calculates averages (weighted by grading block and grade; displayed truncated). The integration does not apply that calculation.
+
 ## 2.0.0-beta.1
 
 This version merges [tkarle's fork](https://github.com/tkarle/schulmanager-online-hass) (v1.4.4) and continues from there. It needs Home Assistant 2026.10 or newer. Existing entities, history and settings are kept when you update from v1.0.x or from the fork.

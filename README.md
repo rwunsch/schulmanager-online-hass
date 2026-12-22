@@ -64,9 +64,10 @@ Its attributes include `total_lessons`, `scheduled_periods`, `event_periods`, `c
 
 ### Homework, exams, and grades
 
-- Optional homework sensors: due today, due tomorrow, overdue, and upcoming in the next seven days.
+- Optional homework sensors: items dated today, items dated tomorrow, items dated in the next seven days, and an overview grouped by date. Schulmanager sends the date of the lesson a homework was entered for, but no due date and no completed status, so the overdue sensor has no value. See [Homework](documentation/Homework_API_Documentation.md).
 - Optional exam sensors: today, this week, next week, and the next 30 days.
-- Optional experimental grade sensors: an overall average and one average per subject, when grade data is available.
+- Optional experimental grade sensors: an overall average and one average per subject, and an overview grouped by subject. The averages are the integration's own **unweighted** calculation, not Schulmanager's official average, and are withheld when the school does not release averages to parents. See [Grades](documentation/Grades_API_Documentation.md).
+- Modules the school has not booked, or has not released for parents and students, are not requested; `source_status` says which case applies.
 - A homework to-do list per student. Items you tick off are remembered in Home Assistant only; nothing is sent to the school.
 - Sensors for the number of unread letters and messages per school.
 - A schedule calendar is created for each student. Homework and exam calendars can be enabled in the integration options.

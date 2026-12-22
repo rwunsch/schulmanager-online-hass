@@ -24,9 +24,12 @@ student ID, preserving entity identity across student display-name changes.
 | Lessons This Week | Week summary; `lessons`, `total_lessons`, `free_hours`, `lessons_by_day`, subjects, teachers |
 | Lessons Next Week | Separate lesson, event and cancellation summary; occupied-period attributes below |
 | Changes Detected | Change summary; `has_changes`, `change_count`, `changes` |
-| Homework Due Today / Tomorrow | Count and `homework` entries |
-| Homework Overdue | Count and `homework` entries, including `days_overdue` |
-| Homework Upcoming | Next seven days after today; count and `homework` entries |
+| Homework Due Today / Tomorrow | Count of items **dated** today / tomorrow and their `homework` entries. The date is the lesson date, not a due date |
+| Homework Overdue | `unknown`: Schulmanager sends no due date and no completion state, so nothing can be overdue. Attribute `reason` says why |
+| Homework Upcoming | Items dated in the next seven days after today; count and `homework` entries |
+| Homework Overview | Count of all items; `by_date` groups (newest day first, last 28 days and everything ahead, at most 100 items), `truncated`. Not stored in the recorder database |
+| Grades Overall Average / Grades Average per subject | Unweighted mean of the 1–6 grades (the integration's own calculation, `average_type: unweighted`, `official_average: false`); `none` while the school does not release averages (`average_released: false`) |
+| Grades Overview | Count of single grades of the selected period; `subjects` grouped by subject with single grades (`date`, `value`, `kind`, `block`, `type`, `weighting`), final grades and the unweighted `average`. Not stored in the recorder database |
 | Exams Today / This Week / Next Week / Upcoming | Count and `exams` entries; upcoming covers the next 30 days |
 
 Current Lesson and Next Lesson skip generated gaps and cancellations. A day
@@ -53,6 +56,22 @@ metadata includes `institution_id`, `institution_name`, `institution_name_short`
 
 An empty list is not proof that the school has no lessons if the data is stale
 or has not loaded. Inspect `data_status` together with `last_error`.
+
+## Module availability (`source_status`)
+
+Every sensor has a `source_status` attribute with one entry per source. For homework and grades it contains `availability`, which separates the cases that a failing request alone cannot tell apart:
+
+| `availability` | Meaning |
+| --- | --- |
+| `available` | Module active, data delivered |
+| `empty` | Module active, successful answer without entries |
+| `not_active` | The school's active modules do not list it; no request is sent |
+| `not_released` | The school's release setting for parents and students is explicitly off; no request is sent |
+| `access_denied` | The request was refused (401/403) |
+| `api_error` | Technical failure (timeout, server error, invalid answer); the last valid data is kept |
+| `unknown` | Nothing established |
+
+`status` is `unavailable` for `not_active` and `not_released`. The school's active modules and release settings are re-read once per hour. The grades entry also carries `release` (`stage` of `none`, `grades`, `final_grades`, `all` or `unknown`, and `delay_days`). See [Grades and homework](Grades_API_Documentation.md).
 
 ## Lesson list format
 
