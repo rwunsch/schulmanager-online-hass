@@ -22,7 +22,10 @@ import asyncio
 from collections.abc import Callable
 from datetime import datetime, timedelta
 import logging
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from .coordinator import SchulmanagerDataUpdateCoordinator
 
 from homeassistant.components.calendar import CalendarEntity, CalendarEvent
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
@@ -78,7 +81,7 @@ def _meeting_request(part: str, now: datetime) -> dict[str, Any]:
             "action": "findAll",
             "parameters": [{
                 "attributes": ROUND_ATTRIBUTES,
-                "where": {"end": {"$gte": now.astimezone(dt_util.UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")}},
+                "where": {"end": {"$gte": _iso_utc(now)}},
                 "include": [{
                     "association": "appointments", "required": False,
                     "attributes": APPOINTMENT_ATTRIBUTES,
@@ -86,6 +89,11 @@ def _meeting_request(part: str, now: datetime) -> dict[str, Any]:
             }],
         }},
     }
+
+
+def _iso_utc(moment: Any) -> str:
+    """ISO time in UTC with milliseconds and a Z, as the web client sends it."""
+    return moment.astimezone(dt_util.UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
 class MeetingsData:
@@ -197,9 +205,17 @@ class MeetingsData:
             else:
                 for student_id in self._students_of(school):
                     params = {"student": {"id": student_id}}
-                    requests.append({"moduleName": "learning", "endpointName": "get-learning-courses", "parameters": params})
+                    requests.append(
+                        {"moduleName": "learning", "endpointName": "get-learning-courses", "parameters": params}
+                    )
                     slots.append(("learning_courses", student_id))
-                    requests.append({"moduleName": "learning", "endpointName": "get-new-learning-units-by-course", "parameters": params})
+                    requests.append(
+                        {
+                            "moduleName": "learning",
+                            "endpointName": "get-new-learning-units-by-course",
+                            "parameters": params,
+                        }
+                    )
                     slots.append(("learning_units", student_id))
         else:
             sources.pop(LEARNING_MODULE, None)
@@ -389,6 +405,8 @@ def appointment_attributes(item: Appointment) -> dict[str, Any]:
 
 
 class _MeetingsEntity(CoordinatorEntity):
+    coordinator: SchulmanagerDataUpdateCoordinator
+
     """Bound to one student; its data comes from MeetingsData, not the coordinator."""
 
     def __init__(self, coordinator: Any, meetings: MeetingsData, student: dict, key: str) -> None:

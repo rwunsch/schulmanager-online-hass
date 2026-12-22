@@ -167,7 +167,7 @@ def parse_sick_notes(
         seen.add(identity)
         result[key]["notes"].append(note)
 
-    for key, payload in result.items():
+    for payload in result.values():
         payload["notes"].sort(key=lambda n: (n["start_date"], n["end_date"]), reverse=True)
         if payload["unexcused_count"] is None and isinstance(notes, list):
             known = [n["excused"] for n in payload["notes"]]

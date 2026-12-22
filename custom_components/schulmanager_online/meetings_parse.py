@@ -245,7 +245,7 @@ def parse_rounds(
     if not isinstance(data, list):
         return None
     appointments: list[Appointment] = []
-    booking = None
+    booking: dict[str, Any] | None = None
     for round_index, rnd in enumerate(data):
         if not isinstance(rnd, dict):
             continue
@@ -257,7 +257,8 @@ def parse_rounds(
             if booking is None or closes < booking["_closes"]:
                 booking = {"label": label, "until": closes.isoformat(), "_closes": closes}
         length = rnd.get("appointmentLength")
-        minutes = length if isinstance(length, int) and not isinstance(length, bool) and 0 < length <= 600 else DEFAULT_MINUTES
+        usable = isinstance(length, int) and not isinstance(length, bool) and 0 < length <= 600
+        minutes = length if usable else DEFAULT_MINUTES
         items = rnd.get("appointments")
         for index, item in enumerate(items if isinstance(items, list) else []):
             if not isinstance(item, dict) or _cancelled(item):

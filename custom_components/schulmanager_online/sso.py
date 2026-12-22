@@ -22,7 +22,7 @@ import json
 import logging
 import re
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Mapping, Optional
+from typing import TYPE_CHECKING, Any, Dict, List, Mapping, Optional
 from urllib.parse import quote, unquote, urlencode
 
 import aiohttp
@@ -288,7 +288,13 @@ STEP_SSO_SCHEMA = vol.Schema({vol.Optional(CONF_SCHOOL_QUERY): str})
 STEP_SSO_URL_SCHEMA = vol.Schema({vol.Required(CONF_SSO_URL): str})
 
 
-class SsoFlowMixin:
+if TYPE_CHECKING:
+    _FlowBase = config_entries.ConfigFlow
+else:
+    _FlowBase = object
+
+
+class SsoFlowMixin(_FlowBase):
     """Config flow steps for SSO; mixed into the integration's config flow.
 
     New entry: ``sso`` (optional school search) → ``sso_school`` → ``sso_url``.
@@ -298,6 +304,9 @@ class SsoFlowMixin:
     _sso_schools: List[Dict[str, Any]]
     _sso_methods: List[SsoMethod]
     _sso_entry: Optional[config_entries.ConfigEntry] = None
+
+    if TYPE_CHECKING:
+        async def async_step_options(self, user_input: Optional[Dict[str, Any]] = None) -> Any: ...
 
     async def async_step_sso(self, user_input: Optional[Dict[str, Any]] = None) -> FlowResult:
         """Explain the browser sign-in; optionally find the school's sign-in links."""

@@ -61,7 +61,7 @@ async def test_calendar_and_next_meeting_per_student(hass, server):
     now = dt_util.now()
     server.modules = MEETING_MODULES
     server.answers.update(answers(now))
-    entry = await add(hass)
+    await add(hass)
     logins = len(server.logins)
 
     anna = hass.states.get(entity_id(hass, "sensor", "schulmanager_next_parent_teacher_meeting_101"))
