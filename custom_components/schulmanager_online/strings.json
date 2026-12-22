@@ -77,10 +77,16 @@
           "include_letters": "Include letters/messages",
           "include_grades": "Include grades (experimental)",
           "include_messages": "Include unread messages",
-          "excluded_subjects": "Exclude subjects from the schedule (comma-separated abbreviations)"
+          "excluded_subjects": "Exclude subjects from the schedule (comma-separated abbreviations)",
+          "include_sick_notes": "Load sick notes (sensitive)",
+          "include_classbook": "Load class book entries (sensitive)",
+          "include_absences": "Load absence statistics (sensitive)"
         },
         "data_description": {
-          "excluded_subjects": "Lessons of these subjects (abbreviation or name, e.g. \"Ku, Mu\") are left out of all schedule sensors, calendars and get_schedule. Leave empty to show all."
+          "excluded_subjects": "Lessons of these subjects (abbreviation or name, e.g. \"Ku, Mu\") are left out of all schedule sensors, calendars and get_schedule. Leave empty to show all.",
+          "include_sick_notes": "Loads your children's sick notes from Schulmanager into Home Assistant: a \"Sick Today\" binary sensor and a \"Sick Notes\" calendar. These are health data about your child. Home Assistant stores them in its history database and in backups, and every Home Assistant user can see them. Off by default.",
+          "include_classbook": "Loads your children's class book entries (for example remarks on behaviour) into Home Assistant: a \"Class Book\" calendar, a counter for the school year and the event schulmanager_online_classbook_new with the entry text. These are sensitive data about your child. Home Assistant stores them in its history database and in backups, and every Home Assistant user can see them. Off by default.",
+          "include_absences": "Loads your children's absence totals for the school year (days and lessons, excused and unexcused) into Home Assistant as an \"Absences\" sensor. These are sensitive data about your child. Home Assistant stores them in its history database and in backups, and every Home Assistant user can see them. Off by default."
         }
       }
     }
@@ -205,6 +211,12 @@
       },
       "unread_messages_school": {
         "name": "Unread Messages {school}"
+      },
+      "classbook_entries": {
+        "name": "Class Book Entries"
+      },
+      "absences": {
+        "name": "Absences"
       }
     },
     "calendar": {
@@ -219,6 +231,12 @@
       },
       "school_calendar": {
         "name": "School Calendar"
+      },
+      "sick_notes": {
+        "name": "Sick Notes"
+      },
+      "classbook": {
+        "name": "Class Book"
       }
     },
     "todo": {
@@ -235,6 +253,9 @@
       },
       "schedule_changed": {
         "name": "Schedule Changed"
+      },
+      "sick_today": {
+        "name": "Sick Today"
       }
     },
     "button": {

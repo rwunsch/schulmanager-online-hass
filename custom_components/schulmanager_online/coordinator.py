@@ -34,6 +34,8 @@ from .free_hours_utils import (
 )
 from .student_utils import get_api_for_student, student_key
 from .schedule_filter import filter_excluded
+from .sensitive import SensitiveModules
+from .teacher import TeacherTimetables
 
 # How long a school's active modules and release settings are trusted before they are read again.
 MODULE_STATUS_TTL = timedelta(hours=1)
@@ -123,6 +125,9 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
         # a later change reloads the entry once so entities match the school again.
         self._blocked_seen: Dict[tuple, bool] = {}
         self._reload_scheduled = False
+        # Opt-in sensitive modules and teacher timetables; they never fail a refresh.
+        self.sensitive = SensitiveModules(self)
+        self.teachers = TeacherTimetables(self)
 
         super().__init__(
             hass,
@@ -374,6 +379,8 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
                 _LOGGER.debug("Retrieved %d letters across all schools", len(all_letters))
 
             data["unread"] = await self._async_get_unread_counts(include_letters)
+            await self.sensitive.async_update(data)
+            await self.teachers.async_update(data)
 
             data["sources"] = {
                 **copy.deepcopy(self._account_sources),

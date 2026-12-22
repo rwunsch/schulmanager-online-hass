@@ -41,6 +41,9 @@ async def async_setup_entry(
             entities += [SchoolTodaySensor(coordinator, student), ScheduleChangedSensor(coordinator, student)]
         if school_calendar is not None and school_has_calendar(coordinator, student.get("_institution_id")):
             entities.append(HolidaySensor(coordinator, student, school_calendar))
+    from . import sensitive_entities  # opt-in sick notes; imported here: it spans platforms
+
+    entities += sensitive_entities.binary_sensor_entities(coordinator)
     async_add_entities(entities)
 
 

@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.0.0-beta.3
+
+### Added
+
+- **Opt-in sensitive modules, each off by default** ([Sensitive modules](documentation/Sensitive_Modules.md)). Their option descriptions state that they load sensitive data about the child into Home Assistant (history database, backups). All of them are read at most once per hour per school, never log in, are skipped for six hours after a refusal, survive odd answers without breaking the refresh, and are never part of diagnostics:
+  - **Sick notes**: binary sensor *Sick Today* (attribute `unexcused_count`) and calendar *Sick Notes*. Only the account's own children are requested (`studentId $in [...]`, notes ending in the last 30 days); `sick/get-unexcused-sick-notes` was verified on a live parent account and is not sent for accounts that also have teachers.
+  - **Class book entries**: calendar *Class Book*, sensor *Class Book Entries* (current school year) and the event `schulmanager_online_classbook_new`, fired only after a successful first fetch has seeded the known entries.
+  - **Absence statistics**: sensor *Absences* with days and lessons, excused and unexcused, when the school answers; skipped otherwise.
+- **Teacher accounts (untested)**: when the login lists `associatedTeachers`, the teacher's own timetable with substitutions as a calendar and current/next lesson sensors on a teacher device. Parent accounts are unchanged. An account without any child still cannot be set up.
+
 ## 2.0.0-beta.2
 
 ### Breaking changes

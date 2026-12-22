@@ -30,6 +30,9 @@ class Server:
         self.devices, self.device_logins, self.deleted, self.blocked = {}, [], [], set()
         self.students = {uid: dict(ACCOUNTS[uid][1]) for uid in ACCOUNTS}
         self.failing = set()  # endpoint names answered with a nested 500
+        # Additive hooks: endpoint name -> handler(uid, request) giving the data; every
+        # request as (uid, request); teacher records per user for the login answer.
+        self.handlers, self.calls, self.teachers = {}, [], {}
 
     def login(self, body):
         self.logins.append(body)
@@ -74,7 +77,8 @@ class Server:
     def session(self, uid):
         self.expired.discard(uid)
         return {"jwt": f"tok{uid}", "user": {"id": uid, "institutionId": None if self.no_institution else ACCOUNTS[uid][0],
-                     "associatedParents": [{"student": dict(self.students[uid])}] if self.students[uid] else [], "associatedStudent": None}}
+                     "associatedParents": [{"student": dict(self.students[uid])}] if self.students[uid] else [], "associatedStudent": None,
+                     **({"associatedTeachers": self.teachers[uid]} if uid in self.teachers else {})}}
 
     def call(self, uid, body):
         inst, _, start = ACCOUNTS[uid]
@@ -84,6 +88,7 @@ class Server:
             if req.get("endpointName") == "get-actual-lessons":
                 self.schedule_end = req["parameters"]["end"]
             name = req.get("endpointName")
+            self.calls.append((uid, req))
             if uid in self.expired:
                 out.append({"status": 401}); continue
             if name in self.blocked:
@@ -112,6 +117,8 @@ class Server:
                 if self.odd_lesson:
                     data += [{"date": today.isoformat(), "classHour": None, "type": "regularLesson", "actualLesson": actual},
                              {"date": today.isoformat(), "classHour": {"id": 9, "number": None}, "type": "regularLesson", "actualLesson": actual}]
+            if name in self.handlers and (custom := self.handlers[name](uid, req)) is not None:
+                data = custom  # a handler answering None keeps the default above
             out.append({"status": 200, "data": data})
         return 200, {"results": out}
 

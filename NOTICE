@@ -28,3 +28,17 @@ MIT License:
   LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
   OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
   SOFTWARE.
+
+custom_components/schulmanager_online/sensitive.py follows the request shapes and
+the normalisation of sick notes, class book entries and teacher timetables of
+MrIcemanLE/Schulmanager-homeassistant
+(https://github.com/MrIcemanLE/Schulmanager-homeassistant), used under the MIT
+License reproduced above (Copyright (c) 2025 Schulmanager Home Assistant
+Integration). teacher.py follows the same project's teacher timetable request.
+
+The absence statistics in custom_components/schulmanager_online/sensitive.py follow
+the request shapes and the summation of MichelFR/ha-schulmanager-online
+(https://github.com/MichelFR/ha-schulmanager-online), used under the MIT License
+(same terms as reproduced above):
+
+  Copyright (c) 2026 Michel Ferreira Ribeiro

@@ -15,6 +15,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from .accounts import AccountLogin, async_update_school, login_issue_id
 from .api import SchulmanagerTwoFactorError, failure_reason
 from .schedule_filter import OPT_EXCLUDED_SUBJECTS
+from .sensitive import SOURCE_OPTIONS
 from .const import (
     CONF_LOOKAHEAD_WEEKS, 
     DEFAULT_LOOKAHEAD_WEEKS, 
@@ -308,6 +309,11 @@ class SchulmanagerOnlineOptionsFlow(config_entries.OptionsFlow):
                     "include_grades",
                     default=current_options.get("include_grades", False)
                 ): bool,
+                # Sensitive data about the child: each off unless switched on (sensitive.py)
+                **{
+                    vol.Optional(key, default=current_options.get(key, False)): bool
+                    for key in SOURCE_OPTIONS.values()
+                },
                 vol.Optional(
                     OPT_SCHEDULE_HIGHLIGHT,
                     default=current_options.get(OPT_SCHEDULE_HIGHLIGHT, True)

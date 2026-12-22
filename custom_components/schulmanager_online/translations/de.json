@@ -81,10 +81,16 @@
           "schedule_highlight": "Stundenplanänderungen hervorheben (Emojis verwenden)",
           "schedule_hide_cancelled_no_highlight": "Ausfälle ausblenden wenn Hervorhebung aus",
           "include_messages": "Ungelesene Nachrichten einbeziehen",
-          "excluded_subjects": "Fächer im Stundenplan ausblenden (Kürzel, durch Komma getrennt)"
+          "excluded_subjects": "Fächer im Stundenplan ausblenden (Kürzel, durch Komma getrennt)",
+          "include_sick_notes": "Krankmeldungen laden (sensibel)",
+          "include_classbook": "Klassenbucheinträge laden (sensibel)",
+          "include_absences": "Fehlzeiten laden (sensibel)"
         },
         "data_description": {
-          "excluded_subjects": "Stunden dieser Fächer (Kürzel oder Name, z. B. \"Ku, Mu\") fehlen in allen Stundenplan-Sensoren, Kalendern und in get_schedule. Leer lassen, um alle zu zeigen."
+          "excluded_subjects": "Stunden dieser Fächer (Kürzel oder Name, z. B. \"Ku, Mu\") fehlen in allen Stundenplan-Sensoren, Kalendern und in get_schedule. Leer lassen, um alle zu zeigen.",
+          "include_sick_notes": "Lädt die Krankmeldungen Ihrer Kinder aus Schulmanager in Home Assistant: Binärsensor „Krank heute“ und Kalender „Krankmeldungen“. Das sind Gesundheitsdaten Ihres Kindes. Home Assistant speichert sie in seiner Verlaufsdatenbank und in Backups, und alle Benutzer von Home Assistant können sie sehen. Standardmäßig aus.",
+          "include_classbook": "Lädt die Klassenbucheinträge Ihrer Kinder (zum Beispiel Vermerke zum Verhalten) in Home Assistant: Kalender „Klassenbuch“, ein Zähler für das Schuljahr und das Ereignis schulmanager_online_classbook_new mit dem Text des Eintrags. Das sind sensible Daten über Ihr Kind. Home Assistant speichert sie in seiner Verlaufsdatenbank und in Backups, und alle Benutzer von Home Assistant können sie sehen. Standardmäßig aus.",
+          "include_absences": "Lädt die Fehlzeiten Ihrer Kinder im Schuljahr (Tage und Stunden, entschuldigt und unentschuldigt) als Sensor „Fehlzeiten“ in Home Assistant. Das sind sensible Daten über Ihr Kind. Home Assistant speichert sie in seiner Verlaufsdatenbank und in Backups, und alle Benutzer von Home Assistant können sie sehen. Standardmäßig aus."
         }
       }
     }
@@ -209,6 +215,12 @@
       },
       "unread_messages_school": {
         "name": "Ungelesene Nachrichten {school}"
+      },
+      "classbook_entries": {
+        "name": "Klassenbucheinträge"
+      },
+      "absences": {
+        "name": "Fehlzeiten"
       }
     },
     "calendar": {
@@ -223,6 +235,12 @@
       },
       "school_calendar": {
         "name": "Schulkalender"
+      },
+      "sick_notes": {
+        "name": "Krankmeldungen"
+      },
+      "classbook": {
+        "name": "Klassenbuch"
       }
     },
     "todo": {
@@ -239,6 +257,9 @@
       },
       "schedule_changed": {
         "name": "Stundenplan geändert"
+      },
+      "sick_today": {
+        "name": "Krank heute"
       }
     },
     "button": {

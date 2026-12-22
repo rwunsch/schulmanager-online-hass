@@ -330,6 +330,11 @@ async def async_setup_entry(
                     school_name if len(data["api_instances"]) > 1 else None, kind,
                 ))
 
+    # Opt-in sensitive sensors and a teacher's own lessons (imported here: they span platforms)
+    from . import sensitive_entities, teacher_entities
+
+    entities += sensitive_entities.sensor_entities(coordinator)
+    entities += teacher_entities.sensor_entities(coordinator)
     async_add_entities(entities)
 
 
