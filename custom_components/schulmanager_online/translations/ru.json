@@ -82,11 +82,17 @@
           "schedule_highlight": "Выделять изменения расписания (использовать эмодзи)",
           "schedule_hide_cancelled_no_highlight": "Скрыть отмены при выключенном выделении",
           "include_messages": "Include unread messages",
-          "excluded_subjects": "Исключить предметы из расписания (сокращения через запятую)"
+          "excluded_subjects": "Исключить предметы из расписания (сокращения через запятую)",
+          "include_sick_notes": "Load sick notes (sensitive)",
+          "include_classbook": "Load class book entries (sensitive)",
+          "include_absences": "Load absence statistics (sensitive)"
         },
         "data_description": {
           "include_learning": "Shows the number of new learning units per course. Only the course list and the new-unit counts are read; a unit is never opened, so nothing is marked as seen.",
-          "excluded_subjects": "Уроки этих предметов (сокращение или название, например \"Ku, Mu\") исключаются из всех сенсоров расписания, календарей и get_schedule. Оставьте пустым, чтобы показывать все."
+          "excluded_subjects": "Уроки этих предметов (сокращение или название, например \"Ku, Mu\") исключаются из всех сенсоров расписания, календарей и get_schedule. Оставьте пустым, чтобы показывать все.",
+          "include_sick_notes": "Loads your children's sick notes from Schulmanager into Home Assistant: a \"Sick Today\" binary sensor and a \"Sick Notes\" calendar. These are health data about your child. Home Assistant stores them in its history database and in backups, and every Home Assistant user can see them. Off by default.",
+          "include_classbook": "Loads your children's class book entries (for example remarks on behaviour) into Home Assistant: a \"Class Book\" calendar, a counter for the school year and the event schulmanager_online_classbook_new with the entry text. These are sensitive data about your child. Home Assistant stores them in its history database and in backups, and every Home Assistant user can see them. Off by default.",
+          "include_absences": "Loads your children's absence totals for the school year (days and lessons, excused and unexcused) into Home Assistant as an \"Absences\" sensor. These are sensitive data about your child. Home Assistant stores them in its history database and in backups, and every Home Assistant user can see them. Off by default."
         }
       }
     }
@@ -217,6 +223,12 @@
       },
       "new_learning_units": {
         "name": "New Learning Units"
+      },
+      "classbook_entries": {
+        "name": "Class Book Entries"
+      },
+      "absences": {
+        "name": "Absences"
       }
     },
     "calendar": {
@@ -234,6 +246,12 @@
       },
       "parent_teacher_meetings": {
         "name": "Parent-Teacher Meetings"
+      },
+      "sick_notes": {
+        "name": "Sick Notes"
+      },
+      "classbook": {
+        "name": "Class Book"
       }
     },
     "todo": {
@@ -250,6 +268,9 @@
       },
       "schedule_changed": {
         "name": "Расписание изменено"
+      },
+      "sick_today": {
+        "name": "Sick Today"
       }
     },
     "button": {

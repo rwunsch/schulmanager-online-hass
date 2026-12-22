@@ -15,6 +15,7 @@ from .const import (
     OPT_SCHEDULE_HIDE_CANCELLED_NO_HIGHLIGHT,
     OPT_SCHEDULE_HIGHLIGHT,
 )
+from .sensitive import SOURCE_OPTIONS
 
 BOOLEAN_OPTIONS = (
     "include_homework",
@@ -24,6 +25,7 @@ BOOLEAN_OPTIONS = (
     "include_grades",
     OPT_SCHEDULE_HIGHLIGHT,
     OPT_SCHEDULE_HIDE_CANCELLED_NO_HIGHLIGHT,
+    *SOURCE_OPTIONS.values(),  # only whether they are on; their data is never exported
 )
 # Fixed module names: only these are exported, never keys taken from data.
 SOURCE_MODULES = (

@@ -334,6 +334,11 @@ async def async_setup_entry(
 
     entities.extend(meeting_sensor_entities(hass, config_entry, coordinator))
 
+    # Opt-in sensitive sensors and a teacher's own lessons (imported here: they span platforms)
+    from . import sensitive_entities, teacher_entities
+
+    entities += sensitive_entities.sensor_entities(coordinator)
+    entities += teacher_entities.sensor_entities(coordinator)
     async_add_entities(entities)
 
 

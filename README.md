@@ -40,6 +40,8 @@ For a ready-made week view, the [Stundenplan Card](https://github.com/fabel-smit
 | School calendar and holidays | Integration | Events and holidays of the school as a calendar, a Holiday binary sensor; fetched every four hours (API unverified, see [School calendar](documentation/School_Calendar.md)) |
 | Parent-teacher meetings, learning units | Integration | Calendar and next-meeting sensor for booked meetings, parent talks and conferences; opt-in count of new learning units (never opens a unit). Item fields partly inferred, see [Meetings](documentation/Meetings.md) |
 | School today, schedule changed | Integration | Binary sensors per student |
+| Sick notes, class book, absences (opt-in, sensitive) | Integration | Each off by default; see [Sensitive modules](documentation/Sensitive_Modules.md) |
+| Teacher timetable (untested) | Integration | A teacher account's own lessons as a calendar and current/next lesson sensors |
 | Week plan for other cards | Integration | `schulmanager_online.get_schedule` returns the structured timetable (format of the Stundenplan Suite's `get_schedule` contract) |
 | Independent updates and cached data | Integration | A failed source keeps its last successful data while the other sources continue updating. See `source_status` for details. |
 
@@ -85,6 +87,10 @@ Its attributes include `total_lessons`, `scheduled_periods`, `event_periods`, `c
 Each student also gets a **School Calendar** with the events and holidays of the school (Schulmanager's calendar module), and the binary sensors **School Today** (a lesson takes place today), **Holiday** (today is within a holiday of the school calendar; unavailable without calendar data) and **Schedule Changed** (a change or cancellation today or up to the next school day, listed in the `changes` attribute, which is not recorded). The account device has a **Refresh** button with the same five-minute limit as the `refresh` action. The calendar is fetched at most every four hours per school with the existing session; a refusal never triggers a login and only makes the calendar unavailable. The calendar request and answer are **not verified against the live server** yet. Details: [School calendar, holidays and week plan](documentation/School_Calendar.md).
 
 A device of a student who is no longer on the account can be deleted from the device page.
+
+### Sick notes, class book and absences (opt-in, sensitive)
+
+Three separate options, **all off by default**, load sensitive data about your child: **sick notes** (binary sensor *Sick Today* with `unexcused_count`, calendar *Sick Notes*), **class book entries** (calendar *Class Book*, a counter for the school year and the event `schulmanager_online_classbook_new`) and **absence statistics** (sensor *Absences* with days and lessons, excused and unexcused). Once on, the data is in Home Assistant's history database and backups and visible to every Home Assistant user. They are read at most hourly, never log in, are skipped for six hours after a refusal and never appear in diagnostics. A teacher account additionally gets its own timetable on a teacher device (**untested**). Details, request shapes and what is verified: [Sensitive modules](documentation/Sensitive_Modules.md).
 
 ### Timetable calendars, AGs, and cancellations
 
@@ -159,6 +165,7 @@ In the integration's **Configure** dialog, you can set:
 | Highlight schedule changes | Use emoji markers for substitutions and cancellations in the timetable calendar | On |
 | Hide cancellations when highlight is off | Hide cancellation-only calendar entries while highlighting is disabled | Off |
 | Exclude subjects from the schedule | Comma-separated subject abbreviations or names (e.g. `Ku, Mu`) left out of all timetable sensors, calendars and `get_schedule` | Empty |
+| Load sick notes / class book entries / absence statistics (sensitive) | Sensitive data about your child, see [Sensitive modules](documentation/Sensitive_Modules.md) | Off |
 
 The integration polls Schulmanager Online every 15 minutes. Timetable sensor calculations use Home Assistant's configured local time zone.
 

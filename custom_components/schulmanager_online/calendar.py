@@ -97,6 +97,11 @@ async def async_setup_entry(
     from .meetings import meeting_calendar_entities
 
     entities.extend(meeting_calendar_entities(hass, config_entry, coordinator))
+    # Opt-in sensitive calendars and a teacher's own timetable
+    from . import sensitive_entities, teacher_entities
+
+    entities.extend(sensitive_entities.calendar_entities(coordinator))
+    entities.extend(teacher_entities.calendar_entities(coordinator))
     async_add_entities(entities)
 
 class SchulmanagerOnlineCalendar(SchoolBoundEntityMixin, CoordinatorEntity, CalendarEntity):
