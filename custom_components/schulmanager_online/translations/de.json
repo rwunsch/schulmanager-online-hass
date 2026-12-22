@@ -3,6 +3,14 @@
     "step": {
       "user": {
         "title": "Schulmanager Online Einrichtung",
+        "description": "Wie melden Sie sich bei Schulmanager Online an?",
+        "menu_options": {
+          "credentials": "E-Mail und Passwort",
+          "sso": "Schulkonto / Single Sign-on (experimentell)"
+        }
+      },
+      "credentials": {
+        "title": "Schulmanager Online Einrichtung",
         "description": "Geben Sie Ihre Schulmanager Online Zugangsdaten ein",
         "data": {
           "email": "E-Mail",
@@ -43,6 +51,26 @@
         "data": {
           "password": "Passwort"
         }
+      },
+      "sso": {
+        "title": "Mit dem Schulkonto anmelden (experimentell)",
+        "description": "**Experimentell: noch nicht mit echten Single-Sign-on-Schulen getestet.** Für Schulen, die sich mit IServ, Office 365/Microsoft, ID-Broker, VIDIS oder logoDIDACT statt mit einem Schulmanager-Passwort anmelden.\n\nGeben Sie Namen oder Ort Ihrer Schule ein, um den direkten Anmeldelink der Schule zu erhalten (empfohlen). Lassen Sie das Feld leer, um mit der allgemeinen Seite {start_url} fortzufahren.",
+        "data": {
+          "school": "Name oder Ort der Schule (optional)"
+        }
+      },
+      "sso_school": {
+        "title": "Schule auswählen",
+        "data": {
+          "school_id": "Schule"
+        }
+      },
+      "sso_url": {
+        "title": "Adresse nach der Anmeldung einfügen",
+        "description": "**Experimentell.**\n\n1. Im Browser öffnen:\n{links}\n2. Mit dem Schulkonto anmelden.\n3. Nach der Anmeldung die **vollständige Adresse** aus der Adresszeile kopieren. Sie enthält `#userdevice=`.\n4. Hier einfügen.\n\nEnthält die Adresse nach der Anmeldung über die allgemeine Seite kein `#userdevice=`, gehen Sie zurück und suchen Sie Ihre Schule: Ihr direkter Link fordert diese Adresse bei Schulmanager an. Geben Sie die Adresse nicht weiter, sie gewährt Zugriff auf Ihr Konto. Home Assistant speichert nur das darin enthaltene gemerkte Gerät.",
+        "data": {
+          "url": "Adresse (URL)"
+        }
       }
     },
     "error": {
@@ -53,7 +81,9 @@
       "timeout": "Connection timeout - please try again",
       "invalid_response": "Received invalid response from server",
       "invalid_code": "Der Code wurde nicht angenommen",
-      "untrusted_network": "Die Schule erlaubt Anmeldungen nur aus vertrauenswürdigen Netzwerken; dieses Netzwerk ist gesperrt"
+      "untrusted_network": "Die Schule erlaubt Anmeldungen nur aus vertrauenswürdigen Netzwerken; dieses Netzwerk ist gesperrt",
+      "invalid_sso_url": "Die Adresse enthält keine Anmeldedaten (#userdevice=…). Kopieren Sie nach der Anmeldung die vollständige Adresse aus der Adresszeile.",
+      "no_schools_found": "Keine Schule zu dieser Suche gefunden"
     },
     "abort": {
       "already_configured": "Konto ist bereits konfiguriert",
@@ -64,7 +94,8 @@
       "no_students": "Keine Schüler für dieses Konto gefunden",
       "timeout": "Connection timeout - please try again",
       "invalid_response": "Received invalid response from server",
-      "unknown": "Unerwarteter Fehler aufgetreten"
+      "unknown": "Unerwarteter Fehler aufgetreten",
+      "sso_account_mismatch": "Diese Anmeldung gehört zu einem anderen Schulmanager-Konto"
     }
   },
   "options": {

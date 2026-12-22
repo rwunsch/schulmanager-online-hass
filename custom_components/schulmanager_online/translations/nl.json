@@ -3,6 +3,14 @@
     "step": {
       "user": {
         "title": "Schulmanager Online Instelling",
+        "description": "Hoe meld je je aan bij Schulmanager Online?",
+        "menu_options": {
+          "credentials": "E-mail en wachtwoord",
+          "sso": "Schoolaccount / single sign-on (experimenteel)"
+        }
+      },
+      "credentials": {
+        "title": "Schulmanager Online Instelling",
         "description": "Voer uw Schulmanager Online inloggegevens in",
         "data": {
           "email": "E-mail",
@@ -43,6 +51,26 @@
         "data": {
           "password": "Wachtwoord"
         }
+      },
+      "sso": {
+        "title": "Aanmelden met je schoolaccount (experimenteel)",
+        "description": "**Experimental: not yet tested with real single sign-on schools.** For schools that sign in with IServ, Office 365/Microsoft, ID-Broker, VIDIS or logoDIDACT instead of a Schulmanager password.\n\nEnter the name or town of your school to get its direct sign-in link (recommended). Leave the field empty to continue with the general page {start_url}.",
+        "data": {
+          "school": "Naam of plaats van de school (optioneel)"
+        }
+      },
+      "sso_school": {
+        "title": "Kies je school",
+        "data": {
+          "school_id": "School"
+        }
+      },
+      "sso_url": {
+        "title": "Plak het adres na het aanmelden",
+        "description": "**Experimental.**\n\n1. Open in a browser:\n{links}\n2. Sign in with your school account.\n3. After the sign-in, copy the **full address** from the address bar. It contains `#userdevice=`.\n4. Paste it here.\n\nIf the address has no `#userdevice=` after signing in on the general page, go back and search for your school: its direct link asks Schulmanager for that address. Keep the address private, it grants access to your account. Home Assistant only stores the remembered device it contains.",
+        "data": {
+          "url": "Adres (URL)"
+        }
       }
     },
     "error": {
@@ -53,7 +81,9 @@
       "timeout": "Connection timeout - please try again",
       "invalid_response": "Received invalid response from server",
       "invalid_code": "The code was not accepted",
-      "untrusted_network": "De school staat alleen inloggen vanaf vertrouwde netwerken toe; dit netwerk is geblokkeerd"
+      "untrusted_network": "De school staat alleen inloggen vanaf vertrouwde netwerken toe; dit netwerk is geblokkeerd",
+      "invalid_sso_url": "Het adres bevat geen aanmeldgegevens (#userdevice=…). Kopieer na het aanmelden het volledige adres uit de adresbalk.",
+      "no_schools_found": "Geen school gevonden voor deze zoekopdracht"
     },
     "abort": {
       "already_configured": "Account is al geconfigureerd",
@@ -64,7 +94,8 @@
       "no_students": "Geen studenten gevonden voor dit account",
       "timeout": "Connection timeout - please try again",
       "invalid_response": "Received invalid response from server",
-      "unknown": "Onverwachte fout opgetreden"
+      "unknown": "Onverwachte fout opgetreden",
+      "sso_account_mismatch": "Deze aanmelding hoort bij een ander Schulmanager-account"
     }
   },
   "options": {

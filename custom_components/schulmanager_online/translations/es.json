@@ -3,6 +3,14 @@
     "step": {
       "user": {
         "title": "Configuración Schulmanager Online",
+        "description": "¿Cómo inicias sesión en Schulmanager Online?",
+        "menu_options": {
+          "credentials": "Correo electrónico y contraseña",
+          "sso": "Cuenta escolar / inicio de sesión único (experimental)"
+        }
+      },
+      "credentials": {
+        "title": "Configuración Schulmanager Online",
         "description": "Ingrese sus credenciales de Schulmanager Online",
         "data": {
           "email": "Correo electrónico",
@@ -43,6 +51,26 @@
         "data": {
           "password": "Contraseña"
         }
+      },
+      "sso": {
+        "title": "Inicia sesión con tu cuenta escolar (experimental)",
+        "description": "**Experimental: not yet tested with real single sign-on schools.** For schools that sign in with IServ, Office 365/Microsoft, ID-Broker, VIDIS or logoDIDACT instead of a Schulmanager password.\n\nEnter the name or town of your school to get its direct sign-in link (recommended). Leave the field empty to continue with the general page {start_url}.",
+        "data": {
+          "school": "Nombre o ciudad de la escuela (opcional)"
+        }
+      },
+      "sso_school": {
+        "title": "Elige tu escuela",
+        "data": {
+          "school_id": "Escuela"
+        }
+      },
+      "sso_url": {
+        "title": "Pega la dirección tras iniciar sesión",
+        "description": "**Experimental.**\n\n1. Open in a browser:\n{links}\n2. Sign in with your school account.\n3. After the sign-in, copy the **full address** from the address bar. It contains `#userdevice=`.\n4. Paste it here.\n\nIf the address has no `#userdevice=` after signing in on the general page, go back and search for your school: its direct link asks Schulmanager for that address. Keep the address private, it grants access to your account. Home Assistant only stores the remembered device it contains.",
+        "data": {
+          "url": "Dirección (URL)"
+        }
       }
     },
     "error": {
@@ -53,7 +81,9 @@
       "timeout": "Connection timeout - please try again",
       "invalid_response": "Received invalid response from server",
       "invalid_code": "The code was not accepted",
-      "untrusted_network": "El colegio solo permite iniciar sesión desde redes de confianza; esta red está bloqueada"
+      "untrusted_network": "El colegio solo permite iniciar sesión desde redes de confianza; esta red está bloqueada",
+      "invalid_sso_url": "La dirección no contiene datos de inicio de sesión (#userdevice=…). Copia la dirección completa de la barra de direcciones tras iniciar sesión.",
+      "no_schools_found": "No se encontró ninguna escuela"
     },
     "abort": {
       "already_configured": "La cuenta ya está configurada",
@@ -64,7 +94,8 @@
       "no_students": "No se encontraron estudiantes para esta cuenta",
       "timeout": "Connection timeout - please try again",
       "invalid_response": "Received invalid response from server",
-      "unknown": "Error inesperado"
+      "unknown": "Error inesperado",
+      "sso_account_mismatch": "Este inicio de sesión pertenece a otra cuenta de Schulmanager"
     }
   },
   "options": {

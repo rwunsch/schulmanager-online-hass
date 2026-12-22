@@ -21,6 +21,7 @@ async def configure(hass, result, data):
 
 async def start(hass):
     result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": "user"})
+    result = await configure(hass, result, {"next_step_id": "credentials"})
     return await configure(hass, result, dict(LOGIN))
 
 

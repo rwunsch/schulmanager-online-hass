@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.0.0-beta.3
+
+### Added
+
+- **Sign in with a school account (single sign-on) — EXPERIMENTAL, untested against real SSO schools.** For schools that use IServ, Office 365/Microsoft, ID-Broker, VIDIS or logoDIDACT instead of a Schulmanager password. Setup now starts with a choice between e-mail/password and school account. The school search shows the school's direct sign-in links; after signing in in the browser, paste the full address (with `#userdevice=`). The device in it is stored like a two-factor device and renewed the same way; no password is stored. A revoked device leads to reauthentication asking for a new address, never to a password login. Reconfigure works the same way. See [SSO login](documentation/SSO_Login.md). Probe endpoints and address format follow MichelFR/ha-schulmanager-online (MIT, see NOTICE).
+
+### Changed
+
+- A client without a password never sends a password login; it reports the login as rejected instead.
+- The first setup step is a menu; the e-mail/password form is now the step `credentials`.
+
 ## 2.0.0-beta.2
 
 ### Breaking changes

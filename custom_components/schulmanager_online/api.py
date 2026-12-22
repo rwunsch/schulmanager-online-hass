@@ -275,6 +275,10 @@ class SchulmanagerAPI:
                 institution_id=institution_id, user_id=user_id
             ):
                 return
+            if not self.password:
+                # Single sign-on entry: only its device can log in. A revoked device
+                # needs a new sign-in (reauth); a password login is never sent.
+                raise SchulmanagerAuthError("No password: sign in with the school account again")
             await self._login(
                 institution_id=institution_id,
                 user_id=user_id,

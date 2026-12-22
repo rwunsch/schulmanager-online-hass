@@ -28,6 +28,7 @@ For a ready-made week view, the [Stundenplan Card](https://github.com/fabel-smit
 | --- | --- | --- |
 | Multiple accounts and schools | Integration | Add one integration entry per email address. A single login can also cover several schools. |
 | Two-factor login | Integration | Enter the code once; Home Assistant is then remembered as a device |
+| School account sign-in (SSO) | Integration | **Experimental, untested with real SSO schools.** IServ, Office 365, ID-Broker, VIDIS, logoDIDACT: sign in in the browser, paste the address. See [SSO login](documentation/SSO_Login.md) |
 | Localized setup and reauthentication | Integration | 11 languages. Newer texts, such as the two-factor step, are available in German and English only |
 | Eleven timetable sensors per student | Integration | School start/end, current/next lesson, today, tomorrow, next school day, both weeks, changes today, detected changes |
 | AGs and lessons without a period number | Integration | Actual start/end times are retained in calendar events |
@@ -140,6 +141,8 @@ Copy `custom_components/schulmanager_online` from a release into `<config>/custo
 Sign in with the email address and password for your Schulmanager Online account. To connect another account with a different email address, use **Add integration** again. If one login already gives you access to several schools, setup discovers the schools and their students in a single entry.
 
 If your account uses two-factor login, setup asks for the code from the e-mail or your authenticator app, one school at a time. You normally need it only once.
+
+**School account (single sign-on, experimental).** If your school signs you in with IServ, Office 365, ID-Broker, VIDIS or logoDIDACT and you have no Schulmanager password, choose **School account / single sign-on (experimental)** when adding the integration. Search your school, open its sign-in link in a browser, sign in, then copy the full address from the address bar (it contains `#userdevice=`) and paste it. No password is stored; when the sign-in expires, Home Assistant asks for a new address. This is **untested against real single sign-on schools**; see [SSO login](documentation/SSO_Login.md).
 
 To change the password, enter a new code or add a new school later, open the integration and choose **Reconfigure**. Entities and history are kept. See [troubleshooting](documentation/Troubleshooting_Guide.md#one-school-is-missing) if one school is missing.
 

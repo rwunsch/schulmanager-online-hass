@@ -3,6 +3,14 @@
     "step": {
       "user": {
         "title": "Konfiguracja Schulmanager Online",
+        "description": "Jak logujesz się do Schulmanager Online?",
+        "menu_options": {
+          "credentials": "E-mail i hasło",
+          "sso": "Konto szkolne / single sign-on (eksperymentalne)"
+        }
+      },
+      "credentials": {
+        "title": "Konfiguracja Schulmanager Online",
         "description": "Wprowadź dane logowania Schulmanager Online",
         "data": {
           "email": "E-mail",
@@ -43,6 +51,26 @@
         "data": {
           "password": "Hasło"
         }
+      },
+      "sso": {
+        "title": "Zaloguj się kontem szkolnym (eksperymentalne)",
+        "description": "**Experimental: not yet tested with real single sign-on schools.** For schools that sign in with IServ, Office 365/Microsoft, ID-Broker, VIDIS or logoDIDACT instead of a Schulmanager password.\n\nEnter the name or town of your school to get its direct sign-in link (recommended). Leave the field empty to continue with the general page {start_url}.",
+        "data": {
+          "school": "Nazwa lub miejscowość szkoły (opcjonalnie)"
+        }
+      },
+      "sso_school": {
+        "title": "Wybierz szkołę",
+        "data": {
+          "school_id": "Szkoła"
+        }
+      },
+      "sso_url": {
+        "title": "Wklej adres po zalogowaniu",
+        "description": "**Experimental.**\n\n1. Open in a browser:\n{links}\n2. Sign in with your school account.\n3. After the sign-in, copy the **full address** from the address bar. It contains `#userdevice=`.\n4. Paste it here.\n\nIf the address has no `#userdevice=` after signing in on the general page, go back and search for your school: its direct link asks Schulmanager for that address. Keep the address private, it grants access to your account. Home Assistant only stores the remembered device it contains.",
+        "data": {
+          "url": "Adres (URL)"
+        }
       }
     },
     "error": {
@@ -53,7 +81,9 @@
       "timeout": "Connection timeout - please try again",
       "invalid_response": "Received invalid response from server",
       "invalid_code": "The code was not accepted",
-      "untrusted_network": "Szkoła zezwala na logowanie tylko z zaufanych sieci; ta sieć jest zablokowana"
+      "untrusted_network": "Szkoła zezwala na logowanie tylko z zaufanych sieci; ta sieć jest zablokowana",
+      "invalid_sso_url": "Adres nie zawiera danych logowania (#userdevice=…). Po zalogowaniu skopiuj pełny adres z paska adresu.",
+      "no_schools_found": "Nie znaleziono szkoły"
     },
     "abort": {
       "already_configured": "Konto jest już skonfigurowane",
@@ -64,7 +94,8 @@
       "no_students": "Nie znaleziono uczniów dla tego konta",
       "timeout": "Connection timeout - please try again",
       "invalid_response": "Received invalid response from server",
-      "unknown": "Wystąpił nieoczekiwany błąd"
+      "unknown": "Wystąpił nieoczekiwany błąd",
+      "sso_account_mismatch": "To logowanie należy do innego konta Schulmanager"
     }
   },
   "options": {
