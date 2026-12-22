@@ -308,6 +308,11 @@ class SchulmanagerOnlineOptionsFlow(config_entries.OptionsFlow):
                     "include_grades",
                     default=current_options.get("include_grades", False)
                 ): bool,
+                # Reads course lists and new-unit counts only; never opens a unit.
+                vol.Optional(
+                    "include_learning",
+                    default=current_options.get("include_learning", False)
+                ): bool,
                 vol.Optional(
                     OPT_SCHEDULE_HIGHLIGHT,
                     default=current_options.get(OPT_SCHEDULE_HIGHLIGHT, True)

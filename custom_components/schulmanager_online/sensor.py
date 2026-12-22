@@ -329,6 +329,11 @@ async def async_setup_entry(
                     school_name if len(data["api_instances"]) > 1 else None, kind,
                 ))
 
+    # Next parent-teacher meeting and (opt-in) new learning units
+    from .meetings import meeting_sensor_entities
+
+    entities.extend(meeting_sensor_entities(hass, config_entry, coordinator))
+
     async_add_entities(entities)
 
 

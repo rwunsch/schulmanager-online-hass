@@ -38,6 +38,7 @@ For a ready-made week view, the [Stundenplan Card](https://github.com/fabel-smit
 | Day/week plans, exam badges, end-of-school summaries | Extended dashboard | Combines timetable attributes, exams and calendar additions |
 | New homework and grade notifications | Integration + your automations | `schulmanager_homework_new` and `schulmanager_grade_new` events |
 | School calendar and holidays | Integration | Events and holidays of the school as a calendar, a Holiday binary sensor; fetched every four hours (API unverified, see [School calendar](documentation/School_Calendar.md)) |
+| Parent-teacher meetings, learning units | Integration | Calendar and next-meeting sensor for booked meetings, parent talks and conferences; opt-in count of new learning units (never opens a unit). Item fields partly inferred, see [Meetings](documentation/Meetings.md) |
 | School today, schedule changed | Integration | Binary sensors per student |
 | Week plan for other cards | Integration | `schulmanager_online.get_schedule` returns the structured timetable (format of the Stundenplan Suite's `get_schedule` contract) |
 | Independent updates and cached data | Integration | A failed source keeps its last successful data while the other sources continue updating. See `source_status` for details. |

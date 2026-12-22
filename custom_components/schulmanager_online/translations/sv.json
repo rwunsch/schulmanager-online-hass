@@ -78,12 +78,14 @@
           "include_exams": "Inkludera prov/tester",
           "include_letters": "Inkludera brev/meddelanden",
           "include_grades": "Inkludera betyg (experimentell)",
+          "include_learning": "Include learning courses",
           "schedule_highlight": "Markera schemaändringar (använd emojis)",
           "schedule_hide_cancelled_no_highlight": "Dölj inställda lektioner när markering är av",
           "include_messages": "Include unread messages",
           "excluded_subjects": "Uteslut ämnen från schemat (kommaseparerade förkortningar)"
         },
         "data_description": {
+          "include_learning": "Shows the number of new learning units per course. Only the course list and the new-unit counts are read; a unit is never opened, so nothing is marked as seen.",
           "excluded_subjects": "Lektioner i dessa ämnen (förkortning eller namn, t.ex. \"Ku, Mu\") utesluts från alla schemasensorer, kalendrar och get_schedule. Lämna tomt för att visa alla."
         }
       }
@@ -209,6 +211,12 @@
       },
       "unread_messages_school": {
         "name": "Olästa meddelanden {school}"
+      },
+      "next_parent_teacher_meeting": {
+        "name": "Next Parent-Teacher Meeting"
+      },
+      "new_learning_units": {
+        "name": "New Learning Units"
       }
     },
     "calendar": {
@@ -223,6 +231,9 @@
       },
       "school_calendar": {
         "name": "Skolkalender"
+      },
+      "parent_teacher_meetings": {
+        "name": "Parent-Teacher Meetings"
       }
     },
     "todo": {

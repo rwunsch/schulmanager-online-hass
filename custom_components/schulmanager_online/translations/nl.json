@@ -78,12 +78,14 @@
           "include_exams": "Toetsen/examens opnemen",
           "include_letters": "Brieven/berichten opnemen",
           "include_grades": "Cijfers opnemen (experimenteel)",
+          "include_learning": "Include learning courses",
           "schedule_highlight": "Roosterwijzigingen markeren (emoji's gebruiken)",
           "schedule_hide_cancelled_no_highlight": "Geannuleerde lessen verbergen wanneer markering uit staat",
           "include_messages": "Include unread messages",
           "excluded_subjects": "Vakken uitsluiten van het rooster (afkortingen, gescheiden door komma's)"
         },
         "data_description": {
+          "include_learning": "Shows the number of new learning units per course. Only the course list and the new-unit counts are read; a unit is never opened, so nothing is marked as seen.",
           "excluded_subjects": "Lessen van deze vakken (afkorting of naam, bijv. \"Ku, Mu\") worden weggelaten uit alle roostersensoren, kalenders en get_schedule. Laat leeg om alles te tonen."
         }
       }
@@ -209,6 +211,12 @@
       },
       "unread_messages_school": {
         "name": "Ongelezen berichten {school}"
+      },
+      "next_parent_teacher_meeting": {
+        "name": "Next Parent-Teacher Meeting"
+      },
+      "new_learning_units": {
+        "name": "New Learning Units"
       }
     },
     "calendar": {
@@ -223,6 +231,9 @@
       },
       "school_calendar": {
         "name": "Schoolkalender"
+      },
+      "parent_teacher_meetings": {
+        "name": "Parent-Teacher Meetings"
       }
     },
     "todo": {

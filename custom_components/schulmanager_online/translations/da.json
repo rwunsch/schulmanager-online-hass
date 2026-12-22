@@ -78,12 +78,14 @@
           "include_exams": "Inkluder eksamener/tests",
           "include_letters": "Inkluder breve/beskeder",
           "include_grades": "Inkluder karakterer (eksperimentel)",
+          "include_learning": "Include learning courses",
           "schedule_highlight": "Fremhæv planændringer (brug emojis)",
           "schedule_hide_cancelled_no_highlight": "Skjul aflysninger når fremhævning er slået fra",
           "include_messages": "Include unread messages",
           "excluded_subjects": "Udelad fag fra skemaet (kommaseparerede forkortelser)"
         },
         "data_description": {
+          "include_learning": "Shows the number of new learning units per course. Only the course list and the new-unit counts are read; a unit is never opened, so nothing is marked as seen.",
           "excluded_subjects": "Lektioner i disse fag (forkortelse eller navn, f.eks. \"Ku, Mu\") udelades fra alle skemasensorer, kalendere og get_schedule. Lad feltet være tomt for at vise alle."
         }
       }
@@ -209,6 +211,12 @@
       },
       "unread_messages_school": {
         "name": "Ulæste beskeder {school}"
+      },
+      "next_parent_teacher_meeting": {
+        "name": "Next Parent-Teacher Meeting"
+      },
+      "new_learning_units": {
+        "name": "New Learning Units"
       }
     },
     "calendar": {
@@ -223,6 +231,9 @@
       },
       "school_calendar": {
         "name": "Skolekalender"
+      },
+      "parent_teacher_meetings": {
+        "name": "Parent-Teacher Meetings"
       }
     },
     "todo": {

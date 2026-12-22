@@ -92,6 +92,11 @@ async def async_setup_entry(
     from .school_calendar import calendar_entities, get_school_calendar
 
     entities.extend(calendar_entities(coordinator, get_school_calendar(hass, config_entry)))
+
+    # Parent-teacher meetings, parent talks and conferences
+    from .meetings import meeting_calendar_entities
+
+    entities.extend(meeting_calendar_entities(hass, config_entry, coordinator))
     async_add_entities(entities)
 
 class SchulmanagerOnlineCalendar(SchoolBoundEntityMixin, CoordinatorEntity, CalendarEntity):

@@ -76,10 +76,12 @@
           "include_exams": "Include exams/tests",
           "include_letters": "Include letters/messages",
           "include_grades": "Include grades (experimental)",
+          "include_learning": "Include learning courses",
           "include_messages": "Include unread messages",
           "excluded_subjects": "Exclude subjects from the schedule (comma-separated abbreviations)"
         },
         "data_description": {
+          "include_learning": "Shows the number of new learning units per course. Only the course list and the new-unit counts are read; a unit is never opened, so nothing is marked as seen.",
           "excluded_subjects": "Lessons of these subjects (abbreviation or name, e.g. \"Ku, Mu\") are left out of all schedule sensors, calendars and get_schedule. Leave empty to show all."
         }
       }
@@ -205,6 +207,12 @@
       },
       "unread_messages_school": {
         "name": "Unread Messages {school}"
+      },
+      "next_parent_teacher_meeting": {
+        "name": "Next Parent-Teacher Meeting"
+      },
+      "new_learning_units": {
+        "name": "New Learning Units"
       }
     },
     "calendar": {
@@ -219,6 +227,9 @@
       },
       "school_calendar": {
         "name": "School Calendar"
+      },
+      "parent_teacher_meetings": {
+        "name": "Parent-Teacher Meetings"
       }
     },
     "todo": {

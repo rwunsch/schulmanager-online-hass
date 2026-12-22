@@ -78,12 +78,14 @@
           "include_exams": "Incluir exámenes/pruebas",
           "include_letters": "Incluir cartas/mensajes",
           "include_grades": "Incluir calificaciones (experimental)",
+          "include_learning": "Include learning courses",
           "schedule_highlight": "Destacar cambios en el horario (usar emojis)",
           "schedule_hide_cancelled_no_highlight": "Ocultar cancelaciones cuando el resaltado está desactivado",
           "include_messages": "Include unread messages",
           "excluded_subjects": "Excluir asignaturas del horario (abreviaturas separadas por comas)"
         },
         "data_description": {
+          "include_learning": "Shows the number of new learning units per course. Only the course list and the new-unit counts are read; a unit is never opened, so nothing is marked as seen.",
           "excluded_subjects": "Las clases de estas asignaturas (abreviatura o nombre, p. ej. \"Ku, Mu\") se omiten de todos los sensores de horario, calendarios y get_schedule. Déjalo vacío para mostrar todas."
         }
       }
@@ -209,6 +211,12 @@
       },
       "unread_messages_school": {
         "name": "Mensajes sin leer {school}"
+      },
+      "next_parent_teacher_meeting": {
+        "name": "Next Parent-Teacher Meeting"
+      },
+      "new_learning_units": {
+        "name": "New Learning Units"
       }
     },
     "calendar": {
@@ -223,6 +231,9 @@
       },
       "school_calendar": {
         "name": "Calendario escolar"
+      },
+      "parent_teacher_meetings": {
+        "name": "Parent-Teacher Meetings"
       }
     },
     "todo": {
