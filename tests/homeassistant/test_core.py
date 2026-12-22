@@ -163,7 +163,12 @@ async def test_not_released_grades_stay_available_and_say_why(hass, server):
     assert state.attributes["availability"] == "not_released"
 
 
-async def test_dropped_module_reloads_once(hass, server, freezer):
+async def test_module_missing_from_the_list_keeps_homework(hass, server, freezer):
+    """The module list alone never drops homework: it is still requested.
+
+    Only a refusal of a module the list does not name makes it ``not_active``; its
+    entities stay, available with the empty value, and nothing is reloaded.
+    """
     server.users = (901,)
     await tick(hass, freezer, local(2027, 1, 8, 9, 0))
     entry = await add(hass)
@@ -175,13 +180,16 @@ async def test_dropped_module_reloads_once(hass, server, freezer):
     freezer.move_to(local(2027, 1, 8, 10, 30))  # module status is re-read after an hour
     await first.async_refresh(); await hass.async_block_till_done()
     homework = first.data["students"][101]["_sources"]["homework"]
+    assert (homework["status"], homework["availability"]) == ("ok", "available")
+    assert hass.states.get(overview).state == "1"
+
+    server.blocked = {"get-homework"}
+    freezer.move_to(local(2027, 1, 8, 10, 45))
+    await first.async_refresh(); await hass.async_block_till_done()
+    homework = first.data["students"][101]["_sources"]["homework"]
     assert (homework["status"], homework["availability"]) == ("unavailable", "not_active")
-    # One reload drops the entities of the module the school no longer offers.
-    second = coordinator(hass, entry)
-    assert second is not first and entry.state is ConfigEntryState.LOADED
-    assert hass.states.get(overview).state == "unavailable"
-    await second.async_refresh(); await hass.async_block_till_done()
-    assert coordinator(hass, entry) is second  # no further reload while nothing changes
+    assert hass.states.get(overview).state == "0"
+    assert coordinator(hass, entry) is first and entry.state is ConfigEntryState.LOADED
 
 
 async def test_refused_availability_reads_never_log_in(hass, server, freezer):
@@ -238,8 +246,9 @@ async def test_blocked_network_at_startup_retries_with_a_repair_issue(hass, serv
     assert entry.data["schools"][0]["device"] == {"id": "dev1"}
 
 
-async def test_blocked_network_while_running(hass, server):
+async def test_blocked_network_while_running(hass, server, freezer):
     server.users = (901,)
+    await tick(hass, freezer, local(2027, 1, 8, 9, 0))
     entry = await add(hass)
     block_network(server)
     for api in hass.data[DOMAIN][entry.entry_id]["api_instances"].values():
@@ -249,6 +258,8 @@ async def test_blocked_network_while_running(hass, server):
     assert [i.translation_key for i in issues(hass).values()] == ["school_untrusted_network"]
     assert entry.state is ConfigEntryState.LOADED
     server.network_blocked = False
+    # No login is sent for an hour after the refusal; the next one clears the issue.
+    freezer.move_to(local(2027, 1, 8, 10, 1))
     await coordinator(hass, entry).async_refresh(); await hass.async_block_till_done()
     assert issues(hass) == {}
     assert coordinator(hass, entry).last_update_success

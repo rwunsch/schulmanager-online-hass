@@ -15,7 +15,7 @@ from homeassistant.util import dt as dt_util
 from .const import DOMAIN
 from .entity_utils import SchoolBoundEntityMixin
 from .free_hours_utils import is_active_lesson, is_free_hour
-from .school_calendar import get_school_calendar, holidays_today, next_holiday
+from .school_calendar import get_school_calendar, holidays_today, next_holiday, school_has_calendar
 from .student_utils import student_key
 
 # Lesson types that mean "not as planned"; cancelled lessons are counted apart.
@@ -39,7 +39,7 @@ async def async_setup_entry(
             continue
         if not coordinator.module_blocked(key, "schedule"):
             entities += [SchoolTodaySensor(coordinator, student), ScheduleChangedSensor(coordinator, student)]
-        if school_calendar is not None:
+        if school_calendar is not None and school_has_calendar(coordinator, student.get("_institution_id")):
             entities.append(HolidaySensor(coordinator, student, school_calendar))
     async_add_entities(entities)
 
@@ -180,8 +180,11 @@ class HolidaySensor(_StudentBinarySensor):
 
     @property
     def available(self) -> bool:
-        # Without calendar data, "no holiday" would be a guess.
-        return super().available and self._today() is not None
+        # Without calendar data, "no holiday" would be a guess. The calendar data is
+        # fetched apart from the coordinator, so a failed data refresh does not count.
+        return self._today() is not None and self.coordinator.student_school_matches(
+            self.student_id, self.institution_id
+        )
 
     @property
     def is_on(self) -> bool:

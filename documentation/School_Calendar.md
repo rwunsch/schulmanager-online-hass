@@ -20,7 +20,7 @@ option to exclude subjects.
 | Endpoint `get-event-categories` (`{}`) returns `[{id, name, ...}]` | Third-party documentation, unconfirmed |
 | Answer `{nonRecurringEvents: [...], recurringEvents: [...]}`; event fields `id, summary, start, end, allDay, description, location, categoryId` | Third-party documentation, unconfirmed |
 | Holidays have category ID `-1` (the web client adds that category itself) | Third-party documentation, unconfirmed |
-| All-day events arrive as UTC midnight, their end is inclusive | Third-party documentation, unconfirmed |
+| All-day events arrive as UTC midnight, their end is inclusive | Third-party documentation, unconfirmed. The real shape is **unverified**: a boundary at exactly 00:00 UTC is read as that UTC date; any other time (e.g. local midnight sent as `23:00Z`) is converted to Home Assistant's time zone and its local date is used |
 | Recurrence `{frequency: Daily/Weekly/Monthly/Yearly, interval, start, end, monthday?, weekday? (0 = Sunday), weekdayInMonth?}` | Third-party documentation, unconfirmed |
 
 ## How the calendar is fetched
@@ -42,9 +42,9 @@ option to exclude subjects.
 
 | Entity | Meaning |
 | --- | --- |
-| Calendar **School Calendar** | Events and holidays of the student's school. Unavailable while there is no calendar data. All-day events get an exclusive end (one day after the API's inclusive end). Timed events are shown in Home Assistant's time zone. |
+| Calendar **School Calendar** | Events and holidays of the student's school. Not created when the school's module list is known and does not name `calendar`. Unavailable while there is no calendar data; a failed timetable refresh does not make it unavailable. All-day events get an exclusive end (one day after the API's inclusive end). Timed events are shown in Home Assistant's time zone. |
 | Binary sensor **School Today** | On when today has at least one lesson that takes place (not free, not cancelled). Attributes `lessons`, `cancelled`. Uses the timetable only. |
-| Binary sensor **Holiday** | On when today lies within a holiday (category `-1`) of the school calendar. **Unavailable** without calendar data, so "no holiday" is never a guess. Attributes `holiday`, `holiday_end`, `next_holiday`, `next_holiday_start`. |
+| Binary sensor **Holiday** | On when today lies within a holiday (category `-1`) of the school calendar. Created like the school calendar. **Unavailable** without calendar data (not after a failed timetable refresh), so "no holiday" is never a guess. Attributes `holiday`, `holiday_end`, `next_holiday`, `next_holiday_start`. |
 | Binary sensor **Schedule Changed** | On when a lesson today, or on a day up to and including the next school day, is changed (substitution, changed, special, room/teacher change) or cancelled. A day whose lessons are all cancelled lies before the next school day and is included. The `changes` list is **not recorded** in the history database; `count` and `cancelled` are. |
 | Button **Refresh** (account device) | Same as the `refresh` action, sharing its cooldown of one manual refresh per five minutes. It refreshes the timetable and modules, not the school calendar. |
 

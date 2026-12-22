@@ -4,13 +4,13 @@ from __future__ import annotations
 import logging
 from datetime import datetime, timedelta, time
 from typing import Any, Dict, List, Optional
-from zoneinfo import ZoneInfo
 
 from homeassistant.components.calendar import CalendarEntity, CalendarEvent
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
+from homeassistant.util import dt as dt_util
 
 from .const import (
     DOMAIN,
@@ -25,7 +25,12 @@ from .free_hours_utils import is_free_hour, resolve_period_times
 
 _LOGGER = logging.getLogger(__name__)
 
-TIMEZONE = ZoneInfo("Europe/Berlin")
+
+
+def _zone():
+    """Home Assistant's time zone: lesson times are local wall-clock times of the school."""
+    return dt_util.get_default_time_zone()
+
 
 async def async_setup_entry(
     hass: HomeAssistant,
@@ -125,6 +130,9 @@ class SchulmanagerOnlineCalendar(SchoolBoundEntityMixin, CoordinatorEntity, Cale
             "exams": "mdi:clipboard-text"
         }
         self._attr_icon = icons[calendar_type]
+        # Built events of the current data: (source, options, zone, events). The minute
+        # clock writes the state every minute; the events only change with new data.
+        self._events_cache: Optional[tuple] = None
 
     @property
     def device_info(self) -> Dict[str, Any]:
@@ -143,7 +151,7 @@ class SchulmanagerOnlineCalendar(SchoolBoundEntityMixin, CoordinatorEntity, Cale
     def event(self) -> Optional[CalendarEvent]:
         """Return the next upcoming event or current event."""
         try:
-            now = datetime.now(TIMEZONE)
+            now = dt_util.now()
             
             # Look ahead 30 days to find the next event
             events = self._get_events(now, now + timedelta(days=30))
@@ -171,7 +179,7 @@ class SchulmanagerOnlineCalendar(SchoolBoundEntityMixin, CoordinatorEntity, Cale
     def state(self) -> str:
         """Return the state of the calendar."""
         try:
-            now = datetime.now(TIMEZONE)
+            now = dt_util.now()
             # Check for events in a small window around now
             events = self._get_events(now - timedelta(minutes=1), now + timedelta(minutes=1))
             
@@ -244,15 +252,35 @@ class SchulmanagerOnlineCalendar(SchoolBoundEntityMixin, CoordinatorEntity, Cale
             _LOGGER.error("Error in async_get_events (%s)", type(e).__name__)
             return []
 
-    def _get_events(self, start_date: datetime, end_date: datetime) -> List[CalendarEvent]:
-        """Get events for the specified date range."""
-        try:
-            student_data = self.coordinator.get_student_data(self.student_id, self.institution_id)
-            if not student_data:
-                _LOGGER.debug("No student data available for calendar")
-                return []
+    def _source_key(self, student_data: Dict[str, Any]) -> tuple:
+        """What the events of this calendar are built from, and how."""
+        field = {"schedule": "schedule", "homework": "homework", "exams": "exams"}[self.calendar_type]
+        opts = self.coordinator.config_entry.options if hasattr(self.coordinator, "config_entry") else {}
+        options = (
+            bool(opts.get(OPT_SCHEDULE_HIGHLIGHT, True)),
+            bool(opts.get(OPT_SCHEDULE_HIDE_CANCELLED_NO_HIGHLIGHT, False)),
+        )
+        return student_data.get(field), options, str(_zone())
 
-            
+    def _get_events(self, start_date: datetime, end_date: datetime) -> List[CalendarEvent]:
+        """Events in the range, from the events built once per data update."""
+        student_data = self.coordinator.get_student_data(self.student_id, self.institution_id)
+        if not student_data:
+            _LOGGER.debug("No student data available for calendar")
+            return []
+        source, options, zone = self._source_key(student_data)
+        cached = self._events_cache
+        # Identity, not equality: new data from the coordinator is always a new object,
+        # while the minute clock keeps it. Comparing contents would cost as much as building.
+        if cached is None or cached[0] is not source or cached[1:3] != (options, zone):
+            cached = (source, options, zone, self._build_events(student_data))
+            self._events_cache = cached
+        return [event for event in cached[3] if self._event_in_range(event, start_date, end_date)]
+
+    def _build_events(self, student_data: Dict[str, Any]) -> List[CalendarEvent]:
+        """All events of this calendar from the student's data, sorted by start."""
+        start_date = end_date = None
+        try:
             events = []
             
             if self.calendar_type == "schedule":
@@ -446,7 +474,9 @@ class SchulmanagerOnlineCalendar(SchoolBoundEntityMixin, CoordinatorEntity, Cale
         return events
 
     def _event_in_range(self, event: CalendarEvent, start_date: datetime, end_date: datetime) -> bool:
-        """Check if event is within the date range."""
+        """Check if event is within the date range; no range (None) takes every event."""
+        if start_date is None or end_date is None:
+            return True
         try:
             return event.start <= end_date and event.end >= start_date
         except Exception as e:
@@ -490,12 +520,12 @@ class SchulmanagerOnlineCalendar(SchoolBoundEntityMixin, CoordinatorEntity, Cale
             start_datetime = datetime.combine(
                 lesson_date, 
                 datetime.strptime(start_time_str, "%H:%M").time()
-            ).replace(tzinfo=TIMEZONE)
+            ).replace(tzinfo=_zone())
             
             end_datetime = datetime.combine(
                 lesson_date, 
                 datetime.strptime(end_time_str, "%H:%M").time()
-            ).replace(tzinfo=TIMEZONE)
+            ).replace(tzinfo=_zone())
             
             # Get subject information (from processed structure)
             subject = (
@@ -588,7 +618,7 @@ class SchulmanagerOnlineCalendar(SchoolBoundEntityMixin, CoordinatorEntity, Cale
             start_datetime = datetime.combine(
                 hw_date, 
                 time(18, 0)
-            ).replace(tzinfo=TIMEZONE)
+            ).replace(tzinfo=_zone())
             end_datetime = start_datetime + timedelta(hours=1)
             
             # Subject and task text: plain text, subject objects and nested homework objects
@@ -649,11 +679,11 @@ class SchulmanagerOnlineCalendar(SchoolBoundEntityMixin, CoordinatorEntity, Cale
                 start_time = datetime.strptime(time_from[:5], "%H:%M").time()
                 end_time = datetime.strptime(time_until[:5], "%H:%M").time()
                 
-                start_datetime = datetime.combine(exam_date, start_time).replace(tzinfo=TIMEZONE)
-                end_datetime = datetime.combine(exam_date, end_time).replace(tzinfo=TIMEZONE)
+                start_datetime = datetime.combine(exam_date, start_time).replace(tzinfo=_zone())
+                end_datetime = datetime.combine(exam_date, end_time).replace(tzinfo=_zone())
             else:
                 # Default to 2-hour exam starting at 8 AM
-                start_datetime = datetime.combine(exam_date, time(8, 0)).replace(tzinfo=TIMEZONE)
+                start_datetime = datetime.combine(exam_date, time(8, 0)).replace(tzinfo=_zone())
                 end_datetime = start_datetime + timedelta(hours=2)
             
             # Create event title

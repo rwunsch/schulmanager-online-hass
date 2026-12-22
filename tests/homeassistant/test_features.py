@@ -51,6 +51,8 @@ async def world(hass, server, freezer):  # noqa: F811
                 result.update({"status": server.calendar_status, "data": server.calendar})
             elif name == "get-event-categories":
                 result["data"] = [{"id": 3, "name": "Schule"}]
+            elif name == "get-active-modules" and result.get("status") == 200:
+                result["data"] = result["data"] + [{"name": "calendar"}]
             elif name == "get-actual-lessons" and server.lessons is not None:
                 result["data"] = server.lessons
             elif name == "get-homework":  # fixed date: tests move the clock

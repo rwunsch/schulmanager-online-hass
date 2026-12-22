@@ -101,6 +101,58 @@ class RecurrenceTests(unittest.TestCase):
         self.assertEqual(parse(recurring=[series({"frequency": "Hourly"})]), [])
 
 
+class ReviewFixTests(unittest.TestCase):
+    """All-day boundaries in both possible shapes, and long-running series."""
+
+    def test_all_day_at_utc_midnight_uses_the_utc_date(self):
+        [event] = parse([{"id": 1, "summary": "Feiertag", "allDay": True,
+                          "start": "2026-10-03T00:00:00.000Z", "end": "2026-10-03T00:00:00.000Z"}])
+        self.assertEqual((event.start, event.end), (date(2026, 10, 3), date(2026, 10, 4)))
+
+    def test_all_day_at_local_midnight_uses_the_local_date(self):
+        # Local midnight in Berlin sent as UTC: 22:00Z in summer, 23:00Z in winter.
+        [summer] = parse([{"id": 1, "summary": "Feiertag", "allDay": True,
+                           "start": "2026-10-02T22:00:00.000Z", "end": "2026-10-02T22:00:00.000Z"}])
+        self.assertEqual((summer.start, summer.end), (date(2026, 10, 3), date(2026, 10, 4)))
+        [winter] = parse([{"id": 2, "summary": "Ferien", "allDay": True, "categoryId": -1,
+                           "start": "2026-12-20T23:00:00.000Z", "end": "2027-01-04T23:00:00.000Z"}])
+        self.assertEqual((winter.start, winter.end), (date(2026, 12, 21), date(2027, 1, 6)))
+
+    def test_recurring_all_day_at_local_midnight(self):
+        events = parse(recurring=[series({"frequency": "Weekly", "interval": 1, "end": "2026-09-21T22:00:00Z"},
+                                         start="2026-09-06T22:00:00Z", end="2026-09-06T22:00:00Z", all_day=True)])
+        self.assertEqual([e.start.isoformat() for e in events], ["2026-09-07", "2026-09-14", "2026-09-21"])
+
+    def test_old_daily_series_still_reaches_the_window(self):
+        # Started 2020: more than MAX_OCCURRENCES days before the window.
+        events = parse(recurring=[series({"frequency": "Daily", "interval": 1},
+                                         start="2020-01-01T07:00:00Z", end="2020-01-01T08:00:00Z")])
+        self.assertEqual(events[0].start.date(), WINDOW[0])
+        self.assertEqual(events[-1].start.date(), WINDOW[1])
+        self.assertEqual(len(events), (WINDOW[1] - WINDOW[0]).days + 1)
+
+    def test_old_weekly_series_still_reaches_the_window(self):
+        # More than MAX_OCCURRENCES weeks before the window.
+        events = parse(recurring=[series({"frequency": "Weekly", "interval": 1},
+                                         start="1990-01-01T07:00:00Z", end="1990-01-01T08:00:00Z")])
+        self.assertEqual(len(events), 26)
+        self.assertTrue(all(WINDOW[0] <= e.start.date() <= WINDOW[1] for e in events))
+        self.assertTrue(all((e.start.date() - date(1990, 1, 1)).days % 7 == 0 for e in events))
+
+    def test_multi_day_occurrence_starting_before_the_window_is_kept(self):
+        # A three-day block every week; the one starting 30 Aug reaches 1 Sep.
+        events = parse(recurring=[series({"frequency": "Weekly", "interval": 1},
+                                         start="1999-08-29T00:00:00Z", end="1999-08-31T00:00:00Z", all_day=True)])
+        self.assertEqual(events[0].start, date(2026, 8, 30))
+
+    def test_the_cap_counts_only_occurrences_in_the_window(self):
+        cap = events_module.MAX_OCCURRENCES
+        days = list(events_module.occurrences(
+            {"frequency": "Daily", "interval": 1}, date(2000, 1, 1), date(2030, 1, 1), date(2027, 1, 1)))
+        self.assertEqual(days[0], date(2027, 1, 1))
+        self.assertEqual(len(days), min(cap, (date(2030, 1, 1) - date(2027, 1, 1)).days + 1))
+
+
 class ExcludedSubjectsTests(unittest.TestCase):
     def test_abbreviation_or_name_case_insensitive(self):
         lessons = [

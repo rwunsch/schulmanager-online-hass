@@ -18,6 +18,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .accounts import (
     async_load_school,
+    async_store_school,
     async_update_school,
     login_arguments,
     login_issue_id,
@@ -113,8 +114,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             login_problems[school["id"]] = "two_factor"
             continue
         api = _create_api(hass, entry, session, school)
+        stored_id = school.get("id")
         try:
-            await api.authenticate(**login_arguments(school))
+            try:
+                await api.authenticate(**login_arguments(school))
+            finally:
+                _remember_untrusted_network(hass, entry, stored_id, api)
             if api.get_multiple_accounts() and not api.token:
                 # A second school was added to the account since the setup. Signing
                 # in again discovers all schools.
@@ -125,6 +130,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             if not school.get("id"):
                 school["id"] = api.institution_id or 0
             students = await async_load_school(api, school)
+            if school.get("_legacy") or stored_id != school["id"]:
+                # Write the school list once, so a device or a missing code can be stored.
+                async_store_school(hass, entry, stored_id, school)
         except ConfigEntryAuthFailed:
             raise
         except Exception as err:
@@ -229,13 +237,35 @@ def _create_api(
     def store_device(device: dict[str, Any] | None) -> None:
         async_update_school(hass, entry, school["id"], device=device)
 
-    return SchulmanagerAPI(
+    api = SchulmanagerAPI(
         entry.data[CONF_EMAIL],
         entry.data[CONF_PASSWORD],
         session,
         user_device=school.get("device"),
         on_device_update=store_device,
     )
+    # A school that refused this network a moment ago is not asked again yet, also
+    # not by a setup retry or a probe, which each start with a new client.
+    api.untrusted_until = hass.data.get(_UNTRUSTED_NETWORK, {}).get(
+        (entry.entry_id, school.get("id"))
+    )
+    return api
+
+
+# hass.data key: {(entry ID, school ID): time until which no login is sent}.
+_UNTRUSTED_NETWORK = f"{DOMAIN}_untrusted_network"
+
+
+@callback
+def _remember_untrusted_network(
+    hass: HomeAssistant, entry: ConfigEntry, school_id: Any, api: SchulmanagerAPI
+) -> None:
+    if api.untrusted_until is not None:
+        hass.data.setdefault(_UNTRUSTED_NETWORK, {})[(entry.entry_id, school_id)] = api.untrusted_until
+    elif store := hass.data.get(_UNTRUSTED_NETWORK):
+        store.pop((entry.entry_id, school_id), None)
+        if not store:
+            hass.data.pop(_UNTRUSTED_NETWORK)
 
 
 @callback
@@ -404,7 +434,10 @@ async def _async_probe_school(
 ) -> bool:
     """True when the school accepts the login and lists students again."""
     api = _create_api(hass, entry, session, school)
-    await api.authenticate(**login_arguments(school))
+    try:
+        await api.authenticate(**login_arguments(school))
+    finally:
+        _remember_untrusted_network(hass, entry, school.get("id"), api)
     return bool(await api.get_students())
 
 

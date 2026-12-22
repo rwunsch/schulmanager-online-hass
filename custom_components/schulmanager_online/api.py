@@ -38,6 +38,10 @@ FORBIDDEN_CONFIRMED_WINDOW = timedelta(hours=1)
 AVAILABILITY_REFUSAL_WINDOW = timedelta(hours=24)
 # Availability reads never log in: with less token lifetime than this they are skipped.
 AVAILABILITY_MIN_TOKEN_LIFETIME = timedelta(minutes=5)
+# After the school refused a login from this network, no login is sent for this long.
+UNTRUSTED_NETWORK_BACKOFF = timedelta(minutes=60)
+# A refused optional read (letters, unread counts) is not asked again for this long.
+OPTIONAL_REFUSAL_WINDOW = timedelta(hours=6)
 # Lists the grading-information answer always contains (the web client reads them unguarded).
 GRADING_INFORMATION_LISTS = ("courses", "indiviualGrades", "gradingEvents", "finalGrades")
 # UI state the web client reports with its model requests on a student's grade page.
@@ -196,6 +200,10 @@ class SchulmanagerAPI:
         self._availability_refused: Dict[str, datetime] = {}
         # Set while the school blocks logins from this network; cleared by a login.
         self.untrusted_network = False
+        # Until then no login is sent: the cached refusal is raised instead.
+        self.untrusted_until: Optional[datetime] = None
+        # Optional reads (letters, unread counts) refused with 403, and when.
+        self._optional_refused: Dict[str, datetime] = {}
 
     @staticmethod
     def _http_reason(status: int) -> str:
@@ -258,6 +266,10 @@ class SchulmanagerAPI:
         """
         if self._auth_rejected:
             raise SchulmanagerAuthError("Login skipped, credentials were rejected")
+        if self.untrusted_blocked:
+            # The school refused this network a moment ago; asking again cannot help.
+            self.untrusted_network = True
+            raise untrusted_network_error()
         try:
             if two_factor_code is None and self.user_device and await self._login_with_device(
                 institution_id=institution_id, user_id=user_id
@@ -284,6 +296,7 @@ class SchulmanagerAPI:
         except SchulmanagerAPIError as err:
             if err.reason == "untrusted_network":
                 self.untrusted_network = True
+                self.untrusted_until = datetime.now() + UNTRUSTED_NETWORK_BACKOFF
                 self.token = None
                 self.token_expires = None
             _LOGGER.error("%s", err)
@@ -295,6 +308,11 @@ class SchulmanagerAPI:
             raise SchulmanagerAPIError(
                 message, reason=reason, retryable=is_temporary_connection_error(err)
             ) from None
+
+    @property
+    def untrusted_blocked(self) -> bool:
+        """True while a recent untrusted-network refusal suppresses new logins."""
+        return self.untrusted_until is not None and datetime.now() < self.untrusted_until
 
     async def _reauthenticate(self) -> None:
         """Log in again as the same school account."""
@@ -423,6 +441,7 @@ class SchulmanagerAPI:
         self.user_id = user_id
         self.two_factor_required = False
         self.untrusted_network = False
+        self.untrusted_until = None
 
         if institution_id is not None:
             self.institution_id = institution_id
@@ -519,7 +538,11 @@ class SchulmanagerAPI:
         return False
 
     async def _make_api_call(
-        self, requests: List[Dict[str, Any]], *, relogin: bool = True
+        self,
+        requests: List[Dict[str, Any]],
+        *,
+        relogin: bool = True,
+        ensure_session: Optional[bool] = None,
     ) -> Dict[str, Any]:
         """Call once, then retry at most once for auth or explicit version rejection.
 
@@ -530,8 +553,11 @@ class SchulmanagerAPI:
         never leads to a login: an HTTP-level refusal raises ``access_denied`` and
         nested refusals are returned for the caller to classify per result. A login
         can need a two-factor code, so it must never be spent on an optional read.
+
+        ``ensure_session`` (default: same as ``relogin``) renews an expired or missing
+        session before the call, the same login every refresh needs anyway.
         """
-        if relogin:
+        if relogin if ensure_session is None else ensure_session:
             await self._ensure_authenticated()
         for attempt in range(2):
             version = await self._ensure_bundle_version()
@@ -1079,16 +1105,20 @@ class SchulmanagerAPI:
             }
         ]
         
+        self._raise_if_optional_refused("letters")
         try:
-            response = await self._make_api_call(requests)
+            response = await self._make_api_call(requests, relogin=False, ensure_session=True)
             # The second response is the letters; the first only probes notifications.
-            letters_data = self._unwrap_result(response, 1, "letters")
+            letters_data = self._optional_result(
+                "letters", lambda: self._unwrap_result(response, 1, "letters")
+            )
             
             _LOGGER.debug("Found %d letters", len(letters_data.get("data", [])))
             
             return letters_data
             
-        except SchulmanagerAPIError:
+        except SchulmanagerAPIError as err:
+            self._remember_optional_refusal("letters", err)
             raise
         except Exception as err:
             reason = failure_reason(err)
@@ -1098,17 +1128,51 @@ class SchulmanagerAPI:
 
     async def get_unread_letters(self) -> List[Dict[str, Any]]:
         """Letters the school marks as unread; reading the list does not open them."""
-        response = await self._make_api_call(
-            [{"moduleName": "letters", "endpointName": "get-unread-letters-for-widget"}]
+        return await self._optional_read(
+            "unread_letters",
+            {"moduleName": "letters", "endpointName": "get-unread-letters-for-widget"},
+            "unread letters", list,
         )
-        return self._result_data(response, 0, "unread letters", list)
 
     async def get_unread_message_count(self) -> int:
         """Number of unread messenger messages; no message content is requested."""
-        response = await self._make_api_call(
-            [{"moduleName": "messenger", "endpointName": "count-new-messages"}]
+        return await self._optional_read(
+            "unread_messages",
+            {"moduleName": "messenger", "endpointName": "count-new-messages"},
+            "unread messages", int,
         )
-        return self._result_data(response, 0, "unread messages", int)
+
+    # Optional reads: modules a school may not have booked (messenger, letters). A
+    # refusal never leads to a new login, and a 403 is not asked again for
+    # OPTIONAL_REFUSAL_WINDOW; meanwhile the remembered refusal is raised unchanged.
+
+    def _raise_if_optional_refused(self, part: str) -> None:
+        refused = self._optional_refused.get(part)
+        if refused is not None and datetime.now() - refused < OPTIONAL_REFUSAL_WINDOW:
+            raise SchulmanagerAPIError(
+                f"{part}: refused earlier, not asked again yet",
+                reason="access_denied", api_status=403,
+            )
+
+    def _remember_optional_refusal(self, part: str, err: Exception) -> None:
+        if failure_reason(err) == "access_denied" and failure_api_status(err) == 403:
+            self._optional_refused[part] = datetime.now()
+
+    def _optional_result(self, part: str, read: Callable[[], Any]) -> Any:
+        value = read()
+        self._optional_refused.pop(part, None)
+        return value
+
+    async def _optional_read(self, part: str, request: Dict[str, Any], label: str, kind: type) -> Any:
+        self._raise_if_optional_refused(part)
+        try:
+            response = await self._make_api_call([request], relogin=False, ensure_session=True)
+            return self._optional_result(
+                part, lambda: self._result_data(response, 0, label, kind)
+            )
+        except SchulmanagerAPIError as err:
+            self._remember_optional_refusal(part, err)
+            raise
 
     async def get_letter_details(self, letter_id: int, student_id: int) -> Dict[str, Any]:
         """Get detailed information for a specific letter including attachments."""

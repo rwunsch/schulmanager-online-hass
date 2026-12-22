@@ -37,12 +37,66 @@ def login_issue_id(entry: ConfigEntry, school_id: Any) -> str:
     return f"school_login_{entry.entry_id}_{school_id}"
 
 
+# Fields of a stored school; runtime-only keys (such as "_legacy") are never stored.
+STORED_SCHOOL_FIELDS = (
+    "id", "user_id", "name", "name_short", "city", "address", "device", "needs_code",
+)
+
+
+def legacy_school(data: Dict[str, Any], school_id: Any = None) -> Dict[str, Any]:
+    """The one school of an entry from before the school list, as a stored school.
+
+    Its ID is the stored institution ID, else the given one; 0 when neither is known
+    (login then selects no school, exactly as the legacy path did).
+    """
+    stored_id = data.get("institution_id")
+    school = {
+        "id": stored_id if stored_id is not None else (school_id or 0),
+        "name": data.get("institution_name") or "",
+    }
+    for key, field in (("name_short", "institution_name_short"), ("city", "institution_city"),
+                       ("address", "institution_address")):
+        if data.get(field):
+            school[key] = data[field]
+    return school
+
+
+@callback
+def async_store_school(
+    hass: HomeAssistant, entry: ConfigEntry, previous_id: Any, school: Dict[str, Any]
+) -> None:
+    """Store a school whose ID was only resolved by its login (legacy or ID 0).
+
+    An entry without a school list gets one, so later changes (a remembered device,
+    a missing two-factor code) can be stored like for any other entry.
+    """
+    stored = [dict(item) for item in entry.data.get("schools") or []]
+    new = {key: school[key] for key in STORED_SCHOOL_FIELDS if school.get(key) is not None}
+    for index, item in enumerate(stored):
+        if item.get("id") == previous_id or (not item.get("id") and not previous_id):
+            stored[index] = {**item, **new}
+            break
+    else:
+        if stored:
+            return  # another school list: nothing of this school to replace
+        stored = [new]
+    if stored != (entry.data.get("schools") or []):
+        hass.config_entries.async_update_entry(entry, data={**entry.data, "schools": stored})
+
+
 @callback
 def async_update_school(
     hass: HomeAssistant, entry: ConfigEntry, school_id: Any, **values: Any
 ) -> None:
-    """Change values of one stored school; None removes a value."""
+    """Change values of one stored school; None removes a value.
+
+    An entry from before the school list gets one with its single school first.
+    """
     schools = [dict(school) for school in entry.data.get("schools") or []]
+    if not schools:
+        schools = [legacy_school(entry.data, school_id)]
+        if school_id is None:
+            school_id = schools[0]["id"]
     for school in schools:
         if school.get("id") == school_id:
             for key, value in values.items():

@@ -1,8 +1,15 @@
 """Exam sensor methods for Schulmanager Online - Updated for real API structure."""
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any, Dict, List
+
+from homeassistant.util import dt as dt_util
+
+
+def _today() -> date:
+    """Today in Home Assistant's time zone, not the process's."""
+    return dt_util.now().date()
 
 
 def _as_dict(value: Any) -> Dict[str, Any]:
@@ -78,7 +85,7 @@ def get_exams_today_count(student_data: Dict[str, Any]) -> str:
     exams_data = _as_dict(student_data).get("exams", {})
     exams = _extract_exams(exams_data)
     
-    today = datetime.now().date().isoformat()
+    today = _today().isoformat()
     exams_today = [exam for exam in exams if exam.get("date") == today]
     return str(len(exams_today))
 
@@ -88,7 +95,7 @@ def get_exams_today_attributes(student_data: Dict[str, Any]) -> Dict[str, Any]:
     exams_data = _as_dict(student_data).get("exams", {})
     exams = _extract_exams(exams_data)
     
-    today = datetime.now().date().isoformat()
+    today = _today().isoformat()
     exams_today = [exam for exam in exams if exam.get("date") == today]
     
     attributes = {
@@ -103,7 +110,7 @@ def get_exams_this_week_count(student_data: Dict[str, Any]) -> str:
     exams_data = _as_dict(student_data).get("exams", {})
     exams = _extract_exams(exams_data)
     
-    today = datetime.now().date()
+    today = _today()
     monday = today - timedelta(days=today.weekday())
     friday = monday + timedelta(days=4)
     
@@ -120,7 +127,7 @@ def get_exams_this_week_attributes(student_data: Dict[str, Any]) -> Dict[str, An
     exams_data = _as_dict(student_data).get("exams", {})
     exams = _extract_exams(exams_data)
     
-    today = datetime.now().date()
+    today = _today()
     monday = today - timedelta(days=today.weekday())
     friday = monday + timedelta(days=4)
     
@@ -155,7 +162,7 @@ def get_exams_next_week_count(student_data: Dict[str, Any]) -> str:
     exams_data = _as_dict(student_data).get("exams", {})
     exams = _extract_exams(exams_data)
     
-    today = datetime.now().date()
+    today = _today()
     next_monday = today + timedelta(days=(7 - today.weekday()))
     next_friday = next_monday + timedelta(days=4)
     
@@ -172,7 +179,7 @@ def get_exams_next_week_attributes(student_data: Dict[str, Any]) -> Dict[str, An
     exams_data = _as_dict(student_data).get("exams", {})
     exams = _extract_exams(exams_data)
     
-    today = datetime.now().date()
+    today = _today()
     next_monday = today + timedelta(days=(7 - today.weekday()))
     next_friday = next_monday + timedelta(days=4)
     
@@ -207,7 +214,7 @@ def get_exams_upcoming_count(student_data: Dict[str, Any]) -> str:
     exams_data = _as_dict(student_data).get("exams", {})
     exams = _extract_exams(exams_data)
     
-    today = datetime.now().date()
+    today = _today()
     future_limit = (today + timedelta(days=30)).isoformat()
     today_str = today.isoformat()
     
@@ -221,7 +228,7 @@ def get_exams_upcoming_attributes(student_data: Dict[str, Any]) -> Dict[str, Any
     exams_data = _as_dict(student_data).get("exams", {})
     exams = _extract_exams(exams_data)
     
-    today = datetime.now().date()
+    today = _today()
     future_limit = (today + timedelta(days=30)).isoformat()
     today_str = today.isoformat()
     
@@ -258,7 +265,7 @@ def calculate_days_until(date_str: str) -> int:
     """Calculate how many days until exam date."""
     try:
         exam_date = datetime.strptime(date_str, "%Y-%m-%d").date()
-        today = datetime.now().date()
+        today = _today()
         return (exam_date - today).days
     except (ValueError, TypeError):
         return 0

@@ -13,7 +13,7 @@ from typing import Any, Iterator
 
 # The web client adds this category itself for holidays and public holidays.
 HOLIDAY_CATEGORY_ID = -1
-# Occurrences of one recurring event; protects against odd patterns.
+# Occurrences of one recurring event within the window; protects against odd patterns.
 MAX_OCCURRENCES = 1000
 FREQUENCIES = ("Daily", "Weekly", "Monthly", "Yearly")
 
@@ -80,9 +80,17 @@ def _moment(value: Any) -> datetime | None:
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
 
 
-def _utc_day(moment: datetime) -> date:
-    """All-day boundaries arrive as UTC midnight; their UTC date is the day."""
-    return moment.astimezone(UTC).date()
+def _all_day_date(moment: datetime, zone: tzinfo) -> date:
+    """The day of an all-day boundary.
+
+    Exactly 00:00 UTC is taken as that UTC date (the documented shape). Any other
+    time, e.g. local midnight sent as 23:00Z, is converted to Home Assistant's time
+    zone and its local date is the day. The live shape is not verified.
+    """
+    utc = moment.astimezone(UTC)
+    if utc.time() == time(0):
+        return utc.date()
+    return moment.astimezone(zone).date()
 
 
 def _text(value: Any) -> str | None:
@@ -130,12 +138,22 @@ def _nth_weekday(year: int, month: int, js_weekday: int, nth: int) -> date | Non
     return day if day.month == month else None
 
 
-def occurrences(pattern: dict[str, Any], first: date, until: date) -> Iterator[date]:
+def occurrences(
+    pattern: dict[str, Any],
+    first: date,
+    until: date,
+    not_before: date | None = None,
+    zone: tzinfo = UTC,
+) -> Iterator[date]:
     """Start dates of a recurring event from its first day up to ``until``.
 
     Supported: Daily, Weekly, Monthly (by day of month, or by "nth weekday"
     with ``weekday`` 0 = Sunday and ``weekdayInMonth``) and Yearly, each with
     ``interval``. An unknown frequency yields nothing.
+
+    Only dates from ``not_before`` on are yielded and counted against
+    ``MAX_OCCURRENCES``; daily and weekly series jump there directly, so a long
+    series that started years ago still shows its occurrences in the window.
     """
     frequency = pattern.get("frequency")
     if frequency not in FREQUENCIES:
@@ -146,7 +164,7 @@ def occurrences(pattern: dict[str, Any], first: date, until: date) -> Iterator[d
         interval = 1
     end = _moment(pattern.get("end"))
     if end is not None:
-        until = min(until, _utc_day(end))
+        until = min(until, _all_day_date(end, zone))
     weekday, nth = pattern.get("weekday"), pattern.get("weekdayInMonth")
     by_weekday = (
         frequency == "Monthly" and pattern.get("monthday") is None
@@ -157,7 +175,11 @@ def occurrences(pattern: dict[str, Any], first: date, until: date) -> Iterator[d
     if type(monthday) is not int or not 1 <= monthday <= 31:
         monthday = first.day
     count = 0
-    for step in range(MAX_OCCURRENCES * 31):
+    first_step = 0
+    period = {"Daily": interval, "Weekly": 7 * interval}.get(frequency)
+    if period is not None and not_before is not None and not_before > first:
+        first_step = -(-(not_before - first).days // period)  # ceiling division
+    for step in range(first_step, first_step + MAX_OCCURRENCES * 31):
         if frequency == "Daily":
             day: date | None = first + timedelta(days=step * interval)
         elif frequency == "Weekly":
@@ -177,6 +199,8 @@ def occurrences(pattern: dict[str, Any], first: date, until: date) -> Iterator[d
             continue
         if day > until or count >= MAX_OCCURRENCES:
             return
+        if not_before is not None and day < not_before:
+            continue
         count += 1
         yield day
 
@@ -191,9 +215,9 @@ def _build(
 ) -> SchoolEvent:
     all_day = bool(raw.get("allDay"))
     if all_day:
-        first = _utc_day(start)
+        first = _all_day_date(start, zone)
         # The API's all-day end is inclusive; Home Assistant's is exclusive.
-        last = max(_utc_day(end), first) + timedelta(days=1)
+        last = max(_all_day_date(end, zone), first) + timedelta(days=1)
         event_start: date | datetime = first
         event_end: date | datetime = last
     else:
@@ -254,14 +278,16 @@ def parse_events(
         all_day = bool(entry.get("allDay"))
         first_start = _moment(pattern.get("start")) or start
         if all_day:
-            span = _utc_day(end) - _utc_day(start)
-            first = _utc_day(first_start)
+            span = _all_day_date(end, zone) - _all_day_date(start, zone)
+            first = _all_day_date(first_start, zone)
         else:
             # Timed series keep their local wall-clock time across DST changes.
             local_start, local_end = start.astimezone(zone), end.astimezone(zone)
             span = local_end - local_start
             first = first_start.astimezone(zone).date()
-        for day in occurrences(pattern, first, window_end):
+        # An occurrence that starts before the window can still reach into it.
+        reach = max(span.days, 0) + 1
+        for day in occurrences(pattern, first, window_end, window_start - timedelta(days=reach), zone):
             if all_day:
                 moved_start = datetime.combine(day, time(0), UTC)
                 moved_end = moved_start + span

@@ -19,6 +19,15 @@ from zoneinfo import ZoneInfo
 
 
 PACKAGE_PATH = Path(__file__).resolve().parents[1] / "custom_components" / "schulmanager_online"
+# Home Assistant's configured time zone in these tests (the calendar follows it).
+TIMEZONE = ZoneInfo("Europe/Berlin")
+
+
+def stub_dt_util(modules):
+    """homeassistant.util.dt with the two functions the integration uses."""
+    modules["homeassistant.util"].dt = modules["homeassistant.util.dt"]
+    modules["homeassistant.util.dt"].now = lambda: datetime.now(TIMEZONE)
+    modules["homeassistant.util.dt"].get_default_time_zone = lambda: TIMEZONE
 
 
 def load_calendar():
@@ -32,8 +41,10 @@ def load_calendar():
         "homeassistant.config_entries", "homeassistant.const", "homeassistant.core",
         "homeassistant.helpers", "homeassistant.helpers.entity_platform",
         "homeassistant.helpers.update_coordinator", f"{package_name}.coordinator",
+        "homeassistant.util", "homeassistant.util.dt",
     ):
         modules[name] = types.ModuleType(name)
+    stub_dt_util(modules)
 
     @dataclass
     class CalendarEvent:
@@ -112,8 +123,7 @@ def load_calendar_with_coordinator():
     modules["homeassistant.helpers.update_coordinator"].CoordinatorEntity = CoordinatorEntity
     modules["homeassistant.helpers.update_coordinator"].DataUpdateCoordinator = DataUpdateCoordinator
     modules["homeassistant.helpers.update_coordinator"].UpdateFailed = type("UpdateFailed", (Exception,), {})
-    modules["homeassistant.util"].dt = modules["homeassistant.util.dt"]
-    modules["homeassistant.util.dt"].now = lambda: datetime.now(ZoneInfo("Europe/Berlin"))
+    stub_dt_util(modules)
     loaded = {}
     with patch.dict(sys.modules, modules):
         for name in ("coordinator", "calendar"):
@@ -141,8 +151,8 @@ class CalendarRegressionTest(unittest.TestCase):
         self.calendar = self.module.SchulmanagerOnlineCalendar(
             self.coordinator, student_id=1, student_name="Test Student", calendar_type="schedule"
         )
-        self.start = datetime(2026, 10, 22, tzinfo=self.module.TIMEZONE)
-        self.end = datetime(2026, 10, 23, tzinfo=self.module.TIMEZONE)
+        self.start = datetime(2026, 10, 22, tzinfo=TIMEZONE)
+        self.end = datetime(2026, 10, 23, tzinfo=TIMEZONE)
         self.logger = patch.object(self.module, "_LOGGER").start()
         self.addCleanup(patch.stopall)
 
@@ -346,8 +356,8 @@ class CoordinatorToCalendarContractTest(unittest.IsolatedAsyncioTestCase):
         calendar = self.calendar_module.SchulmanagerOnlineCalendar(
             coordinator, student_id=5, student_name="Test Student", calendar_type="schedule"
         )
-        day = datetime(2026, 10, 22, tzinfo=self.calendar_module.TIMEZONE)
-        last = datetime.fromisoformat(through).replace(hour=23, tzinfo=self.calendar_module.TIMEZONE)
+        day = datetime(2026, 10, 22, tzinfo=TIMEZONE)
+        last = datetime.fromisoformat(through).replace(hour=23, tzinfo=TIMEZONE)
         with patch.object(self.calendar_module, "_LOGGER") as logger:
             events = await calendar.async_get_events(None, day, last)
             logger.warning.assert_not_called()
@@ -447,7 +457,7 @@ class CoordinatorToCalendarContractTest(unittest.IsolatedAsyncioTestCase):
         _, events = await self.calendar_events(lessons)
         by_summary = {event.summary: event for event in events}
         robotics, physics = by_summary["🔄 Robotics (R101)"], by_summary["Physics (R101)"]
-        day = datetime(2026, 10, 22, tzinfo=self.calendar_module.TIMEZONE)
+        day = datetime(2026, 10, 22, tzinfo=TIMEZONE)
         # The school's own grid fills the missing times (not the built-in table: hour 2 is 08:48-09:33 there).
         self.assertEqual((robotics.start, robotics.end), (day.replace(hour=9, minute=10), day.replace(hour=9, minute=55)))
         # Explicit API times win over the grid (10:15-11:00).

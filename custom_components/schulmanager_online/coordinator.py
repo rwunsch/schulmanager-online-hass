@@ -39,6 +39,11 @@ from .schedule_filter import filter_excluded
 MODULE_STATUS_TTL = timedelta(hours=1)
 # When nothing of them could be read, try again after this long instead of a full period.
 MODULE_STATUS_RETRY = timedelta(minutes=5)
+# Modules requested even when the school's module list does not name them: the name
+# mapping (homework -> "classbook") rests on one observed account. Only a refusal of a
+# module missing from the list makes it "not_active"; it is then asked again after this.
+LIST_UNCONFIRMED_MODULES = frozenset({"homework"})
+UNLISTED_REFUSAL_WINDOW = timedelta(hours=6)
 # Fields of a student's data that depend on the current time, not only on the server's answer.
 TIME_DERIVED_FIELDS = (
     "current_lesson", "next_lesson", "today_lessons", "today_changes",
@@ -58,6 +63,11 @@ def _now_local() -> datetime:
     from the school's local date/time strings.
     """
     return dt_util.now().replace(tzinfo=None)
+
+
+def _login_suspended(api: Any) -> bool:
+    """True while the school refuses logins from this network (no request is sent)."""
+    return getattr(api, "untrusted_blocked", False) is True
 
 
 def _is_connection_outage(error: Exception) -> bool:
@@ -100,6 +110,12 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
         self._account_sources: Dict[str, Dict[Any, Dict[str, Any]]] = {}
         self._seen_homework: set = set()
         self._seen_grades: set = set()
+        # (student, module) whose seen set was filled from a successful fetch; only those
+        # are compared, so a failed first fetch never makes every later item "new".
+        self._seeded_sources: set = set()
+        # (school, module): when a module missing from the module list was refused.
+        self._unlisted_refusals: Dict[tuple, datetime] = {}
+        self._logged_modules: Dict[Any, Any] = {}
         # Per school: active modules and release settings, re-read at most once per
         # MODULE_STATUS_TTL. A failed read keeps the last valid parts.
         self._module_info: Dict[Any, Dict[str, Any]] = {}
@@ -300,13 +316,13 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
                         await self._update_module(
                             student_data, sources, cache_key, "homework", {"homeworks": []},
                             lambda: student_api.get_homework(student_id),
-                            module_info=module_info,
+                            module_info=module_info, school=student.get("_institution_id"),
                         )
                     if include_grades:
                         await self._update_module(
                             student_data, sources, cache_key, "grades", {"grades": []},
                             lambda: student_api.get_grades(student_id, today),
-                            module_info=module_info,
+                            module_info=module_info, school=student.get("_institution_id"),
                         )
                     if include_exams:
                         # Extended range (8 weeks) for better coverage, including last week
@@ -333,6 +349,11 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
             if include_letters:
                 all_letters = []
                 for institution_id, api in self.api_instances.items():
+                    if _login_suspended(api):
+                        # Like a connection outage: no request, the last letters stay.
+                        all_letters.extend(copy.deepcopy(self._last_letters.get(institution_id, [])))
+                        self._record_account_source("letters", institution_id, "untrusted_network")
+                        continue
                     try:
                         letters_data = await api.get_letters()
                         letters_list = letters_data.get("data", [])
@@ -365,16 +386,13 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
             self._raise_if_auth_rejected()
             self._report_login_problems()
 
-            # Detect new homework/grades after the first successful refresh only
+            # New homework/grades: a source is compared only after a successful fetch
+            # filled its seen set; its first successful fetch only seeds.
             try:
-                if self._initial_refresh_done:
-                    await self._detect_and_fire_events(data)
-                else:
-                    # Seed seen sets but do not fire on initial load
-                    self._seed_seen_sets(data)
-                    self._initial_refresh_done = True
+                await self._detect_and_fire_events(data)
             except Exception as err:
                 _LOGGER.debug("Event detection failed (%s)", failure_reason(err))
+            self._initial_refresh_done = True
 
             self.previous_data = {
                 student_id: {"schedule": student_data.get("schedule", [])}
@@ -461,6 +479,10 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
             if result.get(part) is not None:
                 info[part] = result[part]
                 read = True
+        modules = info.get("active_modules")
+        if modules is not None and self._logged_modules.get(institution_id) != modules:
+            self._logged_modules[institution_id] = modules
+            _LOGGER.debug("Active modules of a school: %s", ", ".join(sorted(modules)) or "none")
         # Trusted for a full period only when something was read; otherwise retry soon.
         info["checked"] = now if read else now - MODULE_STATUS_TTL + MODULE_STATUS_RETRY
         self._module_info[institution_id] = info
@@ -475,6 +497,7 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
         default: Any,
         fetch: Callable[[], Awaitable[Any]],
         module_info: Optional[Dict[str, Any]] = None,
+        school: Any = None,
     ) -> None:
         """Fetch one optional module; on failure keep its last valid content.
 
@@ -482,10 +505,21 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
         school, or that the school does not release for parents and students, is not
         requested at all. That is a known state, not a failure: its content is the
         valid empty default, and ``availability`` in the source entry says why.
+
+        Homework is the exception for the module list (``LIST_UNCONFIRMED_MODULES``):
+        it is still requested when the list does not name it, and only a refusal makes
+        it ``not_active``. After such a refusal it is skipped for a while.
         """
         info = module_info or {}
         gated = module_status.gate(module, info.get("active_modules"), info.get("settings"))
         extra = self._release_info(module, info.get("settings")) if module_info is not None else None
+        unlisted = False
+        if gated == module_status.NOT_ACTIVE and module in LIST_UNCONFIRMED_MODULES:
+            refused = self._unlisted_refusals.get((school, module))
+            if refused is None or _now_local() - refused >= UNLISTED_REFUSAL_WINDOW:
+                gated, unlisted = None, True
+        elif module_info is not None and gated is None:
+            self._unlisted_refusals.pop((school, module), None)
         if gated is not None:
             student_data[module] = copy.deepcopy(default)
             self._record_source(sources, module, None, availability=gated, extra=extra)
@@ -500,6 +534,14 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
             self._record_source(sources, module, None, availability=availability, extra=extra)
         except Exception as e:
             reason = failure_reason(e)
+            if unlisted and reason == "access_denied":
+                # Not in the module list and refused: the school does not offer it.
+                self._unlisted_refusals[(school, module)] = _now_local()
+                student_data[module] = copy.deepcopy(default)
+                self._record_source(
+                    sources, module, None, availability=module_status.NOT_ACTIVE, extra=extra
+                )
+                return
             _LOGGER.warning("Failed to get %s (%s)", module, reason)
             student_data[module] = self._get_previous_field(cache_key, module, default)
             availability = None
@@ -539,6 +581,9 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
                 if not enabled:
                     continue
                 source = f"unread_{kind}"
+                if _login_suspended(api):
+                    self._record_account_source(source, school_id, "untrusted_network")
+                    continue
                 try:
                     if kind == "letters":
                         counts[kind][school_id] = len(await api.get_unread_letters())
@@ -582,10 +627,13 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
         return blocked
 
     def _module_blocked_in(self, data: Any, key: Any, module: str) -> bool:
-        source = self._module_source(key, module, data)
-        return self._is_blocked(source) or (
-            isinstance(source, dict) and source.get("availability") == module_status.NOT_ACTIVE
-        )
+        """A refused request (403) without any data; ``not_active`` only sets availability."""
+        return self._is_blocked(self._module_source(key, module, data))
+
+    def school_module_inactive(self, institution_id: Any, module: str) -> bool:
+        """True only when the school's module list is known and does not name the module."""
+        modules = (self._module_info.get(institution_id) or {}).get("active_modules")
+        return modules is not None and module not in modules
 
     def _reload_if_blocking_changed(self, data: Dict[str, Any]) -> None:
         """Reload the entry once when a module the entities were built for changed.
@@ -1454,70 +1502,70 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
             _LOGGER.debug("Failed to parse lesson end datetime (%s)", type(e).__name__)
             return None
 
+    @staticmethod
+    def _grade_items(student_data: Dict[str, Any]) -> List[Any]:
+        grades_data = student_data.get("grades", {}) or {}
+        if isinstance(grades_data, dict):
+            return grades_data.get("grades", []) or []
+        return grades_data if isinstance(grades_data, list) else []
+
     def _seed_seen_sets(self, data: Dict[str, Any]) -> None:
-        """Seed seen sets with initial data to avoid firing events on first load."""
+        """Mark every successfully fetched homework/grade item as seen, firing nothing."""
         for student_id, student_data in data.get("students", {}).items():
-            # Seed homework
-            homeworks = items_or_empty(student_data.get("homework"), "homeworks")
-            for item in homeworks:
-                key = self._homework_key(student_id, item)
-                if key:
-                    self._seen_homework.add(key)
-            
-            # Seed grades
-            grades_data = student_data.get("grades", {}) or {}
-            grade_items = []
-            if isinstance(grades_data, dict):
-                grade_items = grades_data.get("grades", []) or []
-            elif isinstance(grades_data, list):
-                grade_items = grades_data
-            for g in grade_items:
-                key = self._grade_key(student_id, g)
-                if key:
-                    self._seen_grades.add(key)
+            for module in ("homework", "grades"):
+                self._fresh_items(student_id, student_data, module, fire=False)
+
+    def _fresh_items(
+        self, student_id: Any, student_data: Dict[str, Any], module: str, *, fire: bool = True
+    ) -> List[Any]:
+        """Items of a successfully fetched source not seen before; marks them seen.
+
+        A source that was not fetched successfully this refresh is skipped. The first
+        successful fetch of a source only seeds (returns nothing), so a failed fetch
+        after a reload never turns every existing item into a "new" one later.
+        """
+        source = (student_data.get("_sources") or {}).get(module)
+        if not isinstance(source, dict) or source.get("status") != "ok":
+            return []
+        if module == "homework":
+            items, seen, key_of = (
+                items_or_empty(student_data.get("homework"), "homeworks"),
+                self._seen_homework, self._homework_key,
+            )
+        else:
+            items, seen, key_of = self._grade_items(student_data), self._seen_grades, self._grade_key
+        seeded = (student_id, module) in self._seeded_sources
+        self._seeded_sources.add((student_id, module))
+        fresh = []
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            key = key_of(student_id, item)
+            if not key or key in seen:
+                continue
+            seen.add(key)
+            if seeded and fire:
+                fresh.append(item)
+        return fresh
 
     async def _detect_and_fire_events(self, data: Dict[str, Any]) -> None:
         """Detect new homework and grades and fire Home Assistant events."""
-        # Build student name lookup
-        student_names = {}
         for student_id, student_data in data.get("students", {}).items():
             info = student_data.get("info", {})
             name = f"{info.get('firstname', '')} {info.get('lastname', '')}".strip()
-            student_names[student_id] = name
-        
-        # Homework events
-        for student_id, student_data in data.get("students", {}).items():
-            homeworks = items_or_empty(student_data.get("homework"), "homeworks")
-            for item in homeworks:
-                key = self._homework_key(student_id, item)
-                if not key or key in self._seen_homework:
-                    continue
-                self._seen_homework.add(key)
+            for item in self._fresh_items(student_id, student_data, "homework"):
                 self.hass.bus.async_fire(
                     "schulmanager_homework_new",
                     {
                         "student_id": student_id,
-                        "student_name": student_names.get(student_id, ""),
+                        "student_name": name,
                         "subject": homework_subject(item),
                         "homework": homework_text(item),
                         "date": item.get("date", ""),
                     },
                 )
                 _LOGGER.debug("Fired schulmanager_homework_new event")
-        
-        # Grade events
-        for student_id, student_data in data.get("students", {}).items():
-            grades_data = student_data.get("grades", {}) or {}
-            grade_items = []
-            if isinstance(grades_data, dict):
-                grade_items = grades_data.get("grades", []) or []
-            elif isinstance(grades_data, list):
-                grade_items = grades_data
-            for g in grade_items:
-                key = self._grade_key(student_id, g)
-                if not key or key in self._seen_grades:
-                    continue
-                self._seen_grades.add(key)
+            for g in self._fresh_items(student_id, student_data, "grades"):
                 subj = g.get("subject") or {}
                 if isinstance(subj, dict):
                     subject_name = subj.get("name") or subj.get("longName") or "Subject"
@@ -1527,7 +1575,7 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
                     "schulmanager_grade_new",
                     {
                         "student_id": student_id,
-                        "student_name": student_names.get(student_id, ""),
+                        "student_name": name,
                         "subject": subject_name,
                         "grade": g.get("value", ""),
                     },

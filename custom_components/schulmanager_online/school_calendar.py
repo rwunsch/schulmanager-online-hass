@@ -167,14 +167,25 @@ def get_school_calendar(hass: HomeAssistant, entry: Any) -> SchoolCalendarData:
     return runtime["school_calendar"]
 
 
+# Name of the school calendar in the school's module list (the requests use it).
+CALENDAR_MODULE = "calendar"
+
+
+def school_has_calendar(coordinator: Any, institution_id: Any) -> bool:
+    """False only when the school's module list is known and lacks the calendar."""
+    inactive = getattr(coordinator, "school_module_inactive", None)
+    return not (inactive is not None and inactive(institution_id, CALENDAR_MODULE) is True)
+
+
 def calendar_entities(coordinator: Any, school_calendar: SchoolCalendarData | None) -> list:
-    """One school calendar per student."""
+    """One school calendar per student whose school may have the calendar module."""
     if school_calendar is None:
         return []
     return [
         SchoolCalendarEntity(coordinator, school_calendar, student)
         for student in coordinator.get_all_students()
         if student_key(student) is not None
+        and school_has_calendar(coordinator, student.get("_institution_id"))
     ]
 
 
@@ -213,7 +224,11 @@ class SchoolCalendarEntity(SchoolBoundEntityMixin, CoordinatorEntity, CalendarEn
 
     @property
     def available(self) -> bool:
-        return super().available and self._events() is not None
+        # Its own data, fetched apart from the coordinator: a failed data refresh
+        # does not make the cached calendar unavailable.
+        return self._events() is not None and self.coordinator.student_school_matches(
+            self.student_id, self.institution_id
+        )
 
     @property
     def event(self) -> CalendarEvent | None:

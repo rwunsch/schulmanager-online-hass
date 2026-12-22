@@ -29,6 +29,7 @@ class Server:
         self.no_institution, self.rotate, self.device_status = False, False, 401
         self.devices, self.device_logins, self.deleted, self.blocked = {}, [], [], set()
         self.students = {uid: dict(ACCOUNTS[uid][1]) for uid in ACCOUNTS}
+        self.failing = set()  # endpoint names answered with a nested 500
 
     def login(self, body):
         self.logins.append(body)
@@ -87,6 +88,8 @@ class Server:
                 out.append({"status": 401}); continue
             if name in self.blocked:
                 out.append({"status": 403}); continue
+            if name in self.failing:
+                out.append({"status": 500}); continue
             data = []
             if name == "get-homework":
                 data = [{"date": today.isoformat(), "subject": "Mathe", "homework": "S. 1"}]
