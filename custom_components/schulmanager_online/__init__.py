@@ -81,6 +81,26 @@ _LEGACY_ENTITY_KEYS = {
 }
 
 
+
+# Setup retries come about every 80 s; a device refused this often is not a hiccup.
+DEVICE_REFUSALS_BEFORE_REAUTH = 3
+
+
+def _device_refusals(hass: HomeAssistant) -> dict:
+    return hass.data.setdefault(DOMAIN, {}).setdefault("_device_refusals", {})
+
+
+def _count_device_refusal(hass: HomeAssistant, entry: ConfigEntry, school_id: Any) -> bool:
+    """Count a refused device login; True once it is time to ask for a new sign-in."""
+    refusals = _device_refusals(hass)
+    key = (entry.entry_id, school_id)
+    refusals[key] = refusals.get(key, 0) + 1
+    if refusals[key] < DEVICE_REFUSALS_BEFORE_REAUTH:
+        return False
+    refusals.pop(key)
+    return True
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up Schulmanager Online from a config entry."""
     email = entry.data[CONF_EMAIL]
@@ -131,6 +151,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             # Login result and roster are separate outcomes: an accepted login
             # proves the credentials even if the roster is empty.
             accepted_logins += 1
+            hass.data.get(DOMAIN, {}).get("_device_refusals", {}).pop((entry.entry_id, stored_id), None)
             if not school.get("id"):
                 school["id"] = api.institution_id or 0
             students = await async_load_school(api, school)
@@ -141,6 +162,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             raise
         except Exception as err:
             reason = failure = failure_reason(err)
+            if reason == "device_refused" and _count_device_refusal(hass, entry, stored_id):
+                # Refused again and again: ask for a new sign-in instead of retrying forever.
+                raise ConfigEntryAuthFailed("Schulmanager keeps refusing the remembered device") from err
             if isinstance(err, SchulmanagerTwoFactorError):
                 login_problems[school["id"]] = "two_factor"
                 async_update_school(hass, entry, school["id"], needs_code=True)

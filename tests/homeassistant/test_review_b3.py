@@ -109,6 +109,24 @@ async def test_unclear_device_refusal_keeps_a_single_sign_on_entry(hass, server)
     assert not reauth_flows(hass)
 
 
+async def test_device_refused_again_and_again_asks_for_a_new_sign_in(hass, server):
+    server.users = (901,)
+    entry = await add_sso(hass, server)
+    device = entry.data["schools"][0]["device"]
+    server.devices.clear()
+    server.device_status = 403
+    for _ in range(integration.DEVICE_REFUSALS_BEFORE_REAUTH - 1):
+        await reload(hass, entry)
+        assert entry.state is ConfigEntryState.SETUP_RETRY
+        assert not reauth_flows(hass)
+    await reload(hass, entry)
+    assert entry.state is ConfigEntryState.SETUP_ERROR
+    assert reauth_flows(hass)
+    # The device stays: if the refusal was temporary, signing in again is not lost work.
+    assert entry.data["schools"][0].get("device") == device
+    assert not server.logins  # never a password login for a single sign-on entry
+
+
 # --- 4. an HTTP 401 on an optional read is an ended session, not a refusal
 
 

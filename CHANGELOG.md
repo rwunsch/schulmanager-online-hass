@@ -20,7 +20,7 @@
 - A duplicate `except` branch, an unused variable and unused imports; `get_schedule` and `get_exams` had invalid date annotations.
 - A server that keeps answering HTTP 401/403 no longer causes one password or device login per request: one new login per token, then none for a minute.
 - A maintenance page, an unexpected HTTP status or another non-credential failure at login no longer stops the setup for good; the setup is retried. Only rejected credentials start reauthentication.
-- A remembered device (the only credential of a school-account entry) is no longer deleted on any refused device login, only on HTTP 401 or an explicit "invalid device" answer; other refusals are retried.
+- A remembered device (the only credential of a school-account entry) is no longer deleted on any refused device login, only on HTTP 401 or an explicit "invalid device" answer; other refusals are retried, and after three in a row Home Assistant asks for a new sign-in instead of retrying forever.
 - An ended session (HTTP 401) on an optional read (meetings, sick notes, class book, absences, teacher timetable, module list) no longer counts as a refusal that hides the data for six hours; it is asked again at the next interval. The session lifetime is now taken from the login token's `exp`.
 - A failed `bundleVersion` discovery is tried again after an hour instead of only after a rejection; a request timeout during discovery no longer counts as an attempt.
 - Sick notes, class book, absences, meetings, parent talks, conferences, learning units and the school calendar are no longer silently dropped when the school's module list lacks their (partly guessed) name: such a module is asked once a day, and when it delivers entries the entry reloads once and its entities appear.

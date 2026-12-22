@@ -412,7 +412,8 @@ class SchulmanagerAPI:
                     self._set_user_device(None)
                     return False
                 raise SchulmanagerAPIError(
-                    f"Device login failed (HTTP {response.status})", retryable=True,
+                    f"Device login failed (HTTP {response.status})",
+                    reason="device_refused", retryable=True,
                 )
             if response.status != 200:
                 raise SchulmanagerAPIError(
