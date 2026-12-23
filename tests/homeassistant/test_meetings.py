@@ -19,7 +19,7 @@ def entity_id(hass, platform, unique_id):
 
 
 def meetings(hass, entry):
-    return hass.data[DOMAIN][entry.entry_id]["meetings"]
+    return entry.runtime_data.meetings
 
 
 def answers(now):

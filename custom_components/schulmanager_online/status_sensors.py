@@ -11,14 +11,12 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
 from homeassistant.const import EntityCategory
-from homeassistant.helpers.device_registry import DeviceInfo
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 
 from . import status_rules
-from .const import DOMAIN
 from .coordinator import SchulmanagerDataUpdateCoordinator
-from .entity_utils import SchoolBoundEntityMixin
+from .entity import SchulmanagerEntity, SchulmanagerStudentEntity, account_device_info, entity_unique_id
+from .models import SchulmanagerRuntimeData
 from aioschulmanager.parsing import extract_exams, homework_date, items_or_empty
 from .sensitive import enabled_sources
 from .student_utils import student_key
@@ -53,7 +51,7 @@ def _iso(value: Any) -> Optional[str]:
     return dt_util.as_local(value).isoformat(timespec="seconds")
 
 
-def collect_sources(coordinator: Any, runtime: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
+def collect_sources(coordinator: Any, runtime: SchulmanagerRuntimeData) -> Dict[str, Dict[str, Any]]:
     """Status and last success of every source of one entry, combined over students and schools."""
     options = coordinator.options or {}
     data = coordinator.data or {}
@@ -83,7 +81,7 @@ def collect_sources(coordinator: Any, runtime: Dict[str, Any]) -> Dict[str, Dict
     else:
         add("letters", [(status_rules.SKIPPED, None)])
 
-    meetings = runtime.get("meetings")
+    meetings = runtime.meetings
     if meetings is None:
         add("meetings", [(status_rules.SKIPPED, None)])
     else:
@@ -99,7 +97,7 @@ def collect_sources(coordinator: Any, runtime: Dict[str, Any]) -> Dict[str, Dict
                 for school in schools for part in members
             ])
 
-    calendar = runtime.get("school_calendar")
+    calendar = runtime.school_calendar
     if calendar is None:
         add("school_calendar", [(status_rules.SKIPPED, None)])
     else:
@@ -124,10 +122,9 @@ def collect_sources(coordinator: Any, runtime: Dict[str, Any]) -> Dict[str, Dict
     return sources
 
 
-class LastFetchSensor(CoordinatorEntity, SensorEntity):
+class LastFetchSensor(SchulmanagerEntity, SensorEntity):
     """End of the last successful refresh, with the state of every source as attributes."""
 
-    _attr_has_entity_name = True
     _attr_translation_key = "last_fetch"
     _attr_device_class = SensorDeviceClass.TIMESTAMP
     _attr_entity_category = EntityCategory.DIAGNOSTIC
@@ -135,17 +132,17 @@ class LastFetchSensor(CoordinatorEntity, SensorEntity):
     _unrecorded_attributes = SOURCE_ATTRIBUTES
     coordinator: SchulmanagerDataUpdateCoordinator
 
-    def __init__(self, coordinator: Any, entry_id: str, runtime: Dict[str, Any]) -> None:
+    def __init__(self, coordinator: Any, entry_id: str, runtime: SchulmanagerRuntimeData) -> None:
         super().__init__(coordinator)
         self._runtime = runtime
-        self._attr_unique_id = f"schulmanager_last_fetch_{entry_id}"
-        self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, f"service_{entry_id}")})
+        self._attr_unique_id = entity_unique_id("last_fetch", entry_id)
+        self._attr_device_info = account_device_info(entry_id)
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
         # Meetings and the school calendar are fetched apart from the coordinator.
-        for key in ("meetings", "school_calendar"):
-            if (source := self._runtime.get(key)) is not None:
+        for source in (self._runtime.meetings, self._runtime.school_calendar):
+            if source is not None:
                 self.async_on_remove(source.async_add_listener(self.async_write_ha_state))
 
     @property
@@ -163,10 +160,9 @@ class LastFetchSensor(CoordinatorEntity, SensorEntity):
         return {**sources, "failing": status_rules.failing(sources)}
 
 
-class SchoolStatusSensor(SchoolBoundEntityMixin, CoordinatorEntity, SensorEntity):
+class SchoolStatusSensor(SchulmanagerStudentEntity, SensorEntity):
     """Traffic light of a student: red, yellow or green, with the reasons as keys."""
 
-    _attr_has_entity_name = True
     _attr_translation_key = "school_status"
     _attr_device_class = SensorDeviceClass.ENUM
     _attr_options = status_rules.SCHOOL_STATUS_OPTIONS
@@ -182,8 +178,7 @@ class SchoolStatusSensor(SchoolBoundEntityMixin, CoordinatorEntity, SensorEntity
         self.student_id = student_key(student)
         self.student_info = student
         self.institution_id = student.get("_institution_id")
-        self._attr_unique_id = f"schulmanager_school_status_{self.student_id}"
-        self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, str(self.student_id))})
+        self._attr_unique_id = entity_unique_id("school_status", self.student_id)
 
     def _loaded(self, module: str, option: Optional[str] = None, default: bool = True) -> bool:
         """The module is switched on and delivered data at least once."""

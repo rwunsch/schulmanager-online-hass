@@ -67,6 +67,7 @@ def _install_homeassistant_stubs() -> None:
 
     exceptions = types.ModuleType("homeassistant.exceptions")
     exceptions.ConfigEntryAuthFailed = type("ConfigEntryAuthFailed", (Exception,), {})
+    exceptions.ServiceValidationError = type("ServiceValidationError", (Exception,), {})
     sys.modules["homeassistant.exceptions"] = exceptions
     homeassistant.exceptions = exceptions
 
@@ -74,6 +75,11 @@ def _install_homeassistant_stubs() -> None:
     config_entries.ConfigEntry = object
     sys.modules["homeassistant.config_entries"] = config_entries
     homeassistant.config_entries = config_entries
+
+    device_registry = types.ModuleType("homeassistant.helpers.device_registry")
+    device_registry.DeviceInfo = dict
+    sys.modules["homeassistant.helpers.device_registry"] = device_registry
+    helpers.device_registry = device_registry
 
     update_coordinator = types.ModuleType("homeassistant.helpers.update_coordinator")
 

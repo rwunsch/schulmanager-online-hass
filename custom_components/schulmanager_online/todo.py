@@ -11,16 +11,13 @@ from homeassistant.components.todo import (
     TodoListEntity,
     TodoListEntityFeature,
 )
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.storage import Store
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import DOMAIN
 from .coordinator import SchulmanagerDataUpdateCoordinator
-from .entity_utils import SchoolBoundEntityMixin
+from .entity import SchulmanagerStudentEntity, entity_unique_id
+from .models import SchulmanagerConfigEntry
 from .homework_store import homework_store, student_records
 from aioschulmanager.parsing import homework_date, homework_subject, homework_text, items_or_empty
 from .student_utils import student_key
@@ -46,34 +43,29 @@ def _sort_key(item: Dict[str, Any]) -> tuple:
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    config_entry: ConfigEntry,
+    config_entry: SchulmanagerConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Set up one homework list per student."""
     if not config_entry.options.get("include_homework", True):
         return
-    data = hass.data[DOMAIN][config_entry.entry_id]
-    coordinator = data["coordinator"]
+    data = config_entry.runtime_data
+    coordinator = data.coordinator
     store = homework_store(hass, config_entry.entry_id)
     completed = await store.async_load() or {}
     async_add_entities(
         HomeworkTodoList(coordinator, student, store, completed)
-        for student in data["students"]
+        for student in data.students
         if not coordinator.module_blocked(student_key(student), "homework")
     )
 
 
-class HomeworkTodoList(
-    SchoolBoundEntityMixin,
-    CoordinatorEntity[SchulmanagerDataUpdateCoordinator],
-    TodoListEntity,
-):
+class HomeworkTodoList(SchulmanagerStudentEntity, TodoListEntity):
     """Homework of one student. Items can be ticked off, in Home Assistant only."""
 
     _attr_supported_features = (
         TodoListEntityFeature.UPDATE_TODO_ITEM | TodoListEntityFeature.DELETE_TODO_ITEM
     )
-    _attr_has_entity_name = True
     _attr_translation_key = "homework_list"
     _attr_icon = "mdi:clipboard-check-multiple-outline"
     _module = "homework"
@@ -91,8 +83,7 @@ class HomeworkTodoList(
         self.student_info = student
         self._store = store
         self._all_completed = completed  # shared by all lists of the entry
-        self._attr_unique_id = f"schulmanager_homework_todo_{self.student_id}"
-        self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, str(self.student_id))})
+        self._attr_unique_id = entity_unique_id("homework_todo", self.student_id)
         self._update_items()
 
     @property

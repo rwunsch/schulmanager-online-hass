@@ -6,19 +6,17 @@ from datetime import datetime, timedelta, time
 from typing import Any, Dict, List, Optional
 
 from homeassistant.components.calendar import CalendarEntity, CalendarEvent
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 
 from .const import (
-    DOMAIN,
     OPT_SCHEDULE_HIGHLIGHT,
     OPT_SCHEDULE_HIDE_CANCELLED_NO_HIGHLIGHT,
 )
 from .coordinator import SchulmanagerDataUpdateCoordinator
-from .entity_utils import SchoolBoundEntityMixin
+from .entity import SchulmanagerStudentEntity, entity_unique_id
+from .models import SchulmanagerConfigEntry
 from .student_utils import student_key
 from aioschulmanager.parsing import (
     homework_subject,
@@ -39,11 +37,11 @@ def _zone():
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    config_entry: ConfigEntry,
+    config_entry: SchulmanagerConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Set up Schulmanager Online calendar entities."""
-    coordinator: SchulmanagerDataUpdateCoordinator = hass.data[DOMAIN][config_entry.entry_id]["coordinator"]
+    coordinator: SchulmanagerDataUpdateCoordinator = config_entry.runtime_data.coordinator
     
     entities = []
     
@@ -109,10 +107,8 @@ async def async_setup_entry(
     entities.extend(teacher_entities.calendar_entities(coordinator))
     async_add_entities(entities)
 
-class SchulmanagerOnlineCalendar(SchoolBoundEntityMixin, CoordinatorEntity, CalendarEntity):
+class SchulmanagerOnlineCalendar(SchulmanagerStudentEntity, CalendarEntity):
     """Representation of a Schulmanager Online calendar."""
-
-    _attr_has_entity_name = True
 
     def __init__(
         self,
@@ -136,7 +132,7 @@ class SchulmanagerOnlineCalendar(SchoolBoundEntityMixin, CoordinatorEntity, Cale
         # unique_id is keyed by the stable student_id (not the name, which can
         # collide between siblings or change) - see the migration in __init__.py
         # for entities created before this fix.
-        self._attr_unique_id = f"schulmanager_{calendar_type}_{student_id}"
+        self._attr_unique_id = entity_unique_id(calendar_type, student_id)
         
         # Set icons
         icons = {
@@ -148,11 +144,6 @@ class SchulmanagerOnlineCalendar(SchoolBoundEntityMixin, CoordinatorEntity, Cale
         # Built events of the current data: (source, options, zone, events). The minute
         # clock writes the state every minute; the events only change with new data.
         self._events_cache: Optional[tuple] = None
-
-    @property
-    def device_info(self) -> Dict[str, Any]:
-        """Link to the student's device; its name is set in devices.py only."""
-        return {"identifiers": {(DOMAIN, str(self.student_id))}}
 
     @property
     def student_info(self) -> Dict[str, Any]:

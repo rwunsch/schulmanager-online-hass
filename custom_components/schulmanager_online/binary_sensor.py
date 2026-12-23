@@ -5,15 +5,12 @@ from datetime import date, timedelta
 from typing import Any
 
 from homeassistant.components.binary_sensor import BinarySensorEntity
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 
-from .const import DOMAIN
-from .entity_utils import SchoolBoundEntityMixin
+from .entity import SchulmanagerStudentEntity, entity_unique_id
+from .models import SchulmanagerConfigEntry
 from aioschulmanager.parsing import is_active_lesson, is_free_hour
 from .school_calendar import get_school_calendar, holidays_today, next_holiday, school_has_calendar
 from .student_utils import student_key
@@ -27,10 +24,9 @@ MAX_LISTED_CHANGES = 30
 
 
 async def async_setup_entry(
-    hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback
+    hass: HomeAssistant, entry: SchulmanagerConfigEntry, async_add_entities: AddEntitiesCallback
 ) -> None:
-    data = hass.data[DOMAIN][entry.entry_id]
-    coordinator = data["coordinator"]
+    coordinator = entry.runtime_data.coordinator
     school_calendar = get_school_calendar(hass, entry)
     entities: list[BinarySensorEntity] = []
     for student in coordinator.get_all_students():
@@ -80,8 +76,7 @@ def days_until_next_school_day(schedule: Any, today: date) -> list[date]:
     return days
 
 
-class _StudentBinarySensor(SchoolBoundEntityMixin, CoordinatorEntity, BinarySensorEntity):
-    _attr_has_entity_name = True
+class _StudentBinarySensor(SchulmanagerStudentEntity, BinarySensorEntity):
     _key = ""
 
     def __init__(self, coordinator: Any, student: dict[str, Any]) -> None:
@@ -89,8 +84,7 @@ class _StudentBinarySensor(SchoolBoundEntityMixin, CoordinatorEntity, BinarySens
         self.student_id = student_key(student)
         self.institution_id = student.get("_institution_id")
         self._attr_translation_key = self._key
-        self._attr_unique_id = f"schulmanager_{self._key}_{self.student_id}"
-        self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, str(self.student_id))})
+        self._attr_unique_id = entity_unique_id(self._key, self.student_id)
 
     def _schedule(self) -> list[dict[str, Any]]:
         data = self.coordinator.get_student_data(self.student_id, self.institution_id) or {}

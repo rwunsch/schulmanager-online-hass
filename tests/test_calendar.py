@@ -44,7 +44,8 @@ def load_calendar():
     for name in (
         "homeassistant", "homeassistant.components", "homeassistant.components.calendar",
         "homeassistant.config_entries", "homeassistant.const", "homeassistant.core",
-        "homeassistant.helpers", "homeassistant.helpers.entity_platform",
+        "homeassistant.exceptions", "homeassistant.helpers", "homeassistant.helpers.device_registry",
+        "homeassistant.helpers.entity_platform",
         "homeassistant.helpers.update_coordinator", f"{package_name}.coordinator",
         "homeassistant.util", "homeassistant.util.dt",
     ):
@@ -62,6 +63,9 @@ def load_calendar():
         pass
 
     class CoordinatorEntity:
+        def __class_getitem__(cls, item):
+            return cls
+
         def __init__(self, coordinator):
             self.coordinator = coordinator
 
@@ -72,6 +76,8 @@ def load_calendar():
         SENSOR="sensor", CALENDAR="calendar", BUTTON="button", TODO="todo"
     )
     modules["homeassistant.core"].HomeAssistant = object
+    modules["homeassistant.exceptions"].ServiceValidationError = type("ServiceValidationError", (Exception,), {})
+    modules["homeassistant.helpers.device_registry"].DeviceInfo = dict
     modules["homeassistant.helpers.entity_platform"].AddEntitiesCallback = object
     modules["homeassistant.helpers.update_coordinator"].CoordinatorEntity = CoordinatorEntity
     modules[f"{package_name}.coordinator"].SchulmanagerDataUpdateCoordinator = object
@@ -95,7 +101,8 @@ def load_calendar_with_coordinator():
     for name in (
         "homeassistant", "homeassistant.components", "homeassistant.components.calendar",
         "homeassistant.config_entries", "homeassistant.const", "homeassistant.core",
-        "homeassistant.exceptions", "homeassistant.helpers", "homeassistant.helpers.entity_platform",
+        "homeassistant.exceptions", "homeassistant.helpers", "homeassistant.helpers.device_registry",
+        "homeassistant.helpers.entity_platform",
         "homeassistant.helpers.update_coordinator", "homeassistant.util", "homeassistant.util.dt",
     ):
         modules[name] = types.ModuleType(name)
@@ -108,6 +115,9 @@ def load_calendar_with_coordinator():
         description: str
 
     class CoordinatorEntity:
+        def __class_getitem__(cls, item):
+            return cls
+
         def __init__(self, coordinator):
             self.coordinator = coordinator
 
@@ -124,6 +134,8 @@ def load_calendar_with_coordinator():
     )
     modules["homeassistant.core"].HomeAssistant = object
     modules["homeassistant.exceptions"].ConfigEntryAuthFailed = type("ConfigEntryAuthFailed", (Exception,), {})
+    modules["homeassistant.exceptions"].ServiceValidationError = type("ServiceValidationError", (Exception,), {})
+    modules["homeassistant.helpers.device_registry"].DeviceInfo = dict
     modules["homeassistant.helpers.entity_platform"].AddEntitiesCallback = object
     modules["homeassistant.helpers.update_coordinator"].CoordinatorEntity = CoordinatorEntity
     modules["homeassistant.helpers.update_coordinator"].DataUpdateCoordinator = DataUpdateCoordinator

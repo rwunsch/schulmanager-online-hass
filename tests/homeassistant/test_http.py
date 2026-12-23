@@ -184,7 +184,7 @@ async def add(hass):
 
 
 def coordinator(hass, entry):
-    return hass.data[DOMAIN][entry.entry_id]["coordinator"]
+    return entry.runtime_data.coordinator
 
 
 def ids(hass, entry):
@@ -222,7 +222,7 @@ async def test_changed_password_keeps_entities(hass, server, when, users):
     entry = await add(hass); before = ids(hass, entry); assert before
     server.password = "new"
     if when == "running":
-        for api in hass.data[DOMAIN][entry.entry_id]["api_instances"].values():
+        for api in entry.runtime_data.api_instances.values():
             api.token = None
         server.logins.clear()
         await coordinator(hass, entry).async_refresh()

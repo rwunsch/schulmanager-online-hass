@@ -183,7 +183,7 @@ async def test_revoked_device_at_startup_leads_to_sso_reauth(hass, server):
 async def test_revoked_device_while_running_leads_to_reauth(hass, server):
     entry = await add_sso(hass, server)
     server.devices.clear(); server.expired = {901}
-    for api in hass.data[DOMAIN][entry.entry_id]["api_instances"].values():
+    for api in entry.runtime_data.api_instances.values():
         api.token = None
     await coordinator(hass, entry).async_refresh(); await hass.async_block_till_done()
     await coordinator(hass, entry).async_refresh(); await hass.async_block_till_done()

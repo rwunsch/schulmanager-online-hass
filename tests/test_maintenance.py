@@ -41,7 +41,7 @@ def load_modules():
                  "homeassistant.core", "homeassistant.helpers.update_coordinator",
                  "homeassistant.exceptions", "homeassistant.helpers.entity_registry",
                  "homeassistant.helpers.aiohttp_client", "homeassistant.helpers.issue_registry",
-                 "homeassistant.helpers.storage",
+                 "homeassistant.helpers.storage", "homeassistant.helpers.config_validation",
                  f"{package}.coordinator"):
         modules[name] = ModuleType(name)
     modules["homeassistant.const"].Platform = SimpleNamespace(
@@ -58,6 +58,10 @@ def load_modules():
     modules["homeassistant.exceptions"].ConfigEntryAuthFailed = type(
         "ConfigEntryAuthFailed", (Exception,), {}
     )
+    modules["homeassistant.exceptions"].ServiceValidationError = type(
+        "ServiceValidationError", (Exception,), {}
+    )
+    modules["homeassistant.helpers.config_validation"].config_entry_only_config_schema = Mock()
     modules["homeassistant.helpers.storage"].Store = Mock()
     modules["homeassistant.helpers.aiohttp_client"].async_get_clientsession = Mock()
     modules[f"{package}.coordinator"].SchulmanagerDataUpdateCoordinator = Mock()
@@ -115,8 +119,9 @@ class DiagnosticsPrivacyTests(unittest.IsolatedAsyncioTestCase):
             token=token, token_expires=datetime.now(), bundle_version=token,
             bundle_version_source=f"{email}: {password}", last_successful_bundle_version=token,
         )
-        runtime = {"api_instances": {school_id: api}, "students": [student]}
-        hass = SimpleNamespace(data={entry.domain: {entry.entry_id: runtime}})
+        runtime = SimpleNamespace(api_instances={school_id: api}, students=[student])
+        entry.runtime_data = runtime
+        hass = SimpleNamespace(data={})
         for coordinator, success, reason in (
             (None, None, None),
             (SimpleNamespace(last_update_success=True, last_exception=None), True, None),
@@ -126,7 +131,7 @@ class DiagnosticsPrivacyTests(unittest.IsolatedAsyncioTestCase):
             ), False, "update_failed"),
         ):
             with self.subTest(success=success):
-                runtime["coordinator"] = coordinator
+                runtime.coordinator = coordinator
                 exported = await diagnostics.async_get_config_entry_diagnostics(hass, entry)
                 self.assertEqual(exported, {
                     "entry": {
@@ -207,8 +212,9 @@ class DiagnosticsPrivacyTests(unittest.IsolatedAsyncioTestCase):
                 },
             },
         )
-        runtime = {"coordinator": coordinator, "api_instances": {}, "students": []}
-        hass = SimpleNamespace(data={entry.domain: {entry.entry_id: runtime}})
+        runtime = SimpleNamespace(coordinator=coordinator, api_instances={}, students=[])
+        entry.runtime_data = runtime
+        hass = SimpleNamespace(data={})
         exported = await diagnostics.async_get_config_entry_diagnostics(hass, entry)
         self.assertEqual(exported["coordinator"]["source_api_status_counts"], {
             "homework": {"500": 2},
@@ -221,7 +227,7 @@ class DiagnosticsPrivacyTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn(private, serialized)
         # No coordinator data at all (or unusable data) exports an empty block.
         for data in (None, [], {"students": []}, Mock()):
-            runtime["coordinator"] = SimpleNamespace(
+            runtime.coordinator = SimpleNamespace(
                 last_update_success=True, last_exception=None, data=data)
             exported = await diagnostics.async_get_config_entry_diagnostics(hass, entry)
             self.assertEqual(exported["coordinator"]["source_api_status_counts"], {})
@@ -247,9 +253,10 @@ class SchoolDiagnosticsTests(unittest.IsolatedAsyncioTestCase):
                 private: {"status": "ok"},
             }}}},
         )
-        runtime = {"coordinator": coordinator, "api_instances": {school_id: api},
-                   "students": [{"id": student_id, "_institution_id": school_id, "name": private}]}
-        hass = SimpleNamespace(data={entry.domain: {entry.entry_id: runtime}})
+        entry.runtime_data = SimpleNamespace(
+            coordinator=coordinator, api_instances={school_id: api},
+            students=[{"id": student_id, "_institution_id": school_id, "name": private}])
+        hass = SimpleNamespace(data={})
         exported = await diagnostics.async_get_config_entry_diagnostics(hass, entry)
         self.assertEqual(exported["schools"], [{
             "students": 1,
@@ -331,7 +338,6 @@ class SetupRetryTests(unittest.IsolatedAsyncioTestCase):
             integration,
             async_get_clientsession=Mock(return_value=session),
             _register_custom_cards=AsyncMock(),
-            _async_register_services=AsyncMock(),
             SchulmanagerDataUpdateCoordinator=Mock(return_value=coordinator),
             async_get_device_registry=Mock(),
             async_register_devices=Mock(),
@@ -412,9 +418,10 @@ class SetupRetryTests(unittest.IsolatedAsyncioTestCase):
         ], schools=schools)
         with patches, self.assertLogs(level="WARNING") as logs:
             self.assertTrue(await integration.async_setup_entry(hass, entry))
-        runtime = hass.data[integration.DOMAIN][entry.entry_id]
-        self.assertEqual(list(runtime["api_instances"]), [22])
-        self.assertEqual([student["_institution_id"] for student in runtime["students"]], [22])
+        runtime = entry.runtime_data
+        self.assertEqual(list(runtime.api_instances), [22])
+        self.assertEqual([student["_institution_id"] for student in runtime.students], [22])
+        self.assertFalse(hass.data)  # nothing per entry is kept in hass.data
         self.assertEqual([post[1]["json"]["institutionId"] for post in session.posts], [11, 22])
         self.assertNotIn(self.private, "".join(logs.output))
         hass.config_entries.async_forward_entry_setups.assert_awaited_once()
@@ -751,8 +758,7 @@ class ReauthTests(unittest.IsolatedAsyncioTestCase):
         ], schools=schools)
         with patches, self.assertLogs(level="WARNING"):
             self.assertTrue(await integration.async_setup_entry(hass, entry))
-        runtime = hass.data[integration.DOMAIN][entry.entry_id]
-        self.assertEqual(list(runtime["api_instances"]), [22])
+        self.assertEqual(list(entry.runtime_data.api_instances), [22])
 
     async def test_rejected_login_asks_the_user_even_when_another_school_is_unreachable(self):
         schools = [{"id": 11, "name_short": "One"}, {"id": 22, "name_short": "Two"}]
@@ -839,13 +845,11 @@ class ReauthTests(unittest.IsolatedAsyncioTestCase):
     async def test_update_listener_reloads_once_for_changed_options_or_credentials_only(self):
         data = {"email": "synthetic@example.invalid", "password": "synthetic-old", "student_schools": {}}
         entry = SimpleNamespace(entry_id="e1", options={"include_homework": True}, data=dict(data))
-        hass = SimpleNamespace(
-            data={integration.DOMAIN: {"e1": {
-                "options": {"include_homework": True},
-                "credentials": ("synthetic@example.invalid", "synthetic-old"),
-            }}},
-            config_entries=SimpleNamespace(async_reload=AsyncMock()),
+        entry.runtime_data = SimpleNamespace(
+            options={"include_homework": True},
+            credentials=("synthetic@example.invalid", "synthetic-old"),
         )
+        hass = SimpleNamespace(data={}, config_entries=SimpleNamespace(async_reload=AsyncMock()))
         # Recorded school owners are data, not credentials: no reload.
         entry.data = {**data, "student_schools": {"7": 11}}
         await integration.async_update_options(hass, entry)

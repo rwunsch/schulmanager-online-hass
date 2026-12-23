@@ -320,6 +320,9 @@
   "exceptions": {
     "config_entry_not_loaded": {
       "message": "The Schulmanager entry {entry_id} is not loaded."
+    },
+    "no_loaded_entry": {
+      "message": "No Schulmanager entry is loaded."
     }
   }
 }

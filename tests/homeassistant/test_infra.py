@@ -81,7 +81,7 @@ async def test_bundle_version_is_discovered_once_in_a_day_for_two_schools(hass, 
     start = local(2027, 1, 11, 6, 0)
     await tick(hass, freezer, start)
     entry = await add(hass)
-    assert len(hass.data[DOMAIN][entry.entry_id]["api_instances"]) == 2
+    assert len(entry.runtime_data.api_instances) == 2
     await run_hours(hass, freezer, entry, 24, start)
     # Before: once per school and hour, plus at setup.
     assert infra.discoveries == 1
@@ -100,7 +100,7 @@ async def test_a_stale_bundle_version_triggers_exactly_one_rediscovery(hass, inf
     await run_hours(hass, freezer, entry, 6, start + timedelta(hours=2))
     # Both schools saw the rejection; one discovery serves both.
     assert infra.discoveries == 2
-    api = next(iter(hass.data[DOMAIN][entry.entry_id]["api_instances"].values()))
+    api = next(iter(entry.runtime_data.api_instances.values()))
     assert api.bundle_version == "0123456789" and api.bundle_version_source == "detected"
     students = coordinator(hass, entry).data["students"]
     assert all(s["_sources"]["schedule"]["status"] == "ok" for s in students.values())
@@ -120,7 +120,7 @@ async def test_renewed_tokens_avoid_password_logins_for_a_day(hass, infra, freez
     if renew:
         assert infra.renewed > 0
         assert infra.logins == []
-        for api in hass.data[DOMAIN][entry.entry_id]["api_instances"].values():
+        for api in entry.runtime_data.api_instances.values():
             assert api.token.count(".") == 2 and api.token_renewals > 0
             assert api.token_expires > datetime.now()
     else:
@@ -135,7 +135,7 @@ async def test_renewed_token_is_never_logged(hass, infra, freezer, caplog):
     infra.renew = True
     entry = await add(hass)
     await run_hours(hass, freezer, entry, 1, start)
-    for api in hass.data[DOMAIN][entry.entry_id]["api_instances"].values():
+    for api in entry.runtime_data.api_instances.values():
         assert api.token not in caplog.text
         assert api.token.split(".")[1] not in caplog.text
 

@@ -25,21 +25,15 @@ import asyncio
 from collections.abc import Callable
 from datetime import datetime, timedelta
 import logging
-from typing import TYPE_CHECKING, Any
-
-if TYPE_CHECKING:
-    from .coordinator import SchulmanagerDataUpdateCoordinator
+from typing import Any
 
 from homeassistant.components.calendar import CalendarEntity, CalendarEvent
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
-from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.event import async_track_time_interval
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 
 from aioschulmanager import failure_api_status, failure_reason
-from .const import DOMAIN
 from aioschulmanager.parsing import (
     Appointment,
     parse_conferences,
@@ -49,6 +43,8 @@ from aioschulmanager.parsing import (
     parse_rounds,
     result_payload,
 )
+from .entity import SchulmanagerEntity, device_link, entity_unique_id
+from .models import SchulmanagerConfigEntry
 from .student_utils import student_key
 
 _LOGGER = logging.getLogger(__name__)
@@ -384,16 +380,16 @@ def _has_entries(parsed: Any) -> bool:
     return bool(parsed)
 
 
-def get_meetings(hass: HomeAssistant, entry: Any) -> MeetingsData:
+def get_meetings(hass: HomeAssistant, entry: SchulmanagerConfigEntry) -> MeetingsData:
     """The meetings data of an entry; created and started by the first platform."""
-    runtime = hass.data[DOMAIN][entry.entry_id]
-    if "meetings" not in runtime:
-        runtime["meetings"] = MeetingsData(
-            hass, runtime["coordinator"], runtime["api_instances"],
+    runtime = entry.runtime_data
+    if runtime.meetings is None:
+        runtime.meetings = MeetingsData(
+            hass, runtime.coordinator, runtime.api_instances,
             bool(entry.options.get(OPT_INCLUDE_LEARNING, False)),
         )
-        runtime["meetings"].async_start(entry)
-    return runtime["meetings"]
+        runtime.meetings.async_start(entry)
+    return runtime.meetings
 
 
 def _school_offers(coordinator: Any, institution_id: Any, modules: Any) -> bool:
@@ -448,9 +444,7 @@ def appointment_attributes(item: Appointment) -> dict[str, Any]:
     }
 
 
-class _MeetingsEntity(CoordinatorEntity):
-    coordinator: SchulmanagerDataUpdateCoordinator
-
+class _MeetingsEntity(SchulmanagerEntity):
     """Bound to one student; its data comes from MeetingsData, not the coordinator."""
 
     def __init__(self, coordinator: Any, meetings: MeetingsData, student: dict, key: str) -> None:
@@ -460,8 +454,8 @@ class _MeetingsEntity(CoordinatorEntity):
         self.institution_id = student.get("_institution_id")
         self._meetings = meetings
         self._attr_translation_key = key
-        self._attr_unique_id = f"schulmanager_{key}_{self.student_id}"
-        self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, str(self.student_id))})
+        self._attr_unique_id = entity_unique_id(key, self.student_id)
+        self._attr_device_info = device_link(self.student_id)
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
@@ -484,7 +478,6 @@ class _MeetingsEntity(CoordinatorEntity):
 class MeetingsCalendar(_MeetingsEntity, CalendarEntity):
     """Booked meetings, parent-talk appointments and conferences of a student."""
 
-    _attr_has_entity_name = True
     _attr_icon = "mdi:account-tie-voice"
 
     def __init__(self, coordinator: Any, meetings: MeetingsData, student: dict) -> None:
@@ -512,7 +505,6 @@ class MeetingsCalendar(_MeetingsEntity, CalendarEntity):
 class NextMeetingSensor(_MeetingsEntity, SensorEntity):
     """Start of the next appointment; attributes say whether booking is open."""
 
-    _attr_has_entity_name = True
     _attr_icon = "mdi:account-tie-voice"
     _attr_device_class = SensorDeviceClass.TIMESTAMP
     _unrecorded_attributes = frozenset({"meetings", "sources"})
@@ -551,7 +543,6 @@ class NextMeetingSensor(_MeetingsEntity, SensorEntity):
 class NewLearningUnitsSensor(_MeetingsEntity, SensorEntity):
     """Number of new learning units; units are never opened, so none is marked as seen."""
 
-    _attr_has_entity_name = True
     _attr_icon = "mdi:book-education-outline"
     _unrecorded_attributes = frozenset({"courses"})
 
