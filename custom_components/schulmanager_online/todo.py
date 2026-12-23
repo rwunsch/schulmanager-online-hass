@@ -22,7 +22,7 @@ from .const import DOMAIN
 from .coordinator import SchulmanagerDataUpdateCoordinator
 from .entity_utils import SchoolBoundEntityMixin
 from .homework_store import homework_store, student_records
-from .response_utils import homework_date, homework_subject, homework_text, items_or_empty
+from aioschulmanager.parsing import homework_date, homework_subject, homework_text, items_or_empty
 from .student_utils import student_key
 
 SAVE_DELAY = 1

@@ -20,6 +20,11 @@ from unittest.mock import AsyncMock, Mock, patch
 
 import aiohttp
 
+# The client, its exceptions and bundleVersion discovery come from the library. Imported
+# before the HA stubs so one copy of its classes is shared by the integration and the tests.
+import aioschulmanager.bundle as bundle
+import aioschulmanager.client as api_module
+
 ROOT = Path(__file__).resolve().parents[1]
 COMPONENT = ROOT / "custom_components/schulmanager_online"
 FIXTURES = Path(__file__).parent / "fixtures/bundle"
@@ -64,7 +69,7 @@ def load_modules():
     )
     loaded = []
     with patch.dict(sys.modules, modules):
-        for name in ("const", "bundle", "api", "devices", "diagnostics", "__init__"):
+        for name in ("const", "devices", "diagnostics", "__init__"):
             spec = importlib.util.spec_from_file_location(f"{package}.{name}", COMPONENT / f"{name}.py")
             module = importlib.util.module_from_spec(spec)
             sys.modules[spec.name] = module
@@ -73,7 +78,7 @@ def load_modules():
     return loaded[1:]
 
 
-bundle, api_module, devices, diagnostics, integration = load_modules()
+devices, diagnostics, integration = load_modules()
 
 
 class DiagnosticsPrivacyTests(unittest.IsolatedAsyncioTestCase):

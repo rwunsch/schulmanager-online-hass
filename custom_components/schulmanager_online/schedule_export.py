@@ -20,8 +20,7 @@ import homeassistant.helpers.config_validation as cv
 from homeassistant.util import dt as dt_util
 
 from .const import DEFAULT_LOOKAHEAD_WEEKS, DOMAIN
-from .free_hours_utils import is_free_hour
-from .schedule_filter import OPT_EXCLUDED_SUBJECTS, filter_excluded  # noqa: F401  re-export
+from aioschulmanager.parsing import OPT_EXCLUDED_SUBJECTS, filter_excluded, is_free_hour  # noqa: F401  re-export
 
 SCHEMA_VERSION = 1
 SERVICE_GET_SCHEDULE = "get_schedule"

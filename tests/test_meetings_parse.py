@@ -5,24 +5,12 @@ live (with empty lists); the item fields are partly guessed, see
 documentation/Meetings.md.
 """
 from datetime import UTC, date, datetime, timedelta
-import importlib.util
-from pathlib import Path
-import sys
+import importlib
 import unittest
 from zoneinfo import ZoneInfo
 
-COMPONENT = Path(__file__).resolve().parents[1] / "custom_components/schulmanager_online"
-
-
-def load(name):
-    spec = importlib.util.spec_from_file_location(f"_sm_{name}", COMPONENT / f"{name}.py")
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module  # dataclasses look the module up
-    spec.loader.exec_module(module)
-    return module
-
-
-mp = load("meetings_parse")
+# The parsers moved to the library unchanged; these tests now run against it.
+mp = importlib.import_module("aioschulmanager.parsing.meetings")
 BERLIN = ZoneInfo("Europe/Berlin")
 NOW = datetime(2026, 12, 22, 12, 0, tzinfo=UTC)
 

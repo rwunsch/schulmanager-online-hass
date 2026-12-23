@@ -18,7 +18,7 @@ from custom_components.schulmanager_online.diagnostics import async_get_config_e
 from test_core import local, tick, with_active_modules
 from test_http import BASE, DOMAIN, Server, add, coordinator
 
-DETECT = "custom_components.schulmanager_online.api.detect_bundle_version"
+DETECT = "aioschulmanager.client.detect_bundle_version"
 
 
 def jwt(uid, exp):

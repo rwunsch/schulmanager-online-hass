@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import asyncio
 import enum
+import functools
 import importlib.util
+import inspect
 import sys
 import types
 import unittest
@@ -19,11 +21,27 @@ from pathlib import Path
 from typing import Optional
 from unittest.mock import Mock, patch
 
+from aioschulmanager import parsing
+
 sys.path.insert(0, str(Path(__file__).parent))
 import test_calendar as calendar_tests  # noqa: E402
-import test_grades as grades_tests  # noqa: E402
 
 TODAY = date(2031, 3, 5)           # a Wednesday, synthetic
+
+
+class SensorViews:
+    """The library's homework views as sensor.py calls them: with Home Assistant's local date."""
+
+    def __init__(self, today):
+        self.today = today
+
+    def __getattr__(self, name):
+        value = getattr(parsing, name, None)
+        if value is None:
+            value = getattr(parsing.homework, name)
+        if callable(value) and "today" in inspect.signature(value).parameters:
+            return functools.partial(value, today=self.today)
+        return value
 
 
 def hw(day, subject="Mathematik", text="Aufgabe 1", **extra):
@@ -56,14 +74,8 @@ ITEMS = [
 
 
 class SensorTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.hs = grades_tests.loaded().homework_sensors
-
     def setUp(self):
-        patcher = patch.object(self.hs, "_today", return_value=TODAY)
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        self.hs = SensorViews(TODAY)
         self.data = student(ITEMS)
 
     def subjects(self, attributes):
@@ -145,14 +157,8 @@ class SensorTests(unittest.TestCase):
 
 
 class OverviewTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.hs = grades_tests.loaded().homework_sensors
-
     def setUp(self):
-        patcher = patch.object(self.hs, "_today", return_value=TODAY)
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        self.hs = SensorViews(TODAY)
 
     def test_overview_groups_by_date_and_drops_old_items_from_the_attribute_only(self):
         data = student(ITEMS + [hw("2030-12-01", "Latein", "Sehr alt")])

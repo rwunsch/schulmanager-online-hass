@@ -15,11 +15,11 @@ from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 
-from . import exam_sensors, status_rules
+from . import status_rules
 from .const import DOMAIN
 from .coordinator import SchulmanagerDataUpdateCoordinator
 from .entity_utils import SchoolBoundEntityMixin
-from .response_utils import homework_date, items_or_empty
+from aioschulmanager.parsing import extract_exams, homework_date, items_or_empty
 from .sensitive import enabled_sources
 from .student_utils import student_key
 
@@ -207,7 +207,7 @@ class SchoolStatusSensor(SchoolBoundEntityMixin, CoordinatorEntity, SensorEntity
         exams: Optional[List[date]] = None
         if self._loaded("exams", "include_exams"):
             exams = [
-                day for exam in exam_sensors._extract_exams(data.get("exams"))
+                day for exam in extract_exams(data.get("exams"))
                 if (day := status_rules.parse_day(exam.get("date"))) is not None
             ]
         return status_rules.school_status(

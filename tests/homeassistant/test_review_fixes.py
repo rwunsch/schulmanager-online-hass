@@ -12,7 +12,7 @@ from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import MockConfigEntry, async_capture_events
 
 from custom_components.schulmanager_online import calendar as calendar_platform
-from custom_components.schulmanager_online import exam_sensors, homework_sensors
+from aioschulmanager import parsing
 from test_accounts import LOGIN, configure, reauth_flows
 from test_core import block_network, local, single_school_entry, tick, with_active_modules
 from test_features import entity_id, world  # noqa: F401  (fixture)
@@ -143,9 +143,11 @@ async def test_today_is_home_assistant_local_today(hass):
             "exams": {"data": [{"date": "2027-01-12", "subject": {"name": "Mathe"}}]},
             "homework": {"data": [{"date": "2027-01-12", "subject": "Mathe", "homework": "S. 1"}]},
         }
-        assert exam_sensors.get_exams_today_count(data) == "1"
-        assert exam_sensors.calculate_days_until("2027-01-12") == 0
-        assert homework_sensors.get_homework_due_today_count(data) == "1"
+        # The sensors pass Home Assistant's local date to the library views (sensor.py).
+        today = dt_util.now().date()
+        assert parsing.get_exams_today_count(data, today) == "1"
+        assert parsing.calculate_days_until("2027-01-12", today) == 0
+        assert parsing.get_homework_due_today_count(data, today) == "1"
 
 
 async def test_lesson_calendar_uses_home_assistant_time_zone(hass, server, freezer):

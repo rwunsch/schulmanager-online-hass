@@ -13,14 +13,14 @@ import aiohttp
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 
-from .api import (
+from aioschulmanager import (
     SchulmanagerAPI,
     SchulmanagerAPIError,
     SchulmanagerAuthError,
     SchulmanagerTwoFactorError,
     failure_reason,
 )
-from .institution_utils import build_institution_display_info
+from aioschulmanager.parsing import build_institution_display_info
 from .teacher import school_teachers
 
 _LOGGER = logging.getLogger(__name__)

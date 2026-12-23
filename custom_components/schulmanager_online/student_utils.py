@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Any, Dict
 
-from .api import SchulmanagerAPI
+from aioschulmanager import SchulmanagerAPI
 
 
 def student_key(student: Dict[str, Any]) -> Any:

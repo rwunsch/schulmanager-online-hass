@@ -21,7 +21,8 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from homeassistant.util import dt as dt_util
 
-from .api import failure_reason
+from aioschulmanager import failure_reason
+from aioschulmanager.parsing import process_lesson
 from .const import DEFAULT_LOOKAHEAD_WEEKS
 from .sensitive import REFUSAL_WINDOW, optional_call
 
@@ -128,7 +129,7 @@ class TeacherTimetables:
         for lesson in lessons:
             if not isinstance(lesson, dict):
                 continue
-            item = self.coordinator._process_lesson(lesson, class_hours)
+            item = process_lesson(lesson, class_hours)
             if item and item.get("date"):
                 processed.append(item)
         processed.sort(key=lambda x: (x.get("date") or "", x.get("start_time") or ""))

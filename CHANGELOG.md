@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.0.0-beta.5 (2026-12-23)
+
+### Changed
+
+- **The API client and the parsers now come from the library [`aioschulmanager`](https://pypi.org/project/aioschulmanager/) 0.2.0** (a requirement in `manifest.json`, installed by Home Assistant). The integration's own copies are removed: the client, `bundleVersion` discovery, grades, period times and free hours, lesson processing and change detection, the timetable, homework and exam sensor views, the school calendar parser, the meeting parsers and the school display name. Behaviour is unchanged; the integration passes Home Assistant's local date and time to the functions that depend on it. Step 2 of the [path to an official integration](documentation/Core_Integration_Plan.md).
+
 ## 2.0.0-beta.4 (2026-12-22)
 
 ### Added

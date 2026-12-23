@@ -9,7 +9,8 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import UpdateFailed
 
 from . import module_status
-from .api import SchulmanagerAPIError, failure_reason, valid_api_status
+from aioschulmanager import SchulmanagerAPIError, failure_reason
+from aioschulmanager.exceptions import valid_api_status
 from .const import (
     CONF_LOOKAHEAD_WEEKS,
     OPT_SCHEDULE_HIDE_CANCELLED_NO_HIGHLIGHT,

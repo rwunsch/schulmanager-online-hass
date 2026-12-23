@@ -12,28 +12,28 @@ from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
-from .api import (
+from aioschulmanager import (
     SchulmanagerAPIError,
     SchulmanagerAuthError,
     SchulmanagerTwoFactorError,
     failure_api_status,
     failure_reason,
     is_temporary_connection_error,
-    valid_api_status,
 )
+from aioschulmanager.exceptions import valid_api_status
+from aioschulmanager.parsing import (
+    add_free_hours_to_schedule,
+    detect_changes,
+    homework_subject,
+    homework_text,
+    items_or_empty,
+    process_schedule,
+    time_derived_fields,
+)
+
 from .const import DEFAULT_LOOKAHEAD_WEEKS, DOMAIN, UPDATE_INTERVAL
 from . import module_status
-from .response_utils import homework_subject, homework_text, items_or_empty
-from .free_hours_utils import (
-    add_free_hours_to_schedule,
-    class_hour_for_date,
-    find_class_hour,
-    find_period_times,
-    is_active_lesson,
-    is_free_hour,
-)
 from .student_utils import get_api_for_student, student_key
-from .schedule_filter import filter_excluded
 from .sensitive import SensitiveModules
 from .teacher import TeacherTimetables, account_teachers
 
@@ -56,11 +56,6 @@ _UNLISTED_MODULES = "schulmanager_online_unlisted_modules"
 # A school that failed at setup is probed with a full login; the gap doubles up to the maximum.
 PENDING_PROBE_FIRST_GAP = timedelta(minutes=15)
 PENDING_PROBE_MAX_GAP = timedelta(hours=6)
-# Fields of a student's data that depend on the current time, not only on the server's answer.
-TIME_DERIVED_FIELDS = (
-    "current_lesson", "next_lesson", "today_lessons", "today_changes",
-    "tomorrow_lessons", "next_school_day", "this_week", "next_week",
-)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -285,7 +280,7 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
                         raise schedule_error
 
                     # Process regular schedule data
-                    processed_schedule = self._process_schedule_data(schedule_data, class_hours)
+                    processed_schedule = process_schedule(schedule_data, class_hours, self.options)
 
                     # Add free hours using centralized utility
                     processed_schedule = add_free_hours_to_schedule(
@@ -828,14 +823,8 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
             "info": student,
             "schedule": processed_schedule,
             # NOTE: schedule_config removed - timing now comes from API class_hours
-            "current_lesson": self._get_current_lesson(processed_schedule),
-            "next_lesson": self._get_next_lesson(processed_schedule),
-            "today_lessons": self._get_today_lessons(processed_schedule),
-            "today_changes": self._get_today_changes(processed_schedule),
-            "tomorrow_lessons": self._get_tomorrow_lessons(processed_schedule),
-            "next_school_day": self._get_next_school_day_lessons(processed_schedule),
-            "this_week": self._get_this_week_lessons(processed_schedule),
-            "next_week": self._get_next_week_lessons(processed_schedule),
+            # current/next lesson, today, tomorrow ... from HA's local wall-clock time
+            **time_derived_fields(processed_schedule, _now_local()),
             "changes_detected": self._detect_changes(student_id, processed_schedule),
             "homework": {"homeworks": []},
             "grades": {"grades": []},
@@ -849,14 +838,7 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
         schedule = student_data.get("schedule")
         if not isinstance(schedule, list):
             return
-        student_data["current_lesson"] = self._get_current_lesson(schedule)
-        student_data["next_lesson"] = self._get_next_lesson(schedule)
-        student_data["today_lessons"] = self._get_today_lessons(schedule)
-        student_data["today_changes"] = self._get_today_changes(schedule)
-        student_data["tomorrow_lessons"] = self._get_tomorrow_lessons(schedule)
-        student_data["next_school_day"] = self._get_next_school_day_lessons(schedule)
-        student_data["this_week"] = self._get_this_week_lessons(schedule)
-        student_data["next_week"] = self._get_next_week_lessons(schedule)
+        student_data.update(time_derived_fields(schedule, _now_local()))
 
     def async_refresh_time_dependent(self) -> None:
         """Bring current/next lesson, today/tomorrow etc. up to the current time.
@@ -938,271 +920,6 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
                 student_data["_last_error"] = last_error
         return data
 
-    def _process_schedule_data(
-        self, schedule_data: Dict[str, Any], class_hours: Optional[List[Dict[str, Any]]] = None
-    ) -> List[Dict[str, Any]]:
-        """Process and normalize schedule data.
-
-        class_hours is the grid of the school this schedule belongs to; lessons
-        without times get theirs from it.
-        """
-        if not isinstance(schedule_data, dict):
-            return []
-
-        lessons = schedule_data.get("lessons", [])
-        if not isinstance(lessons, list):
-            return []
-
-        processed_lessons = []
-        
-        for lesson in lessons:
-            if not isinstance(lesson, dict):
-                continue
-            processed_lesson = self._process_lesson(lesson, class_hours)
-            if processed_lesson:
-                processed_lessons.append(processed_lesson)
-
-        # Subjects the student does not take (option), for every schedule output
-        processed_lessons = filter_excluded(processed_lessons, self.options)
-        
-        # Sort by date and time
-        processed_lessons.sort(key=lambda x: (x.get("date") or "", x.get("start_time") or ""))
-        
-        # Post-process to assign correct hour numbers by date
-        processed_lessons = self._assign_correct_hour_numbers(processed_lessons, class_hours)
-        
-        return processed_lessons
-
-    def _process_lesson(
-        self, lesson: Dict[str, Any], class_hours: Optional[List[Dict[str, Any]]] = None
-    ) -> Optional[Dict[str, Any]]:
-        """Process a single lesson."""
-        try:
-            if not isinstance(lesson, dict):
-                return None
-
-            # Extract actual lesson data (API structure: lesson.actualLesson contains the details)
-            actual_lesson = lesson.get("actualLesson", {}) or {}
-            event_data = lesson.get("event", {}) or {}
-            class_hour = lesson.get("classHour", {}) or {}
-            lesson_type = lesson.get("type", "regularLesson")
-            if not isinstance(actual_lesson, dict):
-                actual_lesson = {}
-            if not isinstance(event_data, dict):
-                event_data = {}
-            if not isinstance(class_hour, dict):
-                class_hour = {}
-            
-            # Extract basic information
-            class_hour_num = class_hour.get("number")
-            if class_hour_num:
-                try:
-                    class_hour_num = int(class_hour_num)
-                except (ValueError, TypeError):
-                    class_hour_num = None
-
-            
-            # Safely extract subject and room (handle None values)
-            subject_data = actual_lesson.get("subject", {}) or {}
-            room_data = actual_lesson.get("room", {}) or {}
-            event_title = event_data.get("text", "") if lesson.get("type") == "event" else ""
-            event_rooms = event_data.get("rooms", [])
-            event_room = ""
-            if isinstance(event_rooms, list) and event_rooms and isinstance(event_rooms[0], dict):
-                event_room = event_rooms[0].get("name", "")
-            lesson_teachers = (
-                event_data.get("teachers", []) if lesson.get("type") == "event"
-                else actual_lesson.get("teachers", [])
-            )
-            original_lesson = self._get_original_lesson_data(lesson, actual_lesson)
-            original_subject_data = (
-                original_lesson.get("subject") or lesson.get("originalSubject") or {}
-            )
-            original_room_data = (
-                original_lesson.get("room") or lesson.get("originalRoom") or {}
-            )
-            original_subject = self._get_named_value(original_subject_data)
-            original_room = self._get_named_value(original_room_data)
-            is_cancelled = lesson_type == "cancelledLesson"
-            # A lesson names its period with the normal times. The school's grid may
-            # have other times for this weekday.
-            grid_hour = find_class_hour(class_hours, class_hour_num) if class_hour_num else None
-            weekday_times = class_hour_for_date(grid_hour, lesson.get("date")) if grid_hour else {}
-            if grid_hour:
-                class_hour = {**class_hour, **{
-                    field: weekday_times[field] for field in ("from", "until")
-                    if weekday_times.get(field) != grid_hour.get(field)
-                    and class_hour.get(field) in (None, "", grid_hour.get(field))
-                }}
-            display_subject = event_title or subject_data.get("name", "")
-            
-            processed = {
-                "id": actual_lesson.get("lessonId", lesson.get("id")),
-                "date": lesson.get("date"),
-                "class_hour_number": class_hour_num,
-                "start_time": class_hour.get("from"),
-                "end_time": class_hour.get("until"),
-                "subject": display_subject,
-                "subject_name": display_subject,
-                "subject_abbreviation": subject_data.get("abbreviation", ""),
-                "room": event_room or room_data.get("name", ""),
-                "teachers": lesson_teachers or [],
-                "is_substitution": (
-                    not is_cancelled
-                    and (lesson_type == "substitution" or lesson.get("isSubstitution", False))
-                ),
-                "type": lesson_type,
-                "comment": lesson.get("comment", ""),
-                # Course of the lesson (get_schedule; parallel courses of one subject)
-                "course_id": actual_lesson.get("courseId") or original_lesson.get("courseId"),
-            }
-
-            if original_subject:
-                processed["original_subject"] = original_subject
-                processed["original_subject_abbreviation"] = self._get_abbreviation_value(
-                    original_subject_data
-                )
-
-            if original_room:
-                processed["original_room"] = original_room
-
-            original_teachers = original_lesson.get("teachers") or lesson.get("originalTeachers")
-            if not original_teachers and lesson.get("originalTeacher"):
-                original_teachers = [lesson["originalTeacher"]]
-            if original_teachers:
-                processed["original_teachers"] = original_teachers
-
-            original_comment = original_lesson.get("comment") or lesson.get("originalComment")
-            if original_comment:
-                processed["original_comment"] = original_comment
-            
-            # If class_hour_number or times are missing, calculate them
-            processed = self._enhance_lesson_with_calculated_times(processed, class_hours)
-            
-            # Handle teacher information
-            teachers = processed["teachers"]
-            if teachers and isinstance(teachers, list):
-                # Extract teacher names and abbreviations
-                teacher_info = self._format_teacher_info(teachers)
-                processed["teachers"] = teacher_info
-                
-                # Add primary teacher info for easy access
-                self._set_primary_teacher_fields(processed)
-            
-            # Handle original teacher for substitutions
-            if processed["is_substitution"] and lesson.get("originalTeacher"):
-                processed["original_teacher"] = lesson["originalTeacher"]
-            
-            return processed
-            
-        except Exception as e:
-            _LOGGER.warning("Failed to process lesson (%s)", type(e).__name__)
-            return None
-
-    def _format_teacher_info(self, teachers: Any) -> List[Dict[str, Any]]:
-        """Normalize teacher lists to the integration's attribute shape."""
-        teacher_info = []
-        if not isinstance(teachers, list):
-            return teacher_info
-
-        for teacher in teachers:
-            if isinstance(teacher, dict):
-                firstname = teacher.get("firstname", "")
-                lastname = teacher.get("lastname", "")
-                full_name = teacher.get("name") or f"{firstname} {lastname}".strip()
-                abbrev = teacher.get("abbreviation", "")
-                teacher_info.append({
-                    "name": full_name,
-                    "firstname": firstname,
-                    "lastname": lastname,
-                    "abbreviation": abbrev
-                })
-
-        return teacher_info
-
-    def _set_primary_teacher_fields(self, lesson: Dict[str, Any]) -> None:
-        """Set convenience fields from the first teacher."""
-        teachers = lesson.get("teachers", [])
-        if not teachers:
-            return
-
-        primary_teacher = teachers[0]
-        lesson["teacher"] = primary_teacher.get("abbreviation", "")
-        lesson["teacher_firstname"] = primary_teacher.get("firstname", "")
-        lesson["teacher_lastname"] = primary_teacher.get("lastname", "")
-        lesson["teacher_abbreviation"] = primary_teacher.get("abbreviation", "")
-
-    def _get_named_value(self, value: Any) -> str:
-        """Return the display name from API objects or plain strings."""
-        if isinstance(value, dict):
-            return value.get("name", "")
-        if isinstance(value, str):
-            return value
-        return ""
-
-    def _get_abbreviation_value(self, value: Any) -> str:
-        """Return the abbreviation from API objects."""
-        if isinstance(value, dict):
-            return value.get("abbreviation", "")
-        return ""
-
-    def _get_original_lesson_data(
-        self, lesson: Dict[str, Any], actual_lesson: Dict[str, Any]
-    ) -> Dict[str, Any]:
-        """Extract original lesson details from known Schulmanager API shapes."""
-        original_lessons = lesson.get("originalLessons")
-        if isinstance(original_lessons, list) and original_lessons:
-            first_lesson = original_lessons[0]
-            if isinstance(first_lesson, dict):
-                return first_lesson
-
-        for key in ("originalLesson", "lesson"):
-            candidate = lesson.get(key)
-            if isinstance(candidate, dict) and candidate is not actual_lesson:
-                return candidate
-
-        return lesson
-
-    def _get_next_lesson(self, lessons: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
-        """Get the next upcoming lesson."""
-        now = _now_local()
-        
-        for lesson in lessons:
-            if not is_active_lesson(lesson):
-                continue
-            lesson_datetime = self._parse_lesson_datetime(lesson)
-            if lesson_datetime and lesson_datetime > now:
-                return lesson
-        
-        return None
-
-    def _get_today_lessons(self, lessons: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-        """Get today's lessons."""
-        today = _now_local().date().isoformat()
-        
-        return [lesson for lesson in lessons if lesson.get("date") == today]
-
-    def _get_tomorrow_lessons(self, lessons: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-        """Get tomorrow's lessons (literal next calendar day)."""
-        tomorrow = (_now_local().date() + timedelta(days=1)).isoformat()
-        return [lesson for lesson in lessons if lesson.get("date") == tomorrow]
-
-    def _parse_lesson_datetime(self, lesson: Dict[str, Any]) -> Optional[datetime]:
-        """Parse lesson date and time into datetime object."""
-        try:
-            date_str = lesson["date"]
-            time_str = lesson["start_time"]
-            
-            if not date_str or not time_str:
-                return None
-                
-            datetime_str = f"{date_str} {time_str}"
-            return datetime.strptime(datetime_str, "%Y-%m-%d %H:%M:%S")
-            
-        except (ValueError, KeyError) as e:
-            _LOGGER.debug("Failed to parse lesson datetime (%s)", type(e).__name__)
-            return None
-
     def set_students(self, students: List[Dict[str, Any]]) -> None:
         """Fix the students that setup resolved; withheld students are not re-added."""
         self.students = list(students)
@@ -1234,24 +951,6 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
         """Get all students."""
         return self.students
 
-    def _enhance_lesson_with_calculated_times(
-        self, lesson: Dict[str, Any], class_hours: Optional[List[Dict[str, Any]]] = None
-    ) -> Dict[str, Any]:
-        """Fill in missing start/end times from the school's class hours.
-
-        Times the API gave explicitly are kept; only missing values are added.
-        Lessons without an hour number (AGs, special events) keep what the API gave.
-        """
-        hour_number = lesson.get("class_hour_number")
-        if hour_number and (not lesson.get("start_time") or not lesson.get("end_time")):
-            start_time, end_time = self._calculate_times_for_hour(
-                hour_number, class_hours, lesson.get("date")
-            )
-            lesson["start_time"] = lesson.get("start_time") or start_time
-            lesson["end_time"] = lesson.get("end_time") or end_time
-
-        return lesson
-    
     def _get_lessons_for_date(self, date: str) -> List[Dict[str, Any]]:
         """Get all lessons for a specific date from current data."""
         if not self.data or "students" not in self.data:
@@ -1265,323 +964,11 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
             
         return all_lessons
         
-    def _calculate_times_for_hour(
-        self, hour_number, class_hours: Optional[List[Dict[str, Any]]] = None,
-        lesson_date: Any = None,
-    ) -> tuple[str, str]:
-        """Start and end time of an hour from the given school's class hours.
-
-        class_hours must be the grid of the school the lesson belongs to. It is
-        never taken from self.data, which still holds the previous refresh (empty
-        at startup) and, with several schools, the grid of whichever school came
-        last. Without a matching value the built-in table applies.
-        """
-        try:
-            # Convert hour_number to int if it's a string
-            if isinstance(hour_number, str):
-                hour_number = int(hour_number)
-            elif hour_number is None:
-                hour_number = 1
-        except (ValueError, TypeError):
-            hour_number = 1
-
-        return find_period_times(class_hours, hour_number, lesson_date)
-
-    def _assign_correct_hour_numbers(
-        self, lessons: List[Dict[str, Any]], class_hours: Optional[List[Dict[str, Any]]] = None
-    ) -> List[Dict[str, Any]]:
-        """Ensure lessons have times based on their API-provided period numbers."""
-        # The API already provides correct class_hour_number in classHour.number
-        # We should NOT reassign these numbers as they indicate the actual periods
-        # We just need to ensure missing times are set from the school's class hours
-
-        for lesson in lessons:
-            self._enhance_lesson_with_calculated_times(lesson, class_hours)
-
-        return lessons
-
-    def _get_current_lesson(self, lessons: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
-        """Get the currently active lesson."""
-        now = _now_local()
-        
-        for lesson in lessons:
-            if not is_active_lesson(lesson):
-                continue
-            lesson_start = self._parse_lesson_datetime(lesson)
-            lesson_end = self._parse_lesson_end_datetime(lesson)
-            
-            if lesson_start and lesson_end and lesson_start <= now <= lesson_end:
-                return lesson
-        
-        return None
-
-    def _get_today_changes(self, lessons: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-        """Get today's lessons that have changes (substitutions, cancellations)."""
-        today = _now_local().date().isoformat()
-        changes = []
-        
-        for lesson in lessons:
-            if (lesson.get("date") == today and
-                (lesson.get("is_substitution") or 
-                 lesson.get("type") in ["changedLesson", "cancelledLesson"])):
-                changes.append(lesson)
-        
-        return changes
-
-    def _get_this_week_lessons(self, lessons: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-        """Get all lessons for this week (Monday to Friday)."""
-        now = _now_local()
-        # Get Monday of this week
-        monday = now - timedelta(days=now.weekday())
-        friday = monday + timedelta(days=4)
-        
-        monday_str = monday.date().isoformat()
-        friday_str = friday.date().isoformat()
-        
-        week_lessons = []
-        for lesson in lessons:
-            lesson_date = lesson.get("date", "")
-            if monday_str <= lesson_date <= friday_str:
-                week_lessons.append(lesson)
-        
-        return week_lessons
-
-    def _get_next_week_lessons(self, lessons: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-        """Get all lessons for next week (Monday to Friday)."""
-        now = _now_local()
-        # Get Monday of next week
-        next_monday = now + timedelta(days=(7 - now.weekday()))
-        next_friday = next_monday + timedelta(days=4)
-        
-        monday_str = next_monday.date().isoformat()
-        friday_str = next_friday.date().isoformat()
-        
-        week_lessons = []
-        for lesson in lessons:
-            lesson_date = lesson.get("date", "")
-            if monday_str <= lesson_date <= friday_str:
-                week_lessons.append(lesson)
-        
-        return week_lessons
-
-    def _get_next_school_day_lessons(self, lessons: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-        """Find the next day with an active lesson or event within seven days."""
-        today = _now_local().date()
-        for days_ahead in range(1, 8):
-            date_str = (today + timedelta(days=days_ahead)).isoformat()
-            day_lessons = [lesson for lesson in lessons if lesson.get("date") == date_str]
-            if any(is_active_lesson(lesson) for lesson in day_lessons):
-                return day_lessons
-        return []
-
-    def _detect_changes(self, student_id: int, current_schedule: List[Dict[str, Any]]) -> Dict[str, Any]:
-        """Detect changes between previous and current schedule."""
-        if student_id not in self.previous_data or "schedule" not in self.previous_data[student_id]:
-            changes = self._detect_original_lesson_changes(current_schedule)
-            return {
-                "has_changes": len(changes) > 0,
-                "changes": changes,
-                "change_count": len(changes)
-            }
-        
-        previous_schedule = self.previous_data[student_id]["schedule"]
-        changes = []
-        
-        # Create lookup dictionaries for easier comparison
-        previous_lookup = {}
-        for lesson in previous_schedule:
-            if is_free_hour(lesson):
-                continue
-            key = f"{lesson.get('date', '')}_{lesson.get('class_hour_number', '')}"
-            previous_lookup[key] = lesson
-        
-        current_lookup = {}
-        for lesson in current_schedule:
-            if is_free_hour(lesson):
-                continue
-            key = f"{lesson.get('date', '')}_{lesson.get('class_hour_number', '')}"
-            current_lookup[key] = lesson
-        
-        # Check for changes in existing lessons
-        for key, current_lesson in current_lookup.items():
-            # Cancellations and school events are explicit schedule entries, not
-            # field edits to the original lesson. Their original values remain
-            # available on the schedule item and are rendered as such.
-            if current_lesson.get("type") in ("cancelledLesson", "event"):
-                continue
-
-            original_change = self._build_original_lesson_change(current_lesson)
-            if original_change:
-                changes.append(original_change)
-                continue
-
-            if key in previous_lookup:
-                previous_lesson = previous_lookup[key]
-                change = self._compare_lessons(previous_lesson, current_lesson)
-                if change:
-                    changes.append(change)
-            else:
-                # New lesson added
-                changes.append({
-                    "type": "added",
-                    "date": current_lesson.get("date", ""),
-                    "class_hour": current_lesson.get("class_hour_number", ""),
-                    "current": current_lesson,
-                    "previous": None,
-                    "description": f"New lesson added: {current_lesson.get('subject', 'Unknown')}"
-                })
-        
-        # Check for removed lessons
-        for key, previous_lesson in previous_lookup.items():
-            if key not in current_lookup:
-                changes.append({
-                    "type": "removed",
-                    "date": previous_lesson.get("date", ""),
-                    "class_hour": previous_lesson.get("class_hour_number", ""),
-                    "current": None,
-                    "previous": previous_lesson,
-                    "description": f"Lesson removed: {previous_lesson.get('subject', 'Unknown')}"
-                })
-        
-        return {
-            "has_changes": len(changes) > 0,
-            "changes": changes,
-            "change_count": len(changes)
-        }
-
-    def _detect_original_lesson_changes(
-        self, current_schedule: List[Dict[str, Any]]
-    ) -> List[Dict[str, Any]]:
-        """Detect API-provided changes when no previous poll is available."""
-        changes = []
-
-        for current_lesson in current_schedule:
-            change = self._build_original_lesson_change(current_lesson)
-            if change:
-                changes.append(change)
-
-        return changes
-
-    def _build_original_lesson_change(
-        self, current: Dict[str, Any]
-    ) -> Optional[Dict[str, Any]]:
-        """Build a synthetic previous lesson from API original_* values."""
-        if current.get("type") in ("cancelledLesson", "event"):
-            return None
-
-        if not self._has_original_lesson_values(current):
-            return None
-
-        previous = dict(current)
-
-        if "original_subject" in current:
-            previous["subject"] = current["original_subject"]
-            previous["subject_name"] = current["original_subject"]
-            previous["subject_abbreviation"] = current.get("original_subject_abbreviation", "")
-
-        if "original_room" in current:
-            previous["room"] = current["original_room"]
-
-        if "original_teachers" in current:
-            previous["teachers"] = self._format_teacher_info(current["original_teachers"])
-            self._set_primary_teacher_fields(previous)
-
-        if "original_comment" in current:
-            previous["comment"] = current["original_comment"]
-
-        change = self._compare_lessons(previous, current)
-        if change:
-            change["previous"] = previous
-            change["description"] = (
-                f"Changes in {current.get('subject', 'Unknown')}: "
-                f"{', '.join([c['display_name'] for c in change['field_changes']])}"
-            )
-
-        return change
-
-    def _has_original_lesson_values(self, lesson: Dict[str, Any]) -> bool:
-        """Return true when the API exposed any before-value for the lesson."""
-        return any(
-            lesson.get(key) is not None
-            for key in (
-                "original_subject",
-                "original_room",
-                "original_teachers",
-                "original_comment",
-            )
-        )
-
-    def _compare_lessons(self, previous: Dict[str, Any], current: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-        """Compare two lessons and return change information if different."""
-        changes_found = []
-        
-        # Check key fields for changes
-        fields_to_check = [
-            ("subject", "Subject"),
-            ("room", "Room"),
-            ("start_time", "Start time"),
-            ("end_time", "End time"),
-            ("teachers", "Teachers"),
-            ("is_substitution", "Substitution status"),
-            ("type", "Lesson type"),
-            ("comment", "Comment")
-        ]
-        
-        for field, display_name in fields_to_check:
-            prev_value = previous.get(field)
-            curr_value = current.get(field)
-            
-            # Special handling for teachers (list comparison)
-            if field == "teachers":
-                prev_teachers = [t.get("abbreviation", "") for t in (prev_value or [])]
-                curr_teachers = [t.get("abbreviation", "") for t in (curr_value or [])]
-                if prev_teachers != curr_teachers:
-                    changes_found.append({
-                        "field": field,
-                        "display_name": display_name,
-                        "previous": ", ".join(prev_teachers),
-                        "current": ", ".join(curr_teachers)
-                    })
-            else:
-                if prev_value != curr_value:
-                    changes_found.append({
-                        "field": field,
-                        "display_name": display_name,
-                        "previous": prev_value,
-                        "current": curr_value
-                    })
-        
-        if changes_found:
-            return {
-                "type": "modified",
-                "date": current.get("date", ""),
-                "class_hour": current.get("class_hour_number", ""),
-                "current": current,
-                "previous": previous,
-                "field_changes": changes_found,
-                "description": (
-                    f"Changes in {current.get('subject', 'Unknown')}: "
-                    f"{', '.join([c['display_name'] for c in changes_found])}"
-                )
-            }
-        
-        return None
-
-    def _parse_lesson_end_datetime(self, lesson: Dict[str, Any]) -> Optional[datetime]:
-        """Parse lesson end date and time into datetime object."""
-        try:
-            date_str = lesson["date"]
-            time_str = lesson["end_time"]
-            
-            if not date_str or not time_str:
-                return None
-                
-            datetime_str = f"{date_str} {time_str}"
-            return datetime.strptime(datetime_str, "%Y-%m-%d %H:%M:%S")
-            
-        except (ValueError, KeyError) as e:
-            _LOGGER.debug("Failed to parse lesson end datetime (%s)", type(e).__name__)
-            return None
+    def _detect_changes(self, student_id: Any, current_schedule: List[Dict[str, Any]]) -> Dict[str, Any]:
+        """Changes against the previous poll; without one, the before-values the API names."""
+        previous = self.previous_data.get(student_id)
+        previous_schedule = previous["schedule"] if previous and "schedule" in previous else None
+        return detect_changes(previous_schedule, current_schedule)
 
     @staticmethod
     def _grade_items(student_data: Dict[str, Any]) -> List[Any]:

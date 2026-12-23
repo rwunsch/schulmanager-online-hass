@@ -14,7 +14,7 @@ from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN
 from .entity_utils import SchoolBoundEntityMixin
-from .free_hours_utils import is_active_lesson, is_free_hour
+from aioschulmanager.parsing import is_active_lesson, is_free_hour
 from .school_calendar import get_school_calendar, holidays_today, next_holiday, school_has_calendar
 from .student_utils import student_key
 

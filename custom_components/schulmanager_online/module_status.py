@@ -45,25 +45,6 @@ STAGE_UNKNOWN = "unknown"
 MODULE_NAMES = {"homework": "classbook", "grades": "grades"}
 
 
-def parse_active_modules(data: Any) -> Optional[FrozenSet[str]]:
-    """Names of the school's active modules, or None when the answer is unusable.
-
-    An empty list is a usable answer (no module active). Entries are objects with
-    a ``name``; plain strings are accepted as well. Anything else means unknown.
-    """
-    if not isinstance(data, list):
-        return None
-    names = set()
-    for item in data:
-        if isinstance(item, dict) and isinstance(item.get("name"), str):
-            names.add(item["name"])
-        elif isinstance(item, str):
-            names.add(item)
-        else:
-            return None
-    return frozenset(names)
-
-
 def setting_value(settings: Any, module: str, key: str) -> Any:
     """Look a setting up like the web client: own module first, then the global map.
 

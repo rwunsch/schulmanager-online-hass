@@ -41,7 +41,7 @@ def school_status(
 
     ``None`` for an input means the source is switched off or has no data; it adds no
     reason. Overdue homework is not part of the rule: Schulmanager has no due date, so
-    the integration never knows it (see ``homework_sensors``).
+    the integration never knows it (see ``aioschulmanager.parsing.homework``).
     """
     reasons: List[str] = []
     exam_days = {(day - today).days for day in exam_dates or ()}

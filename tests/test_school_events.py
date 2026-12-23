@@ -4,25 +4,13 @@ Synthetic answers in the documented shape of `calendar/get-events-for-user`; the
 shape itself is not verified against the live server.
 """
 from datetime import date, datetime
-import importlib.util
-from pathlib import Path
-import sys
+import importlib
 import unittest
 from zoneinfo import ZoneInfo
 
-COMPONENT = Path(__file__).resolve().parents[1] / "custom_components/schulmanager_online"
-
-
-def load(name):
-    spec = importlib.util.spec_from_file_location(f"_sm_{name}", COMPONENT / f"{name}.py")
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module  # dataclasses look the module up
-    spec.loader.exec_module(module)
-    return module
-
-
-events_module = load("school_events")
-filter_module = load("schedule_filter")
+# The parser and the filter moved to the library unchanged; these tests now run against it.
+events_module = importlib.import_module("aioschulmanager.parsing.school_events")
+filter_module = importlib.import_module("aioschulmanager.parsing.lessons")
 BERLIN = ZoneInfo("Europe/Berlin")
 WINDOW = (date(2026, 9, 1), date(2027, 3, 1))
 

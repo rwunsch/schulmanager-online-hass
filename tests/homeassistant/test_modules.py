@@ -5,7 +5,7 @@ import pytest
 from homeassistant.util import dt as dt_util
 from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant_custom_component.common import MockConfigEntry
-from custom_components.schulmanager_online.api import SchulmanagerAPI
+from aioschulmanager import SchulmanagerAPI
 
 @pytest.fixture(autouse=True)
 def _en(enable_custom_integrations): yield
