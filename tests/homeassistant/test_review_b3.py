@@ -220,7 +220,7 @@ async def test_unlisted_meeting_modules_that_deliver_get_their_entities(hass, se
     assert reloads == [entry.entry_id]  # one reload for all modules of both schools
     assert entity_id(hass, "sensor", "schulmanager_next_parent_teacher_meeting_101") is not None
     assert entity_id(hass, "calendar", "schulmanager_parent_teacher_meetings_202") is not None
-    await hass.data[DOMAIN][entry.entry_id]["meetings"].async_refresh(force=True)
+    await entry.runtime_data.meetings.async_refresh(force=True)
     await hass.async_block_till_done()
     assert len(reloads) == 1
 
@@ -315,7 +315,7 @@ async def test_file_checks_run_outside_the_event_loop(hass, tmp_path, monkeypatc
 
         monkeypatch.setattr(pathlib.Path, name, spy)
     await integration._register_custom_cards(hass)
-    await integration._async_register_services(hass)
+    integration._async_register_services(hass)
     await hass.services.async_call(DOMAIN, "clear_debug", {}, blocking=True)
     observed = list(seen)
     assert {name for name, _ in observed} == {"exists", "glob", "unlink"}

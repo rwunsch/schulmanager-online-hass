@@ -13,7 +13,11 @@ from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers.device_registry import (
     async_get as async_get_device_registry,
 )
-from homeassistant.helpers import entity_registry as er, issue_registry as ir
+from homeassistant.helpers import (
+    config_validation as cv,
+    entity_registry as er,
+    issue_registry as ir,
+)
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .accounts import (
@@ -34,17 +38,23 @@ from .coordinator import SchulmanagerDataUpdateCoordinator
 from .devices import async_register_devices
 from .homework_store import homework_store
 from .manual_refresh import async_manual_refresh
+from .models import SchulmanagerConfigEntry, SchulmanagerRuntimeData, async_loaded_entries
 from .student_utils import student_key
 from .teacher import school_teachers
 
 if TYPE_CHECKING:
+    from homeassistant.core import ServiceCall
     from homeassistant.helpers.device_registry import DeviceEntry
+    from homeassistant.helpers.typing import ConfigType
 
 _LOGGER = logging.getLogger(__name__)
 
 PLATFORMS: list[Platform] = [
     Platform.SENSOR, Platform.CALENDAR, Platform.TODO, Platform.BINARY_SENSOR, Platform.BUTTON,
 ]
+
+# Set up from the UI only; configuration.yaml has no options for this integration.
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 # "<student>", or "<school>-<student>" when two schools use the same student ID.
 _STUDENT_KEY = re.compile(r"[0-9]+(-[0-9]+)?")
@@ -84,10 +94,19 @@ _LEGACY_ENTITY_KEYS = {
 
 # Setup retries come about every 80 s; a device refused this often is not a hiccup.
 DEVICE_REFUSALS_BEFORE_REAUTH = 3
+# hass.data key: {(entry ID, school ID): refused device logins in a row}. Not runtime_data:
+# it must outlive the failed setups it counts, and a failed setup has no runtime data.
+_DEVICE_REFUSALS = f"{DOMAIN}_device_refusals"
+
+
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    """Register the actions once; they stay while no entry is loaded and then say so."""
+    _async_register_services(hass)
+    return True
 
 
 def _device_refusals(hass: HomeAssistant) -> dict:
-    return hass.data.setdefault(DOMAIN, {}).setdefault("_device_refusals", {})
+    return hass.data.setdefault(_DEVICE_REFUSALS, {})
 
 
 def _count_device_refusal(hass: HomeAssistant, entry: ConfigEntry, school_id: Any) -> bool:
@@ -101,7 +120,7 @@ def _count_device_refusal(hass: HomeAssistant, entry: ConfigEntry, school_id: An
     return True
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+async def async_setup_entry(hass: HomeAssistant, entry: SchulmanagerConfigEntry) -> bool:
     """Set up Schulmanager Online from a config entry."""
     email = entry.data[CONF_EMAIL]
     password = entry.data[CONF_PASSWORD]
@@ -151,7 +170,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             # Login result and roster are separate outcomes: an accepted login
             # proves the credentials even if the roster is empty.
             accepted_logins += 1
-            hass.data.get(DOMAIN, {}).get("_device_refusals", {}).pop((entry.entry_id, stored_id), None)
+            if refusals := hass.data.get(_DEVICE_REFUSALS):
+                refusals.pop((entry.entry_id, stored_id), None)
             if not school.get("id"):
                 school["id"] = api.institution_id or 0
             students = await async_load_school(api, school)
@@ -229,17 +249,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             hass, entry, session, by_id[school_id]
         )
 
-    # Store coordinator, API instances, and students in hass data
-    hass.data.setdefault(DOMAIN, {})
-    hass.data[DOMAIN][entry.entry_id] = {
-        "coordinator": coordinator,
-        "api_instances": api_instances,
-        "students": all_students,
-        "schools": entry.data.get("schools", []),
-        # Compared by the update listener: only changed options or credentials reload.
-        "options": dict(entry.options),
-        "credentials": (email, password),
-    }
+    entry.runtime_data = SchulmanagerRuntimeData(
+        coordinator=coordinator,
+        api_instances=api_instances,
+        students=all_students,
+        schools=entry.data.get("schools", []),
+        options=dict(entry.options),
+        credentials=(email, password),
+    )
 
     # Fetch initial data
     await coordinator.async_config_entry_first_refresh()
@@ -255,9 +272,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     # Set up options update listener
     entry.async_on_unload(entry.add_update_listener(async_update_options))
-
-    # Register services once per run
-    await _async_register_services(hass)
 
     return True
 
@@ -504,35 +518,36 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
             )
 
 
-async def async_update_options(hass: HomeAssistant, entry: ConfigEntry) -> None:
+async def async_update_options(hass: HomeAssistant, entry: SchulmanagerConfigEntry) -> None:
     """Reload once after changed options or credentials.
 
     The reauth flow only updates the stored password; this listener reloads the
     entry, as Home Assistant expects for entries with an update listener. Other
     data updates (for example the recorded school owners) do not reload.
     """
-    runtime = hass.data.get(DOMAIN, {}).get(entry.entry_id)
+    # Absent before the first successful setup and after an unload.
+    runtime: SchulmanagerRuntimeData | None = getattr(entry, "runtime_data", None)
     if (
         runtime is not None
-        and runtime.get("options") == dict(entry.options)
-        and runtime.get("credentials") == (entry.data.get(CONF_EMAIL), entry.data.get(CONF_PASSWORD))
+        and runtime.options == dict(entry.options)
+        and runtime.credentials == (entry.data.get(CONF_EMAIL), entry.data.get(CONF_PASSWORD))
     ):
         return
     await hass.config_entries.async_reload(entry.entry_id)
 
 
 async def async_remove_config_entry_device(
-    hass: HomeAssistant, entry: ConfigEntry, device: DeviceEntry
+    hass: HomeAssistant, entry: SchulmanagerConfigEntry, device: DeviceEntry
 ) -> bool:
     """Allow removing the device of a student who is no longer listed.
 
     The account device and devices of current students stay, and nothing is
     removed while a school of the account is unreachable.
     """
-    runtime = hass.data.get(DOMAIN, {}).get(entry.entry_id)
+    runtime: SchulmanagerRuntimeData | None = getattr(entry, "runtime_data", None)
     if runtime is None:
         return False
-    coordinator = runtime["coordinator"]
+    coordinator = runtime.coordinator
     if coordinator.pending_school_ids:
         return False  # a school is unreachable: its students are not known now
     current = {str(key) for key in ((coordinator.data or {}).get("students") or {})}
@@ -545,17 +560,12 @@ async def async_remove_config_entry_device(
     return True
 
 
-async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    """Unload a config entry."""
-    if unload_ok := await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
-        hass.data[DOMAIN].pop(entry.entry_id)
-        # Unregister services if no entries left
-        if not hass.data.get(DOMAIN):
-            hass.services.async_remove(DOMAIN, "clear_cache")
-            hass.services.async_remove(DOMAIN, "refresh")
-            hass.services.async_remove(DOMAIN, "clear_debug")
-            hass.services.async_remove(DOMAIN, "get_schedule")
-    return unload_ok
+async def async_unload_entry(hass: HomeAssistant, entry: SchulmanagerConfigEntry) -> bool:
+    """Unload a config entry; Home Assistant then drops its runtime data.
+
+    The actions stay registered (see async_setup) and report when no entry is loaded.
+    """
+    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
 
 
 async def async_migrate_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> bool:
@@ -645,27 +655,29 @@ async def _register_custom_cards(hass: HomeAssistant) -> None:
         _LOGGER.error("Failed to register custom cards (%s)", type(e).__name__)
 
 
-async def _async_register_services(hass: HomeAssistant) -> None:
-    """Register Schulmanager Online services (idempotent)."""
+@callback
+def _async_register_services(hass: HomeAssistant) -> None:
+    """Register the integration's actions (idempotent).
+
+    Called from async_setup, so the actions exist without any entry. Each one works on
+    all loaded entries and raises ServiceValidationError when none is loaded.
+    """
     if hass.services.has_service(DOMAIN, "clear_cache"):
         return
 
-    async def _svc_clear_cache(call):
-        for data in hass.data.get(DOMAIN, {}).values():
-            api_instances = data.get("api_instances", {})
-
-            for school_api in api_instances.values():
+    async def _svc_clear_cache(call: ServiceCall) -> None:
+        for entry in async_loaded_entries(hass):
+            for school_api in entry.runtime_data.api_instances.values():
                 try:
                     school_api.token = None
                     school_api.token_expires = None
                 except Exception:
                     pass
 
-    async def _svc_refresh(call):
+    async def _svc_refresh(call: ServiceCall) -> None:
         # At most once per 5 minutes per entry (shared with the Refresh button)
-        for data in hass.data.get(DOMAIN, {}).values():
-            if coord := data.get("coordinator"):
-                await async_manual_refresh(coord)
+        for entry in async_loaded_entries(hass):
+            await async_manual_refresh(entry.runtime_data.coordinator)
 
     def _clear_debug_files() -> None:
         """Runs in the executor: file system calls block."""
@@ -679,7 +691,8 @@ async def _async_register_services(hass: HomeAssistant) -> None:
                 except Exception:
                     pass
 
-    async def _svc_clear_debug(call):
+    async def _svc_clear_debug(call: ServiceCall) -> None:
+        # Works on the integration's own debug folder, so it needs no loaded entry.
         try:
             await hass.async_add_executor_job(_clear_debug_files)
         except Exception:
@@ -688,3 +701,9 @@ async def _async_register_services(hass: HomeAssistant) -> None:
     hass.services.async_register(DOMAIN, "clear_cache", _svc_clear_cache)
     hass.services.async_register(DOMAIN, "refresh", _svc_refresh)
     hass.services.async_register(DOMAIN, "clear_debug", _svc_clear_debug)
+
+    # Imported here: __init__ stays importable without the platform modules' imports
+    # (the offline tests load it with a minimal set of Home Assistant stubs).
+    from .schedule_export import async_register_get_schedule
+
+    async_register_get_schedule(hass)

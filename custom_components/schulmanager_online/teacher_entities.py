@@ -12,11 +12,10 @@ from typing import Any, Dict, List, Optional
 from homeassistant.components.calendar import CalendarEntity, CalendarEvent
 from homeassistant.components.sensor import SensorEntity
 from homeassistant.helpers import device_registry as dr
-from homeassistant.helpers.device_registry import DeviceInfo
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN
+from .entity import SchulmanagerEntity, device_link, entity_unique_id
 from aioschulmanager.parsing import is_active_lesson
 from .teacher import account_teachers
 
@@ -61,17 +60,16 @@ def _when(lesson: Dict[str, Any], field: str) -> Optional[datetime]:
     return naive.replace(tzinfo=dt_util.get_default_time_zone())
 
 
-class _TeacherEntity(CoordinatorEntity):
-    _attr_has_entity_name = True
+class _TeacherEntity(SchulmanagerEntity):
     _key = ""
 
     def __init__(self, coordinator: Any, teacher: Dict[str, Any]) -> None:
         super().__init__(coordinator)
         self.teacher_key = teacher["key"]
         self._attr_translation_key = self._key
-        self._attr_unique_id = f"schulmanager_{self._key}_{self.teacher_key}"
+        self._attr_unique_id = entity_unique_id(self._key, self.teacher_key)
         # The device itself is registered in _teachers().
-        self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, self.teacher_key)})
+        self._attr_device_info = device_link(self.teacher_key)
 
     def _schedule(self) -> Optional[List[Dict[str, Any]]]:
         teacher = ((self.coordinator.data or {}).get("teachers") or {}).get(self.teacher_key) or {}

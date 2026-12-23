@@ -4,7 +4,6 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import UpdateFailed
 
@@ -16,6 +15,7 @@ from .const import (
     OPT_SCHEDULE_HIDE_CANCELLED_NO_HIGHLIGHT,
     OPT_SCHEDULE_HIGHLIGHT,
 )
+from .models import SchulmanagerConfigEntry
 from .sensitive import SOURCE_OPTIONS
 
 BOOLEAN_OPTIONS = (
@@ -97,10 +97,8 @@ def _school_sources(student_sources: list[Any]) -> tuple[dict, dict]:
     return status, availability
 
 
-def _schools(runtime: dict[str, Any], coordinator: Any) -> list[dict[str, Any]]:
+def _schools(api_instances: dict[Any, Any], students: list[Any], coordinator: Any) -> list[dict[str, Any]]:
     """Per school, in setup order and without its ID or name: modules, release, sources."""
-    api_instances = runtime.get("api_instances", {})
-    students = runtime.get("students", [])
     module_info = getattr(coordinator, "_module_info", None)
     module_info = module_info if isinstance(module_info, dict) else {}
     data = getattr(coordinator, "data", None)
@@ -167,13 +165,14 @@ def _source_api_status_counts(coordinator_data: Any) -> dict[str, dict[str, int]
 
 
 async def async_get_config_entry_diagnostics(
-    hass: HomeAssistant, entry: ConfigEntry
+    hass: HomeAssistant, entry: SchulmanagerConfigEntry
 ) -> dict[str, Any]:
     """Export only explicitly selected technical status and aggregate counts."""
-    runtime = hass.data.get(entry.domain, {}).get(entry.entry_id, {})
-    coordinator = runtime.get("coordinator")
-    students = runtime.get("students", [])
-    api_instances = runtime.get("api_instances", {})
+    # Absent while the entry is not loaded (for example after a failed setup).
+    runtime = getattr(entry, "runtime_data", None)
+    coordinator = getattr(runtime, "coordinator", None)
+    students = getattr(runtime, "students", None) or []
+    api_instances = getattr(runtime, "api_instances", None) or {}
     schools = entry.data.get("schools")
     last_exception = getattr(coordinator, "last_exception", None)
 
@@ -228,7 +227,7 @@ async def async_get_config_entry_diagnostics(
             ),
         },
         "service": services,
-        "schools": _schools(runtime, coordinator),
+        "schools": _schools(api_instances, students, coordinator),
         "coordinator": {
             "last_update_success": last_update_success if type(last_update_success) is bool else None,
             "last_error_reason": error_reason,

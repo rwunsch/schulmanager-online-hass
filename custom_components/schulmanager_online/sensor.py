@@ -5,11 +5,8 @@ import logging
 from typing import Any, Dict, List, Optional
 
 from homeassistant.components.sensor import SensorEntity, SensorEntityDescription
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 
 from .const import (
@@ -18,7 +15,6 @@ from .const import (
     ATTR_CLASS_NAME,
     ATTR_STUDENT_ID,
     ATTR_STUDENT_NAME,
-    DOMAIN,
     ICON_CALENDAR,
     ICON_CALENDAR_TODAY,
     ICON_CALENDAR_WEEK,
@@ -54,7 +50,13 @@ from .const import (
     SENSOR_NEXT_SCHOOL_DAY,
 )
 from .coordinator import SchulmanagerDataUpdateCoordinator
-from .entity_utils import SchoolBoundEntityMixin
+from .entity import (
+    SchulmanagerEntity,
+    SchulmanagerStudentEntity,
+    account_device_info,
+    entity_unique_id,
+)
+from .models import SchulmanagerConfigEntry
 from .school_day_sensors import get_school_day_bounds
 from .student_utils import student_key
 from aioschulmanager import parsing
@@ -203,13 +205,13 @@ def _empty_student_data(student_info: Dict[str, Any], status: str = "not_loaded"
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    config_entry: ConfigEntry,
+    config_entry: SchulmanagerConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Set up the sensor platform."""
-    data = hass.data[DOMAIN][config_entry.entry_id]
-    coordinator = data["coordinator"]
-    students = data["students"]
+    data = config_entry.runtime_data
+    coordinator = data.coordinator
+    students = data.students
     
     entities: List[SensorEntity] = []
     
@@ -314,7 +316,7 @@ async def async_setup_entry(
             )
     
     # Unread letters and messages belong to the parent's account at a school.
-    for school_id in data["api_instances"]:
+    for school_id in data.api_instances:
         school_name = next((
             student.get("_institution_name_short") for student in students
             if student.get("_institution_id") == school_id
@@ -325,7 +327,7 @@ async def async_setup_entry(
             ):
                 entities.append(UnreadCountSensor(
                     coordinator, config_entry.entry_id, school_id,
-                    school_name if len(data["api_instances"]) > 1 else None, kind,
+                    school_name if len(data.api_instances) > 1 else None, kind,
                 ))
 
     # Next parent-teacher meeting and (opt-in) new learning units
@@ -352,10 +354,8 @@ async def async_setup_entry(
     async_add_entities(entities)
 
 
-class UnreadCountSensor(CoordinatorEntity, SensorEntity):
+class UnreadCountSensor(SchulmanagerEntity, SensorEntity):
     """Number of unread letters or messages at one school."""
-
-    _attr_has_entity_name = True
 
     def __init__(
         self,
@@ -378,7 +378,7 @@ class UnreadCountSensor(CoordinatorEntity, SensorEntity):
         else:
             self._attr_translation_key = f"unread_{kind}"
         self._attr_icon = "mdi:email-alert-outline" if kind == "letters" else "mdi:message-badge-outline"
-        self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, f"service_{entry_id}")})
+        self._attr_device_info = account_device_info(entry_id)
 
     @property
     def available(self) -> bool:
@@ -391,10 +391,8 @@ class UnreadCountSensor(CoordinatorEntity, SensorEntity):
         return (self.coordinator.data or {}).get("unread", {}).get(self._kind, {}).get(self._school_id)
 
 
-class SchulmanagerOnlineSensor(SchoolBoundEntityMixin, CoordinatorEntity, SensorEntity):
+class SchulmanagerOnlineSensor(SchulmanagerStudentEntity, SensorEntity):
     """Representation of a Schulmanager Online sensor."""
-
-    _attr_has_entity_name = True
 
     # Large lists for dashboards and the per-source status (new timestamps on every
     # refresh): live in the state machine, kept out of the recorder database. Small
@@ -437,12 +435,7 @@ class SchulmanagerOnlineSensor(SchoolBoundEntityMixin, CoordinatorEntity, Sensor
         # the short translated name; Home Assistant puts the student's device name
         # in front of it.
 
-        self._attr_unique_id = f"schulmanager_{description.key}_{student_id}"
-
-    @property
-    def device_info(self) -> DeviceInfo:
-        """Link to the student's device; its name is set in devices.py only."""
-        return DeviceInfo(identifiers={(DOMAIN, str(self.student_id))})
+        self._attr_unique_id = entity_unique_id(description.key, student_id)
 
     @property
     def native_value(self) -> Optional[str]:
@@ -698,12 +691,9 @@ def _grades_availability(student_data: Optional[Dict[str, Any]]) -> Optional[str
     return source.get("availability")
 
 
-class GradeSubjectAverageSensor(
-    SchoolBoundEntityMixin, CoordinatorEntity[SchulmanagerDataUpdateCoordinator], SensorEntity
-):
+class GradeSubjectAverageSensor(SchulmanagerStudentEntity, SensorEntity):
     """Average grade for a specific subject."""
 
-    _attr_has_entity_name = True
     _attr_icon = ICON_SCHOOL
     _attr_suggested_display_precision = 2
 
@@ -723,14 +713,10 @@ class GradeSubjectAverageSensor(
         self.subject_abbrev = subject_abbrev
         self.subject_name_full = subject_name
         safe_key = subject_key.lower().replace(" ", "_")
+        # The student comes first here, unlike in entity_unique_id(): kept as it was.
         self._attr_unique_id = f"schulmanager_grades_avg_{student_id}_{safe_key}"
         self._attr_translation_key = "grades_average_subject"
         self._attr_translation_placeholders = {"subject": subject_abbrev}
-
-    @property
-    def device_info(self) -> DeviceInfo:
-        """Link to the student's device; its name is set in devices.py only."""
-        return DeviceInfo(identifiers={(DOMAIN, str(self.student_id))})
 
     @property
     def native_value(self) -> Optional[float]:
@@ -874,10 +860,9 @@ def build_grades_overview(student_data: Optional[Dict[str, Any]]) -> Dict[str, A
     }
 
 
-class GradesOverviewSensor(SchoolBoundEntityMixin, CoordinatorEntity[SchulmanagerDataUpdateCoordinator], SensorEntity):
+class GradesOverviewSensor(SchulmanagerStudentEntity, SensorEntity):
     """All grades of the selected period, grouped by subject, for dashboards."""
 
-    _attr_has_entity_name = True
     _attr_icon = ICON_SCHOOL
     _attr_translation_key = "grades_overview"
     # Large list: live in the state machine, kept out of the recorder database.
@@ -892,12 +877,7 @@ class GradesOverviewSensor(SchoolBoundEntityMixin, CoordinatorEntity[Schulmanage
         super().__init__(coordinator)
         self.student_id = student_id
         self.student_info = student_info
-        self._attr_unique_id = f"schulmanager_grades_overview_{student_id}"
-
-    @property
-    def device_info(self) -> DeviceInfo:
-        """Link to the student's device; its name is set in devices.py only."""
-        return DeviceInfo(identifiers={(DOMAIN, str(self.student_id))})
+        self._attr_unique_id = entity_unique_id("grades_overview", student_id)
 
     def _student_data(self) -> Optional[Dict[str, Any]]:
         return self.coordinator.get_student_data(self.student_id, self.student_info.get("_institution_id"))
@@ -926,12 +906,9 @@ class GradesOverviewSensor(SchoolBoundEntityMixin, CoordinatorEntity[Schulmanage
         }
 
 
-class GradesOverallAverageSensor(
-    SchoolBoundEntityMixin, CoordinatorEntity[SchulmanagerDataUpdateCoordinator], SensorEntity
-):
+class GradesOverallAverageSensor(SchulmanagerStudentEntity, SensorEntity):
     """Overall average grade for a student across subjects."""
 
-    _attr_has_entity_name = True
     _attr_icon = ICON_SCHOOL
     _attr_suggested_display_precision = 2
     _attr_translation_key = "grades_overall_average"
@@ -945,12 +922,7 @@ class GradesOverallAverageSensor(
         super().__init__(coordinator)
         self.student_id = student_id
         self.student_info = student_info
-        self._attr_unique_id = f"schulmanager_grades_overall_{student_id}"
-
-    @property
-    def device_info(self) -> DeviceInfo:
-        """Link to the student's device; its name is set in devices.py only."""
-        return DeviceInfo(identifiers={(DOMAIN, str(self.student_id))})
+        self._attr_unique_id = entity_unique_id("grades_overall", student_id)
 
     @property
     def native_value(self) -> Optional[float]:

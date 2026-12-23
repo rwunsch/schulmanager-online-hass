@@ -109,7 +109,7 @@ async def test_refused_calendar_is_unavailable_and_never_signs_in(hass, world):
     assert hass.states.get(entity_id(hass, "calendar", "schulmanager_school_calendar_101")).state == "unavailable"
     # An odd answer shape is treated the same; neither triggers a new login.
     world.calendar_status, world.calendar = 200, ["unexpected"]
-    await hass.data[DOMAIN][entry.entry_id]["school_calendar"].async_refresh(force=True)
+    await entry.runtime_data.school_calendar.async_refresh(force=True)
     await hass.async_block_till_done()
     assert hass.states.get(holiday).state == "unavailable"
     assert len(world.logins) == logins

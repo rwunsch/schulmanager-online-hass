@@ -41,7 +41,7 @@ async def setup(hass):
 def api():
     W.blocked=set(); W.fail=set()
     with patch.object(SchulmanagerAPI,"authenticate",login),patch.object(SchulmanagerAPI,"get_students",students),patch.object(SchulmanagerAPI,"_make_api_call",call),patch("custom_components.schulmanager_online._register_custom_cards"): yield
-def coord(hass,e): return hass.data["schulmanager_online"][e.entry_id]["coordinator"]
+def coord(hass,e): return e.runtime_data.coordinator
 def times(c,s): return {l.get("start_time") for l in c.data["students"][s]["schedule"] if l.get("subject") and not l.get("is_free_hour") and l.get("type")!="freeHour"}
 async def test_two_schools_own_times(hass,api):
     e,ok=await setup(hass); assert ok; c=coord(hass,e)

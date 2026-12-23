@@ -21,13 +21,12 @@ from typing import Any
 
 from homeassistant.components.calendar import CalendarEntity, CalendarEvent
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
-from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.event import async_track_time_interval
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 
-from .const import CALLS_URL, DOMAIN
-from .entity_utils import SchoolBoundEntityMixin
+from .const import CALLS_URL
+from .entity import SchulmanagerStudentEntity, entity_unique_id
+from .models import SchulmanagerConfigEntry
 from aioschulmanager.parsing import SchoolEvent, holidays_on, parse_categories, parse_events
 from aioschulmanager.parsing import next_holiday as next_holiday_after
 from .student_utils import student_key
@@ -197,15 +196,13 @@ def _failure_state(err: Exception) -> str:
     return "refused" if text in ("HTTP 401", "HTTP 403", "status 401", "status 403") else "error"
 
 
-def get_school_calendar(hass: HomeAssistant, entry: Any) -> SchoolCalendarData:
+def get_school_calendar(hass: HomeAssistant, entry: SchulmanagerConfigEntry) -> SchoolCalendarData:
     """The school calendar of an entry; created and started by the first platform."""
-    runtime = hass.data[DOMAIN][entry.entry_id]
-    if "school_calendar" not in runtime:
-        runtime["school_calendar"] = SchoolCalendarData(
-            hass, runtime["api_instances"], runtime.get("coordinator")
-        )
-        runtime["school_calendar"].async_start(entry)
-    return runtime["school_calendar"]
+    runtime = entry.runtime_data
+    if runtime.school_calendar is None:
+        runtime.school_calendar = SchoolCalendarData(hass, runtime.api_instances, runtime.coordinator)
+        runtime.school_calendar.async_start(entry)
+    return runtime.school_calendar
 
 
 # Name of the school calendar in the school's module list (the requests use it).
@@ -243,10 +240,9 @@ def to_calendar_event(event: SchoolEvent) -> CalendarEvent:
     )
 
 
-class SchoolCalendarEntity(SchoolBoundEntityMixin, CoordinatorEntity, CalendarEntity):
+class SchoolCalendarEntity(SchulmanagerStudentEntity, CalendarEntity):
     """Events and holidays of the student's school."""
 
-    _attr_has_entity_name = True
     _attr_translation_key = "school_calendar"
     _attr_icon = "mdi:calendar-star"
 
@@ -255,8 +251,7 @@ class SchoolCalendarEntity(SchoolBoundEntityMixin, CoordinatorEntity, CalendarEn
         self.student_id = student_key(student)
         self.institution_id = student.get("_institution_id")
         self._school_calendar = school_calendar
-        self._attr_unique_id = f"schulmanager_school_calendar_{self.student_id}"
-        self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, str(self.student_id))})
+        self._attr_unique_id = entity_unique_id("school_calendar", self.student_id)
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()

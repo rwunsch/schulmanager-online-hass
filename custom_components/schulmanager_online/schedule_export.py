@@ -20,6 +20,7 @@ import homeassistant.helpers.config_validation as cv
 from homeassistant.util import dt as dt_util
 
 from .const import DEFAULT_LOOKAHEAD_WEEKS, DOMAIN
+from .models import SchulmanagerConfigEntry, async_loaded_entries
 from aioschulmanager.parsing import OPT_EXCLUDED_SUBJECTS, filter_excluded, is_free_hour  # noqa: F401  re-export
 
 SCHEMA_VERSION = 1
@@ -226,32 +227,31 @@ def export_student(
 
 
 def async_register_get_schedule(hass: HomeAssistant) -> None:
-    """Register the response-only action (once)."""
+    """Register the response-only action (once; from async_setup, also without an entry)."""
     if hass.services.has_service(DOMAIN, SERVICE_GET_SCHEDULE):
         return
 
     async def get_schedule(call: ServiceCall) -> ServiceResponse:
-        runtime = hass.data.get(DOMAIN, {})
         entry_id = call.data.get("config_entry_id")
+        entries: list[SchulmanagerConfigEntry]
         if entry_id is not None:
             entry = hass.config_entries.async_get_entry(entry_id)
-            if entry is None or entry.domain != DOMAIN or entry.state is not ConfigEntryState.LOADED \
-                    or entry_id not in runtime:
+            if entry is None or entry.domain != DOMAIN or entry.state is not ConfigEntryState.LOADED:
                 raise ServiceValidationError(
                     translation_domain=DOMAIN,
                     translation_key="config_entry_not_loaded",
                     translation_placeholders={"entry_id": entry_id},
                 )
-            entry_ids = [entry_id]
+            entries = [entry]
         else:
-            entry_ids = [eid for eid, data in runtime.items() if isinstance(data, dict) and "coordinator" in data]
+            entries = async_loaded_entries(hass)
         wanted = call.data.get("student_id")
         students = []
-        for eid in entry_ids:
-            coordinator = runtime[eid]["coordinator"]
-            entry = hass.config_entries.async_get_entry(eid)
+        for entry in entries:
+            eid = entry.entry_id
+            coordinator = entry.runtime_data.coordinator
             schools = {school.get("id"): school.get("name") or "" for school in
-                       (entry.data.get("schools") if entry else None) or []}
+                       entry.data.get("schools") or []}
             weeks = coordinator.options.get("lookahead_weeks", DEFAULT_LOOKAHEAD_WEEKS)
             class_hours = getattr(coordinator, "_last_class_hours", {})
             for student in coordinator.get_all_students():

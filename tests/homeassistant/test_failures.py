@@ -115,7 +115,7 @@ async def test_renewed_devices_survive_a_dialog(hass, server):
     result = await reconfigure(hass, entry)
     assert result["step_id"] == "two_factor"
     assert devices(entry)[1] in server.devices          # stored although the dialog is open
-    next(iter(hass.data[DOMAIN][entry.entry_id]["api_instances"].values())).user_device = {"id": devices(entry)[1]}
+    next(iter(entry.runtime_data.api_instances.values())).user_device = {"id": devices(entry)[1]}
     server.expired = {901}
     await coordinator(hass, entry).async_refresh()      # renewed once more meanwhile
     result = await configure(hass, result, {"code": "2"})

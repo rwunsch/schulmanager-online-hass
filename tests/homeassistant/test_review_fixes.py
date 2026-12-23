@@ -48,7 +48,7 @@ async def test_blocked_network_while_running_logs_in_once_per_hour(hass, server,
     entry = await add(hass)
     block_network(server)
     logins = count_logins(server)
-    for api in hass.data[DOMAIN][entry.entry_id]["api_instances"].values():
+    for api in entry.runtime_data.api_instances.values():
         api.token = None
     for step in range(9):  # every 15 minutes for two hours
         freezer.move_to(start + timedelta(minutes=15 * step))

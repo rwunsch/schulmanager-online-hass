@@ -11,12 +11,9 @@ from typing import Any, Dict, List, Optional
 from homeassistant.components.binary_sensor import BinarySensorEntity
 from homeassistant.components.calendar import CalendarEntity, CalendarEvent
 from homeassistant.components.sensor import SensorEntity, SensorStateClass
-from homeassistant.helpers.device_registry import DeviceInfo
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 
-from .const import DOMAIN
-from .entity_utils import SchoolBoundEntityMixin
+from .entity import SchulmanagerStudentEntity, entity_unique_id
 from .sensitive import enabled_sources, note_covering
 from .student_utils import student_key
 
@@ -61,10 +58,9 @@ def sensor_entities(coordinator: Any) -> List[Any]:
     return entities
 
 
-class _SensitiveEntity(SchoolBoundEntityMixin, CoordinatorEntity):
+class _SensitiveEntity(SchulmanagerStudentEntity):
     """Bound to one student and one source; unavailable until the source delivered."""
 
-    _attr_has_entity_name = True
     _source = ""
     _key = ""
 
@@ -73,8 +69,7 @@ class _SensitiveEntity(SchoolBoundEntityMixin, CoordinatorEntity):
         self.student_id = student_key(student)
         self.institution_id = student.get("_institution_id")
         self._attr_translation_key = self._key
-        self._attr_unique_id = f"schulmanager_{self._key}_{self.student_id}"
-        self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, str(self.student_id))})
+        self._attr_unique_id = entity_unique_id(self._key, self.student_id)
 
     def _payload(self) -> Optional[Dict[str, Any]]:
         sensitive = (self.coordinator.data or {}).get("sensitive")

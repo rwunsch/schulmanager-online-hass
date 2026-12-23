@@ -198,7 +198,7 @@ async def test_refused_availability_reads_never_log_in(hass, server, freezer):
     await tick(hass, freezer, local(2027, 1, 8, 9, 0))
     entry = await add(hass)
     # A long session: no login is due for the token's age, only for a refusal.
-    for api in hass.data[DOMAIN][entry.entry_id]["api_instances"].values():
+    for api in entry.runtime_data.api_instances.values():
         api.token_expires = datetime.now() + timedelta(hours=10)
     logins = len(server.logins)
     for hour in (11, 13):
@@ -251,7 +251,7 @@ async def test_blocked_network_while_running(hass, server, freezer):
     await tick(hass, freezer, local(2027, 1, 8, 9, 0))
     entry = await add(hass)
     block_network(server)
-    for api in hass.data[DOMAIN][entry.entry_id]["api_instances"].values():
+    for api in entry.runtime_data.api_instances.values():
         api.token = None
     await coordinator(hass, entry).async_refresh(); await hass.async_block_till_done()
     assert not reauth_flows(hass)

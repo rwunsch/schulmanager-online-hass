@@ -222,7 +222,8 @@ def load_todo():
     for name in (
         "homeassistant", "homeassistant.components", "homeassistant.components.todo",
         "homeassistant.components.todo.const", "homeassistant.config_entries", "homeassistant.const",
-        "homeassistant.core", "homeassistant.helpers", "homeassistant.helpers.device_registry",
+        "homeassistant.core", "homeassistant.exceptions", "homeassistant.helpers",
+        "homeassistant.helpers.device_registry",
         "homeassistant.helpers.entity_platform", "homeassistant.helpers.storage",
         "homeassistant.helpers.update_coordinator",
         f"{package_name}.coordinator",
@@ -265,6 +266,7 @@ def load_todo():
         SENSOR="sensor", CALENDAR="calendar", BUTTON="button", TODO="todo")
     modules["homeassistant.core"].HomeAssistant = object
     modules["homeassistant.core"].callback = lambda func: func
+    modules["homeassistant.exceptions"].ServiceValidationError = type("ServiceValidationError", (Exception,), {})
     modules["homeassistant.helpers.device_registry"].DeviceInfo = dict
     modules["homeassistant.helpers.entity_platform"].AddEntitiesCallback = object
     modules["homeassistant.helpers.update_coordinator"].CoordinatorEntity = CoordinatorEntity

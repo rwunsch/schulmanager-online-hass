@@ -324,6 +324,9 @@
   "exceptions": {
     "config_entry_not_loaded": {
       "message": "Der Schulmanager-Eintrag {entry_id} ist nicht geladen."
+    },
+    "no_loaded_entry": {
+      "message": "Es ist kein Schulmanager-Eintrag geladen."
     }
   }
 }

@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- **Home Assistant core conventions (Integration Quality Scale, Bronze):** per-entry state is kept in a typed `entry.runtime_data` instead of `hass.data`; the actions are registered once when the integration loads (`async_setup`) instead of with the first entry; entities share a base class in the new `entity.py` (it replaces `entity_utils.py`). Unique IDs, entity IDs, names and device links are unchanged, checked by a test against all 91 entities of a recorded setup. Step 2 of the [path to an official integration](documentation/Core_Integration_Plan.md).
+- **The actions stay available while no entry is loaded.** `clear_cache`, `refresh` and `get_schedule` then report "No Schulmanager entry is loaded." instead of being missing (before, they disappeared when the last entry was unloaded). `clear_debug` works without an entry. With entries loaded, the actions do what they did before; they now act only on entries that are loaded, not on an entry whose setup failed.
+
 ## 2.0.0-beta.5 (2026-12-23)
 
 ### Changed
