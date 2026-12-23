@@ -13,8 +13,8 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.14"
-      - name: Install HTTP client used by maintenance regressions
-        run: python -m pip install aiohttp
+      - name: Install the API library (and its HTTP client) used by the integration
+        run: python -m pip install aiohttp aioschulmanager==0.2.0
       - name: Run offline integration regressions
         run: python -m unittest discover -s tests -v
 
@@ -26,7 +26,7 @@ jobs:
         with:
           python-version: "3.14"
       - name: Install Home Assistant test environment
-        run: python -m pip install pytest-homeassistant-custom-component
+        run: python -m pip install pytest-homeassistant-custom-component aioschulmanager==0.2.0
       - name: Run Home Assistant tests with a simulated server
         working-directory: tests/homeassistant
         run: python -m pytest -q
@@ -38,8 +38,8 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.14"
-      - name: Install ruff, mypy and Home Assistant (for its type information)
-        run: python -m pip install ruff==0.17.8 mypy==2.5.0 homeassistant==2026.10.4
+      - name: Install ruff, mypy, Home Assistant and the API library (for their type information)
+        run: python -m pip install ruff==0.17.8 mypy==2.5.0 homeassistant==2026.10.4 aioschulmanager==0.2.0
       - name: Ruff (configuration in pyproject.toml)
         run: ruff check custom_components tests
       - name: Mypy (lenient, custom_components only; configuration in pyproject.toml)

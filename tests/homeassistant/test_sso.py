@@ -8,7 +8,7 @@ import pytest
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
-from custom_components.schulmanager_online.api import SchulmanagerAPI, SchulmanagerAuthError
+from aioschulmanager import SchulmanagerAPI, SchulmanagerAuthError
 from custom_components.schulmanager_online.sso import InvalidSsoUrl, is_sso_entry, parse_user_device
 from test_http import BASE, DOMAIN, coordinator, ids, server  # noqa: F401
 

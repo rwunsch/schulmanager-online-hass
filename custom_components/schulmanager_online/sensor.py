@@ -57,10 +57,9 @@ from .coordinator import SchulmanagerDataUpdateCoordinator
 from .entity_utils import SchoolBoundEntityMixin
 from .school_day_sensors import get_school_day_bounds
 from .student_utils import student_key
+from aioschulmanager import parsing
+
 from . import module_status
-from . import schedule_sensors
-from . import homework_sensors
-from . import exam_sensors
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -459,45 +458,45 @@ class SchulmanagerOnlineSensor(SchoolBoundEntityMixin, CoordinatorEntity, Sensor
                 "start_time" if self.entity_description.key == SENSOR_SCHOOL_START else "end_time"
             ]
         elif self.entity_description.key == SENSOR_CURRENT_LESSON:
-            return schedule_sensors.get_current_lesson_state(student_data)
+            return parsing.get_current_lesson_state(student_data)
         elif self.entity_description.key == SENSOR_NEXT_LESSON:
-            return schedule_sensors.get_next_lesson_state(student_data)
+            return parsing.get_next_lesson_state(student_data)
         elif self.entity_description.key == SENSOR_TODAY_LESSONS:
-            return schedule_sensors.get_today_lessons_count(student_data)
+            return parsing.get_today_lessons_count(student_data)
         elif self.entity_description.key == SENSOR_TODAY_CHANGES:
-            return schedule_sensors.get_today_changes_count(student_data)
+            return parsing.get_today_changes_count(student_data)
         elif self.entity_description.key == SENSOR_TOMORROW_LESSONS:
-            return schedule_sensors.get_tomorrow_lessons_count(student_data)
+            return parsing.get_tomorrow_lessons_count(student_data)
         elif self.entity_description.key == SENSOR_NEXT_SCHOOL_DAY:
-            return schedule_sensors.get_next_school_day_lessons_count(student_data)
+            return parsing.get_next_school_day_lessons_count(student_data)
         elif self.entity_description.key == SENSOR_THIS_WEEK:
-            return schedule_sensors.get_this_week_summary(student_data)
+            return parsing.get_this_week_summary(student_data)
         elif self.entity_description.key == SENSOR_NEXT_WEEK:
-            return schedule_sensors.get_next_week_summary(student_data)
+            return parsing.get_next_week_summary(student_data)
         elif self.entity_description.key == SENSOR_CHANGES_DETECTED:
-            return schedule_sensors.get_changes_detected_state(student_data)
+            return parsing.get_changes_detected_state(student_data)
         
         # Homework sensors
         elif self.entity_description.key == SENSOR_HOMEWORK_DUE_TODAY:
-            return homework_sensors.get_homework_due_today_count(student_data)
+            return parsing.get_homework_due_today_count(student_data, dt_util.now().date())
         elif self.entity_description.key == SENSOR_HOMEWORK_DUE_TOMORROW:
-            return homework_sensors.get_homework_due_tomorrow_count(student_data)
+            return parsing.get_homework_due_tomorrow_count(student_data, dt_util.now().date())
         elif self.entity_description.key == SENSOR_HOMEWORK_OVERDUE:
-            return homework_sensors.get_homework_overdue_count(student_data)
+            return parsing.get_homework_overdue_count(student_data)
         elif self.entity_description.key == SENSOR_HOMEWORK_UPCOMING:
-            return homework_sensors.get_homework_upcoming_count(student_data)
+            return parsing.get_homework_upcoming_count(student_data, dt_util.now().date())
         elif self.entity_description.key == SENSOR_HOMEWORK_OVERVIEW:
-            return homework_sensors.get_homework_overview_count(student_data)
+            return parsing.get_homework_overview_count(student_data)
         
         # Exam sensors
         elif self.entity_description.key == SENSOR_EXAMS_TODAY:
-            return exam_sensors.get_exams_today_count(student_data)
+            return parsing.get_exams_today_count(student_data, dt_util.now().date())
         elif self.entity_description.key == SENSOR_EXAMS_THIS_WEEK:
-            return exam_sensors.get_exams_this_week_count(student_data)
+            return parsing.get_exams_this_week_count(student_data, dt_util.now().date())
         elif self.entity_description.key == SENSOR_EXAMS_NEXT_WEEK:
-            return exam_sensors.get_exams_next_week_count(student_data)
+            return parsing.get_exams_next_week_count(student_data, dt_util.now().date())
         elif self.entity_description.key == SENSOR_EXAMS_UPCOMING:
-            return exam_sensors.get_exams_upcoming_count(student_data)
+            return parsing.get_exams_upcoming_count(student_data, dt_util.now().date())
         
         return None
 
@@ -549,45 +548,45 @@ class SchulmanagerOnlineSensor(SchoolBoundEntityMixin, CoordinatorEntity, Sensor
                 {key: bounds[key] for key in ("school_date", "schedule_source", "lesson_count")}
             )
         elif self.entity_description.key == SENSOR_CURRENT_LESSON:
-            attributes.update(schedule_sensors.get_current_lesson_attributes(student_data))
+            attributes.update(parsing.get_current_lesson_attributes(student_data))
         elif self.entity_description.key == SENSOR_NEXT_LESSON:
-            attributes.update(schedule_sensors.get_next_lesson_attributes(student_data))
+            attributes.update(parsing.get_next_lesson_attributes(student_data))
         elif self.entity_description.key == SENSOR_TODAY_LESSONS:
-            attributes.update(schedule_sensors.get_today_lessons_attributes(student_data))
+            attributes.update(parsing.get_today_lessons_attributes(student_data))
         elif self.entity_description.key == SENSOR_TODAY_CHANGES:
-            attributes.update(schedule_sensors.get_today_changes_attributes(student_data))
+            attributes.update(parsing.get_today_changes_attributes(student_data))
         elif self.entity_description.key == SENSOR_TOMORROW_LESSONS:
-            attributes.update(schedule_sensors.get_tomorrow_lessons_attributes(student_data))
+            attributes.update(parsing.get_tomorrow_lessons_attributes(student_data))
         elif self.entity_description.key == SENSOR_NEXT_SCHOOL_DAY:
-            attributes.update(schedule_sensors.get_next_school_day_lessons_attributes(student_data))
+            attributes.update(parsing.get_next_school_day_lessons_attributes(student_data))
         elif self.entity_description.key == SENSOR_THIS_WEEK:
-            attributes.update(schedule_sensors.get_this_week_attributes(student_data))
+            attributes.update(parsing.get_this_week_attributes(student_data))
         elif self.entity_description.key == SENSOR_NEXT_WEEK:
-            attributes.update(schedule_sensors.get_next_week_attributes(student_data))
+            attributes.update(parsing.get_next_week_attributes(student_data))
         elif self.entity_description.key == SENSOR_CHANGES_DETECTED:
-            attributes.update(schedule_sensors.get_changes_detected_attributes(student_data))
+            attributes.update(parsing.get_changes_detected_attributes(student_data))
         
         # Homework sensors
         elif self.entity_description.key == SENSOR_HOMEWORK_DUE_TODAY:
-            attributes.update(homework_sensors.get_homework_due_today_attributes(student_data))
+            attributes.update(parsing.get_homework_due_today_attributes(student_data, dt_util.now().date()))
         elif self.entity_description.key == SENSOR_HOMEWORK_DUE_TOMORROW:
-            attributes.update(homework_sensors.get_homework_due_tomorrow_attributes(student_data))
+            attributes.update(parsing.get_homework_due_tomorrow_attributes(student_data, dt_util.now().date()))
         elif self.entity_description.key == SENSOR_HOMEWORK_OVERDUE:
-            attributes.update(homework_sensors.get_homework_overdue_attributes(student_data))
+            attributes.update(parsing.get_homework_overdue_attributes(student_data))
         elif self.entity_description.key == SENSOR_HOMEWORK_UPCOMING:
-            attributes.update(homework_sensors.get_homework_upcoming_attributes(student_data))
+            attributes.update(parsing.get_homework_upcoming_attributes(student_data, dt_util.now().date()))
         elif self.entity_description.key == SENSOR_HOMEWORK_OVERVIEW:
-            attributes.update(homework_sensors.get_homework_overview_attributes(student_data))
+            attributes.update(parsing.get_homework_overview_attributes(student_data, dt_util.now().date()))
         
         # Exam sensors
         elif self.entity_description.key == SENSOR_EXAMS_TODAY:
-            attributes.update(exam_sensors.get_exams_today_attributes(student_data))
+            attributes.update(parsing.get_exams_today_attributes(student_data, dt_util.now().date()))
         elif self.entity_description.key == SENSOR_EXAMS_THIS_WEEK:
-            attributes.update(exam_sensors.get_exams_this_week_attributes(student_data))
+            attributes.update(parsing.get_exams_this_week_attributes(student_data, dt_util.now().date()))
         elif self.entity_description.key == SENSOR_EXAMS_NEXT_WEEK:
-            attributes.update(exam_sensors.get_exams_next_week_attributes(student_data))
+            attributes.update(parsing.get_exams_next_week_attributes(student_data, dt_util.now().date()))
         elif self.entity_description.key == SENSOR_EXAMS_UPCOMING:
-            attributes.update(exam_sensors.get_exams_upcoming_attributes(student_data))
+            attributes.update(parsing.get_exams_upcoming_attributes(student_data, dt_util.now().date()))
 
         return attributes
 

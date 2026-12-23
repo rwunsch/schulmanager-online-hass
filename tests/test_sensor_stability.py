@@ -11,6 +11,9 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 from zoneinfo import ZoneInfo
 
+# The sensor views come from the library; the integration passes them HA's local date.
+from aioschulmanager import parsing
+
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 PACKAGE_NAME = "custom_components.schulmanager_online"
@@ -94,8 +97,6 @@ def _install_homeassistant_stubs() -> None:
 
 _install_namespace_package()
 _install_homeassistant_stubs()
-schedule_sensors = importlib.import_module(f"{PACKAGE_NAME}.schedule_sensors")
-exam_sensors = importlib.import_module(f"{PACKAGE_NAME}.exam_sensors")
 
 
 class SensorHelperStabilityTest(unittest.TestCase):
@@ -103,29 +104,29 @@ class SensorHelperStabilityTest(unittest.TestCase):
 
     def test_schedule_attributes_use_empty_lists_for_missing_data(self):
         for value in ({}, {"next_school_day": None}, {"next_school_day": "unavailable"}):
-            attributes = schedule_sensors.get_next_school_day_lessons_attributes(value)
+            attributes = parsing.get_next_school_day_lessons_attributes(value)
             self.assertEqual(attributes["lessons"], [])
             self.assertEqual(attributes["lessons_by_hour"], {})
             self.assertEqual(attributes["subjects"], [])
             self.assertEqual(attributes["teachers"], [])
 
     def test_week_attributes_ignore_non_list_values(self):
-        attributes = schedule_sensors.get_this_week_attributes({"this_week": "unknown"})
+        attributes = parsing.get_this_week_attributes({"this_week": "unknown"})
         self.assertEqual(attributes["lessons"], [])
         self.assertEqual(attributes["lessons_by_day"], {})
 
-        attributes = schedule_sensors.get_next_week_attributes({"next_week": None})
+        attributes = parsing.get_next_week_attributes({"next_week": None})
         self.assertEqual(attributes["lessons"], [])
         self.assertEqual(attributes["lessons_by_day"], {})
 
     def test_changes_detected_handles_unknown_and_partial_fields(self):
-        attributes = schedule_sensors.get_changes_detected_attributes(
+        attributes = parsing.get_changes_detected_attributes(
             {"changes_detected": "unavailable"}
         )
         self.assertEqual(attributes["changes"], [])
         self.assertEqual(attributes["has_changes"], False)
 
-        attributes = schedule_sensors.get_changes_detected_attributes(
+        attributes = parsing.get_changes_detected_attributes(
             {
                 "changes_detected": {
                     "has_changes": True,
@@ -139,7 +140,7 @@ class SensorHelperStabilityTest(unittest.TestCase):
 
     def test_exams_upcoming_handles_empty_and_unavailable_data(self):
         for value in ({}, {"exams": None}, {"exams": "unknown"}):
-            attributes = exam_sensors.get_exams_upcoming_attributes(value)
+            attributes = parsing.get_exams_upcoming_attributes(value, datetime.now().date())
             self.assertEqual(attributes["exams"], [])
             self.assertEqual(attributes["subjects"], [])
             self.assertEqual(attributes["count"], 0)
@@ -147,7 +148,7 @@ class SensorHelperStabilityTest(unittest.TestCase):
 
     def test_exams_upcoming_normal_data(self):
         upcoming_date = (datetime.now().date() + timedelta(days=1)).isoformat()
-        attributes = exam_sensors.get_exams_upcoming_attributes(
+        attributes = parsing.get_exams_upcoming_attributes(
             {
                 "exams": {
                     "data": [
@@ -158,7 +159,8 @@ class SensorHelperStabilityTest(unittest.TestCase):
                         }
                     ]
                 }
-            }
+            },
+            datetime.now().date(),
         )
         self.assertEqual(attributes["count"], 1)
         self.assertEqual(attributes["exams"][0]["subject"], "Mathematik")
@@ -172,7 +174,7 @@ class CoordinatorFallbackTest(unittest.IsolatedAsyncioTestCase):
     def setUpClass(cls):
         _install_homeassistant_stubs()
         cls.coordinator_module = importlib.import_module(f"{PACKAGE_NAME}.coordinator")
-        cls.api_module = importlib.import_module(f"{PACKAGE_NAME}.api")
+        cls.api_module = importlib.import_module("aioschulmanager.client")
 
     async def test_reuses_last_successful_data_after_timeout(self):
         coordinator = self.coordinator_module.SchulmanagerDataUpdateCoordinator(
@@ -310,7 +312,7 @@ class PartialUpdateTest(unittest.IsolatedAsyncioTestCase):
     def setUpClass(cls):
         _install_homeassistant_stubs()
         cls.coordinator_module = importlib.import_module(f"{PACKAGE_NAME}.coordinator")
-        cls.api_module = importlib.import_module(f"{PACKAGE_NAME}.api")
+        cls.api_module = importlib.import_module("aioschulmanager.client")
 
     def error(self, reason="module_error"):
         return self.api_module.SchulmanagerAPIError("synthetic failure", reason=reason)
@@ -653,8 +655,7 @@ class PartialUpdateTest(unittest.IsolatedAsyncioTestCase):
         api.get_class_hours.assert_not_awaited()
 
     def test_list_extraction_covers_all_supported_shapes_and_valid_empty_lists(self):
-        from importlib import import_module
-        utils = import_module(f"{PACKAGE_NAME}.response_utils")
+        utils = parsing  # the answer helpers moved to the library
         item = {"id": 1}
         for payload in ({"data": [item]}, {"data": {"homeworks": [item]}}, {"homeworks": [item]}, [item]):
             self.assertEqual(utils.extract_items(payload, "homeworks"), [item], payload)
@@ -685,8 +686,7 @@ class PartialUpdateTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(data["students"], {})
 
     def test_homework_item_text_and_subject_accept_documented_and_nested_shapes(self):
-        from importlib import import_module
-        utils = import_module(f"{PACKAGE_NAME}.response_utils")
+        utils = parsing  # the answer helpers moved to the library
         cases = (
             ({"subject": "Fach", "homework": "Aufgabe"}, "Fach", "Aufgabe"),
             ({"subject": {"name": "Fach", "abbreviation": "F"}, "homework": "Aufgabe"}, "Fach", "Aufgabe"),
@@ -732,7 +732,7 @@ class LessonTimesTest(unittest.IsolatedAsyncioTestCase):
     def setUpClass(cls):
         _install_homeassistant_stubs()
         cls.coordinator_module = importlib.import_module(f"{PACKAGE_NAME}.coordinator")
-        cls.api_module = importlib.import_module(f"{PACKAGE_NAME}.api")
+        cls.api_module = importlib.import_module("aioschulmanager.client")
 
     @staticmethod
     def grid(*hours):
@@ -854,23 +854,23 @@ class LessonTimesTest(unittest.IsolatedAsyncioTestCase):
         api = self.api(grid, self.lesson(2), self.lesson(4))
         coordinator = self.coordinator_for({1: api}, [{"id": 5, "_institution_id": 1}])
         before = (await self.refresh(coordinator, datetime(2998, 12, 31, 16)))["students"][5]
-        self.assertEqual(schedule_sensors.get_tomorrow_lessons_count(before), "2")
-        self.assertEqual(schedule_sensors.get_tomorrow_lessons_attributes(before)["free_hours"], 1)
+        self.assertEqual(parsing.get_tomorrow_lessons_count(before), "2")
+        self.assertEqual(parsing.get_tomorrow_lessons_attributes(before)["free_hours"], 1)
 
         during = (await self.refresh(coordinator, datetime(2999, 1, 1, 9, 15)))["students"][5]
-        attributes = schedule_sensors.get_today_lessons_attributes(during)
-        self.assertEqual(schedule_sensors.get_today_lessons_count(during), "2")
+        attributes = parsing.get_today_lessons_attributes(during)
+        self.assertEqual(parsing.get_today_lessons_count(during), "2")
         self.assertEqual(attributes["total_lessons"], 2)
         self.assertEqual(attributes["free_hours"], 1)
         self.assertEqual([row["class_hour"] for row in attributes["lessons"]], [2, 3, 4])
         self.assertEqual(attributes["lessons"][1]["type"], "freeHour")
-        self.assertEqual(schedule_sensors.get_current_lesson_state(during), "No current lesson")
-        self.assertEqual(schedule_sensors.get_next_lesson_state(during), "Fach 4 at 10:00")
+        self.assertEqual(parsing.get_current_lesson_state(during), "No current lesson")
+        self.assertEqual(parsing.get_next_lesson_state(during), "Fach 4 at 10:00")
 
         after = (await self.refresh(coordinator, datetime(2999, 1, 1, 10, 50)))["students"][5]
-        self.assertEqual(schedule_sensors.get_next_lesson_state(after), "No upcoming lessons")
-        self.assertEqual(schedule_sensors.get_tomorrow_lessons_count(after), "0")
-        self.assertEqual(schedule_sensors.get_next_school_day_lessons_count(after), "No upcoming school day")
+        self.assertEqual(parsing.get_next_lesson_state(after), "No upcoming lessons")
+        self.assertEqual(parsing.get_tomorrow_lessons_count(after), "0")
+        self.assertEqual(parsing.get_next_school_day_lessons_count(after), "No upcoming school day")
 
     async def test_next_school_day_skips_empty_and_cancelled_days_but_keeps_weekend_event(self):
         grid = self.grid((1, "08:00:00", "08:45:00"), (2, "09:00:00", "09:45:00"),
@@ -890,12 +890,12 @@ class LessonTimesTest(unittest.IsolatedAsyncioTestCase):
         )
         coordinator = self.coordinator_for({1: api}, [{"id": 5, "_institution_id": 1}])
         data = (await self.refresh(coordinator, datetime(2026, 10, 21, 12)))["students"][5]
-        self.assertEqual(schedule_sensors.get_tomorrow_lessons_count(data), "0")
+        self.assertEqual(parsing.get_tomorrow_lessons_count(data), "0")
         self.assertEqual([row["date"] for row in data["next_school_day"]], [weekend])
-        self.assertEqual(schedule_sensors.get_next_lesson_state(data), "School open day at 11:15")
+        self.assertEqual(parsing.get_next_lesson_state(data), "School open day at 11:15")
 
         data = (await self.refresh(coordinator, datetime(2026, 10, 23, 8, 15)))["students"][5]
-        self.assertEqual(schedule_sensors.get_current_lesson_state(data), "No current lesson")
+        self.assertEqual(parsing.get_current_lesson_state(data), "No current lesson")
         self.assertEqual([row["type"] for row in data["today_lessons"]], ["cancelledLesson"] * 2)
         self.assertEqual(len(data["today_changes"]), 2)
 
@@ -908,8 +908,8 @@ class LessonTimesTest(unittest.IsolatedAsyncioTestCase):
         data = (await self.refresh(coordinator, datetime(2999, 1, 1, 9, 15)))["students"][5]
         self.assertEqual([row["type"] for row in data["today_lessons"]],
                          ["regularLesson", "cancelledLesson", "regularLesson", "cancelledLesson"])
-        self.assertEqual(schedule_sensors.get_current_lesson_state(data), "No current lesson")
-        self.assertEqual(schedule_sensors.get_next_lesson_state(data), "Fach 3 at 10:00")
+        self.assertEqual(parsing.get_current_lesson_state(data), "No current lesson")
+        self.assertEqual(parsing.get_next_lesson_state(data), "Fach 3 at 10:00")
 
     async def test_extending_a_school_day_does_not_report_the_new_gap_as_an_added_lesson(self):
         grid = self.grid((1, "08:00:00", "08:45:00"), (2, "09:00:00", "09:45:00"),

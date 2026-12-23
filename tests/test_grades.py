@@ -20,6 +20,12 @@ from unittest.mock import AsyncMock, Mock, patch
 sys.path.insert(0, str(Path(__file__).parent))
 import test_sensor_stability as stability  # noqa: E402  (installs the HA stubs)
 
+# Imported outside the private sys.modules snapshot below, so the integration and the
+# tests share one copy of the library (one set of exception classes).
+import aioschulmanager.client  # noqa: E402
+import aioschulmanager.grades  # noqa: E402
+import aioschulmanager.parsing  # noqa: E402
+
 PRIVATE_PACKAGE = "_schulmanager_grades_tests"
 VERSION = "0123456789"
 _LOADED = None
@@ -68,11 +74,16 @@ def loaded():
             package = types.ModuleType(PRIVATE_PACKAGE)
             package.__path__ = [str(stability.PACKAGE_PATH)]
             sys.modules[PRIVATE_PACKAGE] = package
-            _LOADED = types.SimpleNamespace(**{
-                name: importlib.import_module(f"{PRIVATE_PACKAGE}.{name}")
-                for name in ("grades_utils", "response_utils", "module_status", "homework_sensors",
-                             "api", "coordinator", "sensor")
-            })
+            _LOADED = types.SimpleNamespace(
+                **{
+                    name: importlib.import_module(f"{PRIVATE_PACKAGE}.{name}")
+                    for name in ("module_status", "coordinator", "sensor")
+                },
+                # The client and the pure parsers come from the library.
+                api=aioschulmanager.client,
+                grades_utils=aioschulmanager.grades,
+                response_utils=aioschulmanager.parsing,
+            )
     return _LOADED
 
 

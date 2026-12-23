@@ -17,6 +17,11 @@ import unittest
 from unittest.mock import AsyncMock, Mock, patch
 from zoneinfo import ZoneInfo
 
+# Imported outside the private sys.modules snapshots below, so the integration and the
+# tests share one copy of the library (one set of exception classes).
+import aioschulmanager  # noqa: F401
+import aioschulmanager.parsing  # noqa: F401
+
 
 PACKAGE_PATH = Path(__file__).resolve().parents[1] / "custom_components" / "schulmanager_online"
 # Home Assistant's configured time zone in these tests (the calendar follows it).

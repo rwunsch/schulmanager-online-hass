@@ -38,9 +38,9 @@ from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 
-from .api import failure_api_status, failure_reason
+from aioschulmanager import failure_api_status, failure_reason
 from .const import DOMAIN
-from .meetings_parse import (
+from aioschulmanager.parsing import (
     Appointment,
     parse_conferences,
     parse_courses,

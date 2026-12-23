@@ -1,12 +1,8 @@
 """Schools can set other times for single weekdays."""
-import importlib.util
-from pathlib import Path
 import unittest
 
-PATH = Path(__file__).resolve().parents[1] / "custom_components/schulmanager_online/free_hours_utils.py"
-spec = importlib.util.spec_from_file_location("_free_hours_weekday", PATH)
-utils = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(utils)
+# Period times moved to the library unchanged; these tests now run against it.
+from aioschulmanager.parsing import periods as utils
 
 SUNDAY, MONDAY, FRIDAY = "2030-01-06", "2030-01-07", "2030-01-11"
 

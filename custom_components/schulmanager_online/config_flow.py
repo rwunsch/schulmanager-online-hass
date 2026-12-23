@@ -13,8 +13,8 @@ from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .accounts import AccountLogin, async_update_school, login_issue_id
-from .api import SchulmanagerTwoFactorError, failure_reason
-from .schedule_filter import OPT_EXCLUDED_SUBJECTS
+from aioschulmanager import SchulmanagerTwoFactorError, failure_reason
+from aioschulmanager.parsing import OPT_EXCLUDED_SUBJECTS
 from .sensitive import SOURCE_OPTIONS
 from .sso import SSO_TITLE, SsoFlowMixin, is_sso_entry
 from .const import (

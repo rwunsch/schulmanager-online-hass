@@ -40,7 +40,7 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 from homeassistant.util import dt as dt_util
 
 from . import module_status
-from .api import SchulmanagerAPIError, failure_reason, is_temporary_connection_error
+from aioschulmanager import SchulmanagerAPIError, failure_reason, is_temporary_connection_error
 from .student_utils import get_api_for_student, student_key
 
 _LOGGER = logging.getLogger(__name__)

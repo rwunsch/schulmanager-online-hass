@@ -15,5 +15,5 @@ def bundle_version():
     async def detect(*_):
         return "3505280ee7"
 
-    with patch("custom_components.schulmanager_online.api.detect_bundle_version", detect):
+    with patch("aioschulmanager.client.detect_bundle_version", detect):
         yield

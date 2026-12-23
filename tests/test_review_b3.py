@@ -7,46 +7,20 @@ from __future__ import annotations
 import asyncio
 import base64
 from datetime import UTC, datetime, timedelta
-import importlib.util
 import json
-from pathlib import Path
-import sys
-from types import ModuleType, SimpleNamespace
 import unittest
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock
 from zoneinfo import ZoneInfo
 
-from test_meetings_parse import load
+import aioschulmanager.bundle
+import aioschulmanager.client
+import aioschulmanager.parsing.meetings
 
-COMPONENT = Path(__file__).resolve().parents[1] / "custom_components/schulmanager_online"
 VERSION = "e3cf8c0506"
 
 
-def load_client_modules():
-    """bundle and api in a private package; only Home Assistant's Platform is stubbed."""
-    package = "_schulmanager_review_b3"
-    modules = {package: ModuleType(package)}
-    modules[package].__path__ = [str(COMPONENT)]
-    if "homeassistant.const" not in sys.modules:
-        modules["homeassistant"] = ModuleType("homeassistant")
-        modules["homeassistant.const"] = ModuleType("homeassistant.const")
-        modules["homeassistant.const"].Platform = SimpleNamespace(
-            SENSOR="sensor", CALENDAR="calendar", BUTTON="button", TODO="todo",
-            BINARY_SENSOR="binary_sensor",
-        )
-    loaded = {}
-    with patch.dict(sys.modules, modules):
-        for name in ("const", "bundle", "response_utils", "module_status", "grades_utils", "api"):
-            spec = importlib.util.spec_from_file_location(f"{package}.{name}", COMPONENT / f"{name}.py")
-            module = importlib.util.module_from_spec(spec)
-            sys.modules[spec.name] = module
-            spec.loader.exec_module(module)
-            loaded[name] = module
-    return loaded["bundle"], loaded["api"]
-
-
-bundle, api_module = load_client_modules()
-mp = load("meetings_parse")
+# The client, bundleVersion discovery and the meeting parsers come from the library.
+bundle, api_module, mp = aioschulmanager.bundle, aioschulmanager.client, aioschulmanager.parsing.meetings
 BERLIN = ZoneInfo("Europe/Berlin")
 
 

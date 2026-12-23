@@ -32,7 +32,7 @@ from homeassistant.data_entry_flow import FlowResult
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .accounts import async_load_school
-from .api import (
+from aioschulmanager import (
     SchulmanagerAPI,
     SchulmanagerAPIError,
     SchulmanagerAuthError,

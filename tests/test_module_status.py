@@ -14,6 +14,8 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
+from aioschulmanager import parsing
+
 sys.path.insert(0, str(Path(__file__).parent))
 import test_grades as grades_tests  # noqa: E402  (installs the HA stubs and the synthetic server)
 from test_grades import STUDENT_A, STUDENT_B, School  # noqa: E402
@@ -52,7 +54,7 @@ class ParsingTests(unittest.TestCase):
         cls.m = status_module()
 
     def test_active_modules_shapes(self):
-        m = self.m
+        m = parsing  # the module-list parser moved to the library
         self.assertEqual(m.parse_active_modules(modules("grades", "classbook")),
                          frozenset({"grades", "classbook"}))
         self.assertEqual(m.parse_active_modules(["grades"]), frozenset({"grades"}))

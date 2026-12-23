@@ -17,7 +17,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN
-from .free_hours_utils import is_active_lesson
+from aioschulmanager.parsing import is_active_lesson
 from .teacher import account_teachers
 
 

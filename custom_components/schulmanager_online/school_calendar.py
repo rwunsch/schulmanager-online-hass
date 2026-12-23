@@ -28,7 +28,8 @@ from homeassistant.util import dt as dt_util
 
 from .const import CALLS_URL, DOMAIN
 from .entity_utils import SchoolBoundEntityMixin
-from .school_events import SchoolEvent, parse_categories, parse_events
+from aioschulmanager.parsing import SchoolEvent, holidays_on, parse_categories, parse_events
+from aioschulmanager.parsing import next_holiday as next_holiday_after
 from .student_utils import student_key
 
 _LOGGER = logging.getLogger(__name__)
@@ -300,16 +301,10 @@ def holidays_today(school_calendar: SchoolCalendarData | None, school_id: Any, d
     events = school_calendar.events(school_id)
     if events is None:
         return None
-    zone = dt_util.get_default_time_zone()
-    return [event for event in events if event.is_holiday and event.covers(day, zone)]
+    return holidays_on(events, day, dt_util.get_default_time_zone())
 
 
 def next_holiday(school_calendar: SchoolCalendarData | None, school_id: Any, day: date) -> SchoolEvent | None:
     if school_calendar is None:
         return None
-    zone = dt_util.get_default_time_zone()
-    return next(
-        (event for event in school_calendar.events(school_id) or []
-         if event.is_holiday and event.first_day(zone) > day),
-        None,
-    )
+    return next_holiday_after(school_calendar.events(school_id) or [], day, dt_util.get_default_time_zone())

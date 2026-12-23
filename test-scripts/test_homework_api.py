@@ -11,7 +11,7 @@ from datetime import datetime
 # Add parent directory to path for imports
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from custom_components.schulmanager_online.api import SchulmanagerAPI, SchulmanagerAPIError
+from aioschulmanager import SchulmanagerAPI, SchulmanagerAPIError
 
 
 async def test_homework_api():
@@ -72,17 +72,18 @@ async def test_homework_api():
                 
                 # Test homework sensors
                 print("🧪 Testing homework sensor logic...")
-                from custom_components.schulmanager_online import homework_sensors
+                from aioschulmanager import parsing as homework_sensors
+                today = datetime.now().date()
                 
                 student_data = {"homework": homework_data}
                 
-                print(f"   - Due today: {homework_sensors.get_homework_due_today_count(student_data)}")
-                print(f"   - Due tomorrow: {homework_sensors.get_homework_due_tomorrow_count(student_data)}")
+                print(f"   - Due today: {homework_sensors.get_homework_due_today_count(student_data, today)}")
+                print(f"   - Due tomorrow: {homework_sensors.get_homework_due_tomorrow_count(student_data, today)}")
                 print(f"   - Overdue: {homework_sensors.get_homework_overdue_count(student_data)}")
-                print(f"   - Upcoming (7 days): {homework_sensors.get_homework_upcoming_count(student_data)}")
+                print(f"   - Upcoming (7 days): {homework_sensors.get_homework_upcoming_count(student_data, today)}")
                 
                 # Show detailed attributes for due today
-                today_attrs = homework_sensors.get_homework_due_today_attributes(student_data)
+                today_attrs = homework_sensors.get_homework_due_today_attributes(student_data, today)
                 if today_attrs["count"] > 0:
                     print(f"\n📅 Homework due today details:")
                     for hw in today_attrs["homework"]:

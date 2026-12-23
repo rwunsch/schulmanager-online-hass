@@ -20,8 +20,13 @@ from .const import (
 from .coordinator import SchulmanagerDataUpdateCoordinator
 from .entity_utils import SchoolBoundEntityMixin
 from .student_utils import student_key
-from .response_utils import homework_subject, homework_text, items_or_empty
-from .free_hours_utils import is_free_hour, resolve_period_times
+from aioschulmanager.parsing import (
+    homework_subject,
+    homework_text,
+    is_free_hour,
+    items_or_empty,
+    resolve_period_times,
+)
 
 _LOGGER = logging.getLogger(__name__)
 

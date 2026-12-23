@@ -23,7 +23,7 @@ from .accounts import (
     login_arguments,
     login_issue_id,
 )
-from .api import (
+from aioschulmanager import (
     SchulmanagerAPI,
     SchulmanagerAuthError,
     SchulmanagerTwoFactorError,
