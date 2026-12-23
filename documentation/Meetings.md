@@ -46,10 +46,11 @@ real answer**.
   run** and the entities are created. A refused or empty probe stays `not_active`.
   The meetings entities exist when at least one of `meetings`, `parenttalks`,
   `conferences` may be active.
-- A **refused** part (HTTP 403, or 401/403 inside the answer) is not asked again
-  for **six hours** and its data is dropped. An HTTP 401 means the session ended:
-  the data stays and the parts are asked again at the next interval. Any other failure (other status, timeout) or an answer
-  of the wrong type keeps the previous data of that part for up to two days.
+- A **refused** part (HTTP 403 or a 403 in an individual result) is not asked again
+  for **six hours** and its data is dropped. A 401 at either level keeps the
+  previous data and the next scheduled refresh can try again with the current
+  session. Other failures or unexpected answers keep the previous data for up to
+  two days.
   Nothing here can make the 15-minute refresh fail.
 - The `sources` attribute of the sensor shows each part's state: `ok`, `refused`,
   `error`, `not_active`.

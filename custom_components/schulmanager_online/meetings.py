@@ -13,8 +13,8 @@ Per school, at most every REFRESH_INTERVAL and with the school's current session
 A module missing from the school's known module list gets no entities and is asked
 at most once per UNLISTED_PROBE_INTERVAL (see the coordinator); when that probe
 delivers entries, the entry is reloaded once so the entities are created. A refused
-part (HTTP 403, or 401/403 inside the answer) is not asked again for REFUSAL_WINDOW.
-An HTTP 401 means the session ended: the parts are asked again at the next interval.
+part (HTTP 403 at either level) is not asked again for REFUSAL_WINDOW. A 401
+in the HTTP response or an individual result keeps the data until the next refresh.
 Any other failure or an odd answer keeps the previous data of that part for up to
 MAX_DATA_AGE. Nothing here can break the 15-minute refresh. See
 documentation/Meetings.md for what is verified and what is not.
@@ -241,7 +241,7 @@ class MeetingsData:
                     requests, relogin=False, ensure_session=False
                 )
         except Exception as err:  # noqa: BLE001
-            refused = failure_reason(err) == "access_denied" and failure_api_status(err) in (401, 403, None)
+            refused = failure_reason(err) == "access_denied" and failure_api_status(err) in (403, None)
             _LOGGER.debug("Meetings request failed (%s)", failure_reason(err))
             for part in {p if not p.startswith("learning") else LEARNING_MODULE for p, _ in slots}:
                 if (school, part) in self._probing:
@@ -265,7 +265,7 @@ class MeetingsData:
             status, data = result_payload(results, index)
             if part.startswith("learning"):
                 entry = learning.setdefault(student_id, {})
-                if status in (401, 403):
+                if status == 403:
                     learning_state = REFUSED
                 elif status != 200:
                     learning_state = learning_state or ERROR
@@ -273,7 +273,7 @@ class MeetingsData:
                     entry[part] = data
                 continue
             probing = (school, part) in self._probing
-            if status in (401, 403):
+            if status == 403:
                 if probing:
                     sources[part] = NOT_ACTIVE
                     continue
