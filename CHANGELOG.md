@@ -1,8 +1,8 @@
 # Changelog
 
-## 2.0.0 (unreleased)
+## 2.0.0-beta.7 (2026-12-29)
 
-Changes from the review for the HACS default list.
+Changes from the review for the HACS default list. Requires aioschulmanager 0.2.1 (adds its `NOTICE`, no code changes).
 
 ### Changed
 
