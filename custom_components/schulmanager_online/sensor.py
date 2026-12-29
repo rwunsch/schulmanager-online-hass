@@ -402,6 +402,9 @@ class SchulmanagerOnlineSensor(SchulmanagerStudentEntity, SensorEntity):
         "free_hours", "events", "event_periods", "scheduled_periods",
         "scheduled_periods_by_day", "cancelled_lessons", "cancelled_periods", "changes",
         "source_status",
+        # Who and where (also on the device): not repeated in the history database.
+        "student_name", "class_name", "institution_id", "institution_name",
+        "institution_name_short", "institution_city", "institution_address",
     })
 
     def __init__(

@@ -15,7 +15,7 @@ from test_features import world  # noqa: F401  (fixture)
 from test_http import DOMAIN, add, server  # noqa: F401  (fixture)
 from test_sensitive import Classbook, absence_days, sick_notes, statistics, term, unexcused
 
-ACTIONS = ("clear_cache", "refresh", "clear_debug", "get_schedule")
+ACTIONS = ("clear_cache", "refresh", "get_schedule")
 EVERYTHING = {
     "include_grades": True, "include_sick_notes": True, "include_classbook": True,
     "include_absences": True, "include_learning": True,
@@ -80,10 +80,6 @@ async def test_actions_exist_after_async_setup_without_an_entry(hass, enable_cus
 @pytest.mark.parametrize("action", ACTIONS)
 async def test_action_without_a_loaded_entry_raises(hass, enable_custom_integrations, action):
     assert await async_setup_component(hass, DOMAIN, {})
-    if action == "clear_debug":
-        # Removes files of the integration's own debug folder; needs no entry.
-        await hass.services.async_call(DOMAIN, action, {}, blocking=True)
-        return
     with pytest.raises(ServiceValidationError) as raised:
         await hass.services.async_call(
             DOMAIN, action, {}, blocking=True, return_response=action == "get_schedule",

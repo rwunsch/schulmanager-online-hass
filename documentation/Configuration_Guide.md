@@ -1,4 +1,9 @@
-# Configuration - User Guide
+# Configuration (history, version 1.x)
+
+> **Outdated.** This guide describes version 1.x and is kept for history. Parts
+> of it no longer apply: the integration is set up only in the user interface
+> (there is no YAML setup), it creates more entities, and the timetable card
+> needs no resource. For the current setup see the [README](../README.md#setup-and-options).
 
 ## 🎯 Overview
 

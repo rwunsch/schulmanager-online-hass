@@ -110,6 +110,9 @@ async def async_setup_entry(
 class SchulmanagerOnlineCalendar(SchulmanagerStudentEntity, CalendarEntity):
     """Representation of a Schulmanager Online calendar."""
 
+    # The name is on the device; not repeated in the history database.
+    _unrecorded_attributes = frozenset({"student_name"})
+
     def __init__(
         self,
         coordinator: SchulmanagerDataUpdateCoordinator,
@@ -236,7 +239,7 @@ class SchulmanagerOnlineCalendar(SchulmanagerStudentEntity, CalendarEntity):
             _LOGGER.error("Error getting calendar attributes (%s)", type(e).__name__)
             attributes.update({
                 "message": "Error loading events",
-                "description": str(e),
+                "description": type(e).__name__,
                 "start_time": None,
                 "end_time": None,
                 "all_day": False,

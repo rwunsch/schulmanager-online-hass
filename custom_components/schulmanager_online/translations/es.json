@@ -137,10 +137,6 @@
       "name": "Actualizar datos ahora",
       "description": "Solicita una actualización inmediata (enfriamiento de 5 minutos entre actualizaciones manuales)."
     },
-    "clear_debug": {
-      "name": "Borrar archivos de depuración",
-      "description": "Elimina volcados de depuración guardados por la integración en el host."
-    },
     "get_schedule": {
       "name": "Obtener horario",
       "description": "Devuelve el plan semanal estructurado (clases por día, horas, cambios) que la integración ya tiene, p. ej. para la Stundenplan Card. No contacta con Schulmanager.",

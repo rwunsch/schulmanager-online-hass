@@ -11,6 +11,11 @@ from homeassistant.const import CONF_EMAIL, CONF_PASSWORD
 from homeassistant.data_entry_flow import FlowResult
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.selector import (
+    TextSelector,
+    TextSelectorConfig,
+    TextSelectorType,
+)
 
 from .accounts import AccountLogin, async_update_school, login_issue_id
 from aioschulmanager import SchulmanagerTwoFactorError, failure_reason
@@ -29,15 +34,23 @@ _LOGGER = logging.getLogger(__name__)
 
 CONF_CODE = "code"
 
+# The password is typed into a hidden field; the e-mail field offers address autofill.
+PASSWORD_SELECTOR = TextSelector(
+    TextSelectorConfig(type=TextSelectorType.PASSWORD, autocomplete="current-password")
+)
+EMAIL_SELECTOR = TextSelector(
+    TextSelectorConfig(type=TextSelectorType.EMAIL, autocomplete="username")
+)
+
 STEP_USER_DATA_SCHEMA = vol.Schema(
     {
-        vol.Required(CONF_EMAIL): str,
-        vol.Required(CONF_PASSWORD): str,
+        vol.Required(CONF_EMAIL): EMAIL_SELECTOR,
+        vol.Required(CONF_PASSWORD): PASSWORD_SELECTOR,
     }
 )
 
 # An empty password keeps the stored one, for example to enter a new code only.
-STEP_PASSWORD_DATA_SCHEMA = vol.Schema({vol.Optional(CONF_PASSWORD): str})
+STEP_PASSWORD_DATA_SCHEMA = vol.Schema({vol.Optional(CONF_PASSWORD): PASSWORD_SELECTOR})
 STEP_CODE_DATA_SCHEMA = vol.Schema({vol.Required(CONF_CODE): str})
 
 STEP_OPTIONS_DATA_SCHEMA = vol.Schema(
@@ -87,7 +100,9 @@ class SchulmanagerOnlineConfigFlow(SsoFlowMixin, config_entries.ConfigFlow, doma
         """Log in with e-mail and password."""
         errors: Dict[str, str] = {}
         if user_input is not None:
-            await self.async_set_unique_id(user_input[CONF_EMAIL])
+            # Case and spaces do not make another account: A@x.de and a@x.de are one.
+            user_input[CONF_EMAIL] = user_input[CONF_EMAIL].strip()
+            await self.async_set_unique_id(user_input[CONF_EMAIL].casefold())
             self._abort_if_unique_id_configured()
             self._data = dict(user_input)
             result = await self._async_log_in(errors)

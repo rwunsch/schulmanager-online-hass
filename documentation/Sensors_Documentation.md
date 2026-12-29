@@ -1,7 +1,7 @@
 # Sensors and timetable attributes
 
-This reference describes the implemented sensor platform in release 1.3.0.
-There are **nine timetable sensors**, plus **four homework** and **four exam
+This reference describes the sensor platform of version 2.0.
+There are **eleven timetable sensors**, plus **four homework** and **four exam
 sensors when enabled**, per student. Experimental grade averages are optional.
 The coordinator polls every **15 minutes**; there are no separate five-minute
 or hourly polling schedules for individual sensors.
@@ -199,7 +199,7 @@ even when the period is occupied by its replacement. For missing period numbers,
 the calculation uses available times, then the source ID or a row-specific key.
 
 ```jinja
-{% set events = state_attr('sensor.lessons_next_week_your_student', 'events') or [] %}
+{% set events = state_attr('sensor.your_student_lessons_next_week', 'events') or [] %}
 {% for event in events %}
 {{ event.title }} on {{ event.date }}: {{ event.periods | join(', ') }}
 {% endfor %}
@@ -231,10 +231,11 @@ next exam. Grade sensors provide an overall mean and per-subject means for the
 numeric grades of the "Noten 1 bis 6" scale (points and annotations are left out); they are experimental and created
 from subjects available at setup.
 
-Fetching letters is an option, but the currently loaded platforms are sensor and
-calendar: there is no dedicated letter entity or editable homework to-do list
-created by this integration. A `todo.py` source file alone does not enable a
-platform.
+Besides these sensors the integration creates calendars, a homework to-do list
+per student (when homework is included), binary sensors (School Today, Holiday,
+Schedule Changed and, when sick notes are included, Sick Today), sensors for
+unread letters and messages, and a **Refresh** button on the account device.
+See the [README](../README.md#features) for the full list.
 
 Sensors for external-calendar additions, cleaned extra-lesson counts,
 replacement school events and exams on the next school day belong to the

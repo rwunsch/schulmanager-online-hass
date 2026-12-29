@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 import logging
+from pathlib import Path
 import re
 from typing import TYPE_CHECKING, Any
 
@@ -123,6 +124,16 @@ def _count_device_refusal(hass: HomeAssistant, entry: ConfigEntry, school_id: An
 async def async_setup_entry(hass: HomeAssistant, entry: SchulmanagerConfigEntry) -> bool:
     """Set up Schulmanager Online from a config entry."""
     email = entry.data[CONF_EMAIL]
+    # Password entries are keyed by the e-mail address without case (since 2.0.0).
+    unique_id = getattr(entry, "unique_id", None)
+    if (
+        isinstance(unique_id, str)
+        and not unique_id.startswith("sso_")
+        and unique_id != unique_id.casefold()
+        and hass.config_entries.async_entry_for_domain_unique_id(DOMAIN, unique_id.casefold())
+        is None
+    ):
+        hass.config_entries.async_update_entry(entry, unique_id=unique_id.casefold())
     password = entry.data[CONF_PASSWORD]
     # Entries from before the school list only knew one school, or none by ID.
     schools = [dict(school) for school in entry.data.get("schools") or []] or [{
@@ -581,78 +592,58 @@ async def async_migrate_entry(hass: HomeAssistant, config_entry: ConfigEntry) ->
     return True
 
 
-async def _register_custom_cards(hass: HomeAssistant) -> None:
-    """Register custom Lovelace cards."""
+CARD_FILENAME = "schulmanager-schedule-card.js"
+# Served from the integration's own folder; nothing is written to the user's
+# config folder. The version in the query makes browsers load a new card after
+# an update instead of a cached one.
+CARD_URL_PATH = f"/{DOMAIN}/{CARD_FILENAME}"
+CARD_REGISTERED = f"{DOMAIN}_card_registered"
+# Marks a copy that versions before 2.0.0 wrote to <config>/www themselves.
+_OLD_CARD_MARKER = "class SchulmanagerScheduleCard"
+
+
+def _remove_old_card_copy(config_dir: str) -> bool:
+    """Delete the card copy that versions before 2.0.0 wrote to <config>/www.
+
+    Only a file that is this integration's card is removed, so a file of the
+    same name that the user made is left alone.
+    """
+    old = Path(config_dir) / "www" / CARD_FILENAME
     try:
-        from pathlib import Path
-        
-        # Get the www directory path
-        www_path = Path(__file__).parent / "www"
-        card_file = www_path / "schulmanager-schedule-card.js"
-        
-        if not await hass.async_add_executor_job(card_file.exists):
-            _LOGGER.warning("Card file not found: %s", card_file)
+        if not old.is_file() or _OLD_CARD_MARKER not in old.read_text(encoding="utf-8"):
+            return False
+        old.unlink()
+    except (OSError, UnicodeDecodeError):
+        return False
+    return True
+
+
+async def _register_custom_cards(hass: HomeAssistant) -> None:
+    """Serve the bundled card from the integration folder and load it in the frontend."""
+    if hass.data.get(CARD_REGISTERED):
+        return
+    hass.data[CARD_REGISTERED] = True
+    card_file = Path(__file__).parent / "www" / CARD_FILENAME
+    try:
+        if not await hass.async_add_executor_job(card_file.is_file):
+            _LOGGER.warning("Bundled card file is missing; the card is not available")
             return
-        
-        # Use the correct Home Assistant method
-        # Copy the card to the www directory for access
-        ha_www_dir = Path(hass.config.config_dir) / "www"
-        
-        # Create www directory if it doesn't exist
-        def ensure_www_dir():
-            ha_www_dir.mkdir(parents=True, exist_ok=True)
-        
-        await hass.async_add_executor_job(ensure_www_dir)
-        
-        target_file = ha_www_dir / "schulmanager-schedule-card.js"
-        
-        # Copy file content asynchronously
-        def copy_card():
-            with open(card_file, encoding='utf-8') as src:
-                content = src.read()
-            with open(target_file, 'w', encoding='utf-8') as dst:
-                dst.write(content)
-            _LOGGER.debug("Card file size: %d bytes", len(content))
-            return len(content)
-        
-        file_size = await hass.async_add_executor_job(copy_card)
-        _LOGGER.info("✅ Copied card to: %s (%d bytes)", target_file, file_size)
-        
-        # Verify file exists
-        def verify_card():
-            exists = target_file.exists()
-            size = target_file.stat().st_size if exists else 0
-            return exists, size
-        
-        exists, size = await hass.async_add_executor_job(verify_card)
-        _LOGGER.info("Card verification - Exists: %s, Size: %d bytes", exists, size)
-        
-        if not exists or size == 0:
-            _LOGGER.error("❌ Card file copy failed or empty!")
+        if "frontend" not in hass.config.components:
+            _LOGGER.debug("Frontend not loaded; the schedule card is not registered")
             return
-        
-        # Register with frontend
         from homeassistant.components.frontend import add_extra_js_url
-        card_url = "/local/schulmanager-schedule-card.js"
-        add_extra_js_url(hass, card_url)
-        _LOGGER.info("✅ Added JS URL to frontend: %s", card_url)
-        
-        # Check if card content is valid JavaScript
-        def check_js_content():
-            with open(target_file, encoding='utf-8') as f:
-                content = f.read()
-            has_custom_element = 'customElements.define' in content
-            has_class_def = 'class SchulmanagerScheduleCard' in content
-            return has_custom_element, has_class_def, len(content)
-        
-        has_element, has_class, content_len = await hass.async_add_executor_job(check_js_content)
-        _LOGGER.info("JS Content check - CustomElement: %s, Class: %s, Length: %d", 
-                    has_element, has_class, content_len)
-        
-        _LOGGER.info("🎨 Custom card registration completed successfully")
-        
-    except Exception as e:
-        _LOGGER.error("Failed to register custom cards (%s)", type(e).__name__)
+        from homeassistant.components.http import StaticPathConfig
+        from homeassistant.loader import async_get_integration
+
+        await hass.http.async_register_static_paths(
+            [StaticPathConfig(CARD_URL_PATH, str(card_file), True)]
+        )
+        integration = await async_get_integration(hass, DOMAIN)
+        add_extra_js_url(hass, f"{CARD_URL_PATH}?v={integration.version}")
+        if await hass.async_add_executor_job(_remove_old_card_copy, hass.config.config_dir):
+            _LOGGER.info("Removed the old card copy from the www folder")
+    except Exception as err:  # noqa: BLE001 - the card must never block the setup
+        _LOGGER.error("Failed to register the schedule card (%s)", type(err).__name__)
 
 
 @callback
@@ -679,28 +670,8 @@ def _async_register_services(hass: HomeAssistant) -> None:
         for entry in async_loaded_entries(hass):
             await async_manual_refresh(entry.runtime_data.coordinator)
 
-    def _clear_debug_files() -> None:
-        """Runs in the executor: file system calls block."""
-        from pathlib import Path
-        p = Path(hass.config.path("custom_components", "schulmanager_online", "debug"))
-        if p.exists():
-            for child in p.glob("*"):
-                try:
-                    if child.is_file():
-                        child.unlink()
-                except Exception:
-                    pass
-
-    async def _svc_clear_debug(call: ServiceCall) -> None:
-        # Works on the integration's own debug folder, so it needs no loaded entry.
-        try:
-            await hass.async_add_executor_job(_clear_debug_files)
-        except Exception:
-            _LOGGER.debug("Clear debug failed")
-
     hass.services.async_register(DOMAIN, "clear_cache", _svc_clear_cache)
     hass.services.async_register(DOMAIN, "refresh", _svc_refresh)
-    hass.services.async_register(DOMAIN, "clear_debug", _svc_clear_debug)
 
     # Imported here: __init__ stays importable without the platform modules' imports
     # (the offline tests load it with a minimal set of Home Assistant stubs).

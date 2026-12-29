@@ -137,10 +137,6 @@
       "name": "Atualizar dados agora",
       "description": "Solicita uma atualização imediata (intervalo de 5 minutos entre atualizações manuais)."
     },
-    "clear_debug": {
-      "name": "Limpar arquivos de depuração",
-      "description": "Exclui arquivos de depuração salvos pela integração no host."
-    },
     "get_schedule": {
       "name": "Obter horário",
       "description": "Devolve o plano semanal estruturado (aulas por dia, tempos, alterações) que a integração já tem, p. ex. para a Stundenplan Card. Não contacta o Schulmanager.",

@@ -1,5 +1,34 @@
 # Changelog
 
+## 2.0.0-beta.7 (2026-12-29)
+
+Changes from the review for the HACS default list. Requires aioschulmanager 0.2.1 (adds its `NOTICE`, no code changes).
+
+### Changed
+
+- **The timetable card is served from the integration's own folder** (`/schulmanager_online/schulmanager-schedule-card.js`) instead of being copied to `<config>/www` and loaded from `/local/`. Nothing is written to your configuration folder any more. The old copy is deleted once, and only if it is this card. If you added `/local/schulmanager-schedule-card.js` as a dashboard resource by hand, remove it.
+- **The card shows your real timetable.** It reads the configured sensor and finds the student's **This week** sensor through the entity registry instead of guessing entity IDs, which did not match the integration's entities. The card picker suggests a **This week** sensor.
+- **Hidden input for secrets:** the password (setup, reauthentication, reconfigure) and the pasted single sign-on address are typed into hidden fields.
+- **One account per e-mail address, whatever the case:** `A@x.de` and `a@x.de` are the same account; existing entries are keyed in lower case on the next start.
+- **Less personal data in the history database:** the student's name, class and school details are no longer recorded with every sensor and calendar state (they stay visible as attributes and on the device).
+
+### Removed
+
+- **Breaking: `student_name` is no longer in the `schulmanager_homework_new` and `schulmanager_grade_new` events, and `grade` is no longer in `schulmanager_grade_new`.** Home Assistant stores events in its history database. Use `student_id` to tell students apart and the grade sensors for the value; see [the events guide](documentation/Integration_Events.md).
+- **The `clear_debug` action.** The integration has not written debug files for a long time, so the action had nothing to do.
+
+### Fixed
+
+- A calendar error no longer puts the error text into the entity's attributes, only its type.
+- Sign-in method names from the server are shown as plain text in the single sign-on dialog.
+
+### Documentation
+
+- README: installation starts with the HACS search; the card section describes the served card; a new section lists the servers the integration contacts.
+- `NOTICE` credits MrIcemanLE/Schulmanager-homeassistant for `todo.py`, the schedule export, the homework and grade events, the actions, the calendar highlighting and the Sick Today sensor, and MichelFR/ha-schulmanager-online for the school calendar. The README no longer says the code was written separately.
+- The troubleshooting guide is rewritten for the current version; the sensor reference lists all platforms; the old configuration guide is marked as history; examples use the entity IDs a new installation creates.
+- `strings.json` has the two calendar highlight option labels that the translations already had.
+
 ## 2.0.0-beta.6 (2026-12-23)
 
 ### Changed

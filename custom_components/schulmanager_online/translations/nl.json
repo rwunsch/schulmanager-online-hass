@@ -137,10 +137,6 @@
       "name": "Gegevens nu verversen",
       "description": "Vraagt een onmiddellijke update aan (5 minuten afkoeltijd tussen handmatige updates)."
     },
-    "clear_debug": {
-      "name": "Debugbestanden verwijderen",
-      "description": "Verwijdert door de integratie opgeslagen debugdumps op de host."
-    },
     "get_schedule": {
       "name": "Rooster ophalen",
       "description": "Geeft het gestructureerde weekrooster (lessen per dag, lesuren, wijzigingen) terug dat de integratie al heeft, bijv. voor de Stundenplan Card. Neemt geen contact op met Schulmanager.",

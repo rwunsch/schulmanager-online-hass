@@ -1,15 +1,16 @@
 {
   "domain": "schulmanager_online",
   "name": "Schulmanager Online",
+  "after_dependencies": ["frontend"],
   "categories": ["productivity_information"],
   "codeowners": ["@rwunsch"],
   "config_flow": true,
-  "dependencies": [],
+  "dependencies": ["http"],
   "documentation": "https://github.com/rwunsch/schulmanager-online-hass",
   "integration_type": "service",
   "iot_class": "cloud_polling",
   "issue_tracker": "https://github.com/rwunsch/schulmanager-online-hass/issues",
   "loggers": ["aioschulmanager"],
-  "requirements": ["aioschulmanager==0.2.0"],
-  "version": "2.0.0-beta.6"
+  "requirements": ["aioschulmanager==0.2.1"],
+  "version": "2.0.0-beta.7"
 }

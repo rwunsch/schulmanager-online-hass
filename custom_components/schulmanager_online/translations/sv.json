@@ -137,10 +137,6 @@
       "name": "Uppdatera data nu",
       "description": "Begär omedelbar uppdatering (5-minuters återhämtning mellan manuella uppdateringar)."
     },
-    "clear_debug": {
-      "name": "Radera felsökningsfiler",
-      "description": "Tar bort felsökningsdumpar sparade av integrationen på värden."
-    },
     "get_schedule": {
       "name": "Hämta schema",
       "description": "Returnerar den strukturerade veckoplanen (lektioner per dag, perioder, ändringar) som integrationen redan har, t.ex. för Stundenplan Card. Kontaktar inte Schulmanager.",

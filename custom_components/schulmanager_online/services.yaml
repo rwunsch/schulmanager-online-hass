@@ -8,11 +8,6 @@ refresh:
   description: Manually trigger a data refresh from the Schulmanager API. Limited to once per 5 minutes to prevent throttling.
   fields: {}
 
-clear_debug:
-  name: Clear Debug Files
-  description: Clears all debug dump files from the integration's debug directory
-  fields: {}
-
 get_schedule:
   name: Get schedule
   description: Returns the structured week plan the integration already has (response only, no request to Schulmanager).

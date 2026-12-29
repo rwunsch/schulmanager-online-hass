@@ -8,13 +8,17 @@ or dashboard updates. These are event-bus messages, separate from calendar entri
 
 | Event | Fields |
 | --- | --- |
-| `schulmanager_homework_new` | `student_id`, `student_name`, `subject`, `homework`, `date` |
-| `schulmanager_grade_new` | `student_id`, `student_name`, `subject`, `grade` |
+| `schulmanager_homework_new` | `student_id`, `subject`, `homework`, `date` |
+| `schulmanager_grade_new` | `student_id`, `subject` |
+
+Home Assistant stores every event in its history database. Since 2.0.0 the events
+therefore carry no student name and no grade value: use `student_id` to tell the
+students apart, and the grade sensors for the grade itself.
 
 Values depend on the data returned by the school's API. Homework `subject` and
 `homework` fields are forwarded from the source item; templates should accommodate
 the source's value shape. Grade subjects are resolved from the subject name or
-long name, with a fallback label. Grade values come from the API's `value` field.
+long name, with a fallback label.
 
 The first successful refresh records the existing items without firing events.
 Later refreshes emit an event when an item has a previously unseen key:
@@ -31,7 +35,8 @@ data to be available. Grade fetching is experimental and off by default.
 ## Notify about new homework
 
 Replace the placeholder notification action with your device's actual action.
-Optionally add a condition on `trigger.event.data.student_id` for one student.
+To notify for one student only, add a condition on `trigger.event.data.student_id`
+(the student ID is the `student_id` attribute of that student's sensors).
 
 ```yaml
 alias: School - new homework
@@ -43,7 +48,6 @@ actions:
     data:
       title: "New homework"
       message: >-
-        {{ trigger.event.data.student_name }}:
         {{ trigger.event.data.subject }} —
         {{ trigger.event.data.homework }}
         ({{ trigger.event.data.date }})
@@ -62,8 +66,8 @@ actions:
     data:
       title: "New grade"
       message: >-
-        {{ trigger.event.data.student_name }}:
-        {{ trigger.event.data.subject }} — {{ trigger.event.data.grade }}
+        New grade in {{ trigger.event.data.subject }}. Open the Grades overview
+        sensor to see it.
 mode: queued
 ```
 
