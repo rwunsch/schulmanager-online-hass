@@ -98,12 +98,12 @@ Deletes items from the homework to-do lists that were ticked off more than N day
   
   # Check if there are classes today (sensor state > 0)
   - condition: template
-    value_template: '{{ states("sensor.lessons_today_student_name")|int(0) > 0 }}'
+    value_template: '{{ states("sensor.student_name_lessons_today")|int(0) > 0 }}'
   
   # Additional check: lessons attribute exists and is not empty
   - condition: template
     value_template: >
-      {% set lessons = state_attr("sensor.lessons_today_student_name","lessons") %}
+      {% set lessons = state_attr("sensor.student_name_lessons_today","lessons") %}
       {{ lessons is iterable and lessons|length > 0 }}
   
   actions:
@@ -115,7 +115,7 @@ Deletes items from the homework to-do lists that were ticked off more than N day
         type: tts
       message: >
         <speak>
-          {% set lessons = (state_attr('sensor.lessons_today_student_name','lessons') or []) | sort(attribute='class_hour') %}
+          {% set lessons = (state_attr('sensor.student_name_lessons_today','lessons') or []) | sort(attribute='class_hour') %}
           {% set subjects = lessons | map(attribute='subject_sanitized') | list %}
           Good morning! <break time="400ms"/>
           Today you have the following subjects:
@@ -163,7 +163,7 @@ Deletes items from the homework to-do lists that were ticked off more than N day
     - platform: template
       value_template: >-
         {% set minutes = states('input_number.school_pre_notice_minutes')|int(45) %}
-        {% set lessons = (state_attr('sensor.lessons_today_student_name','lessons') or [])
+        {% set lessons = (state_attr('sensor.student_name_lessons_today','lessons') or [])
            | sort(attribute='class_hour') %}
         {% if lessons|length > 0 and lessons[0].time %}
           {% set start_raw = lessons[0].time.split('-')[0] %}
@@ -180,16 +180,16 @@ Deletes items from the homework to-do lists that were ticked off more than N day
     - condition: time
       weekday: [mon, tue, wed, thu, fri]
     - condition: template
-      value_template: "{{ states('sensor.lessons_today_student_name')|int(0) > 0 }}"
+      value_template: "{{ states('sensor.student_name_lessons_today')|int(0) > 0 }}"
     - condition: template
       value_template: >-
-        {% set lessons = state_attr('sensor.lessons_today_student_name','lessons') %}
+        {% set lessons = state_attr('sensor.student_name_lessons_today','lessons') %}
         {{ lessons is iterable and lessons|length > 0 }}
 
   action:
     - variables:
         minutes_before: "{{ states('input_number.school_pre_notice_minutes')|int(45) }}"
-        lessons: "{{ (state_attr('sensor.lessons_today_student_name','lessons') or [])
+        lessons: "{{ (state_attr('sensor.student_name_lessons_today','lessons') or [])
                      | sort(attribute='class_hour') }}"
         # Extract clean subject names
         subjects: >-
@@ -204,7 +204,7 @@ Deletes items from the homework to-do lists that were ticked off more than N day
         # Get today's exams (if exam sensor exists)
         exams_today: >-
           {% set today = now().date()|string %}
-          {% set exams_all = state_attr('sensor.exams_today_student_name','exams') or [] %}
+          {% set exams_all = state_attr('sensor.student_name_exams_today','exams') or [] %}
           {{ exams_all | selectattr('date','equalto',today) | list }}
         exam_subjects: >-
           {% if exams_today|length > 0 %}
@@ -277,7 +277,7 @@ Deletes items from the homework to-do lists that were ticked off more than N day
   - condition: time
     weekday: [mon, tue, wed, thu, fri]
   - condition: template
-    value_template: '{{ states("sensor.lessons_today_student_name")|int(0) > 0 }}'
+    value_template: '{{ states("sensor.student_name_lessons_today")|int(0) > 0 }}'
   
   actions:
   - action: notify.alexa_media
@@ -287,8 +287,8 @@ Deletes items from the homework to-do lists that were ticked off more than N day
         type: tts
       message: >
         <speak>
-          {% set lessons = (state_attr('sensor.lessons_today_student_name','lessons') or []) | sort(attribute='class_hour') %}
-          {% set changes = (state_attr('sensor.changes_today_student_name','changes') or []) %}
+          {% set lessons = (state_attr('sensor.student_name_lessons_today','lessons') or []) | sort(attribute='class_hour') %}
+          {% set changes = (state_attr('sensor.student_name_changes_today','changes') or []) %}
           
           Good morning! <break time="500ms"/>
           
@@ -332,7 +332,7 @@ Deletes items from the homework to-do lists that were ticked off more than N day
   
   triggers:
   - trigger: state
-    entity_id: sensor.changes_detected_student_name
+    entity_id: sensor.student_name_changes_detected
     not_from: 
     - "No changes"
     - "unavailable"
@@ -347,15 +347,15 @@ Deletes items from the homework to-do lists that were ticked off more than N day
     data:
       title: "📚 Schulmanager: New Substitutions"
       message: >
-        {% set changes = state_attr('sensor.changes_detected_student_name', 'changes') or [] %}
+        {% set changes = state_attr('sensor.student_name_changes_detected', 'changes') or [] %}
         {% if changes|length == 1 %}
           A new substitution was detected:
         {% else %}
           {{ changes|length }} new substitutions were detected:
         {% endif %}
         {% for change in changes[:3] %}
-          • {{ change.current.subject_sanitized if change.current else 'Unknown' }}
-          {% if change.current and change.current.class_hour %} ({{ change.current.class_hour }}. period){% endif %}
+          • {{ change.current.subject if change.current else change.description }}
+          {% if change.class_hour %} ({{ change.class_hour }}. period){% endif %}
         {% endfor %}
         {% if changes|length > 3 %}
           ... and {{ changes|length - 3 }} more
@@ -390,16 +390,16 @@ Deletes items from the homework to-do lists that were ticked off more than N day
   
   # Only if there are classes tomorrow
   - condition: template
-    value_template: '{{ states("sensor.lessons_tomorrow_student_name")|int(0) > 0 }}'
+    value_template: '{{ states("sensor.student_name_lessons_tomorrow")|int(0) > 0 }}'
   
   actions:
   - action: notify.family_devices
     data:
       title: "📅 School Tomorrow"
       message: >
-        {% set lessons = (state_attr('sensor.lessons_tomorrow_student_name','lessons') or []) | sort(attribute='class_hour') %}
+        {% set lessons = (state_attr('sensor.student_name_lessons_tomorrow','lessons') or []) | sort(attribute='class_hour') %}
         {% set subjects = lessons | map(attribute='subject_sanitized') | unique | list %}
-        {% set changes = (state_attr('sensor.changes_today_student_name','changes') or []) %}
+        {% set changes = (state_attr('sensor.student_name_changes_today','changes') or []) %}
         
         Tomorrow {{ lessons|length }} periods are scheduled:
         {{ subjects | join(', ') }}
@@ -432,7 +432,7 @@ Deletes items from the homework to-do lists that were ticked off more than N day
   - condition: time
     weekday: [mon, tue, wed, thu, fri]
   - condition: template
-    value_template: '{{ states("sensor.lessons_today_student_name")|int(0) > 0 }}'
+    value_template: '{{ states("sensor.student_name_lessons_today")|int(0) > 0 }}'
   - condition: state
     entity_id: light.bedroom
     state: 'off'
@@ -470,7 +470,7 @@ Deletes items from the homework to-do lists that were ticked off more than N day
   
   conditions:
   - condition: template
-    value_template: '{{ states("sensor.lessons_tomorrow_student_name")|int(0) > 0 }}'
+    value_template: '{{ states("sensor.student_name_lessons_tomorrow")|int(0) > 0 }}'
   
   actions:
   - action: notify.alexa_media
@@ -480,7 +480,7 @@ Deletes items from the homework to-do lists that were ticked off more than N day
         type: tts
       message: >
         <speak>
-          {% set lessons = (state_attr('sensor.lessons_tomorrow_student_name','lessons') or []) %}
+          {% set lessons = (state_attr('sensor.student_name_lessons_tomorrow','lessons') or []) %}
           {% set subjects = lessons | map(attribute='subject_sanitized') | unique | list %}
           
           Time to pack your school bag for tomorrow! <break time="500ms"/>
@@ -518,30 +518,30 @@ Deletes items from the homework to-do lists that were ticked off more than N day
 # In Lovelace Dashboard
 type: conditional
 conditions:
-  - entity: sensor.lessons_today_student_name
+  - entity: sensor.student_name_lessons_today
     state_not: "0"
 card:
   type: entities
   title: "🏫 Today at School"
   entities:
     - type: custom:template-entity-row
-      entity: sensor.lessons_today_student_name
+      entity: sensor.student_name_lessons_today
       name: "Lessons today"
       state: >
-        {% set lessons = state_attr('sensor.lessons_today_student_name','lessons') or [] %}
+        {% set lessons = state_attr('sensor.student_name_lessons_today','lessons') or [] %}
         {% set subjects = lessons | map(attribute='subject_sanitized') | unique | list %}
         {{ lessons|length }} lessons: {{ subjects | join(', ') }}
     
     - type: conditional
       conditions:
-        - entity: sensor.changes_today_student_name
+        - entity: sensor.student_name_changes_today
           state_not: "0"
       row:
         type: custom:template-entity-row
-        entity: sensor.changes_today_student_name
+        entity: sensor.student_name_changes_today
         name: "⚠️ Substitutions"
         state: >
-          {% set changes = state_attr('sensor.changes_today_student_name','changes') or [] %}
+          {% set changes = state_attr('sensor.student_name_changes_today','changes') or [] %}
           {{ changes|length }} change{% if changes|length != 1 %}s{% endif %}
 ```
 
@@ -555,7 +555,7 @@ template:
   - sensor:
       - name: "Next School Lesson"
         state: >
-          {% set lessons = state_attr('sensor.lessons_today_student_name','lessons') or [] %}
+          {% set lessons = state_attr('sensor.student_name_lessons_today','lessons') or [] %}
           {% set now_time = now().strftime('%H:%M') %}
           {% for lesson in lessons | sort(attribute='class_hour') %}
             {% if lesson.time.split('-')[0] > now_time %}
@@ -568,13 +568,13 @@ template:
         
       - name: "School Subjects Today (short)"
         state: >
-          {% set lessons = state_attr('sensor.lessons_today_student_name','lessons') or [] %}
+          {% set lessons = state_attr('sensor.student_name_lessons_today','lessons') or [] %}
           {% set subjects = lessons | map(attribute='subject_abbreviation') | unique | list %}
           {{ subjects | join(', ') if subjects else 'No school' }}
         
       - name: "Substitutions Today (count)"
         state: >
-          {% set lessons = state_attr('sensor.lessons_today_student_name','lessons') or [] %}
+          {% set lessons = state_attr('sensor.student_name_lessons_today','lessons') or [] %}
           {{ lessons | selectattr('is_substitution', 'equalto', true) | list | length }}
 ```
 
@@ -590,7 +590,7 @@ template:
 
 ```yaml
 # Test template in Developer Tools
-{% set lessons = state_attr('sensor.lessons_today_student_name','lessons') or [] %}
+{% set lessons = state_attr('sensor.student_name_lessons_today','lessons') or [] %}
 {% for lesson in lessons %}
   Original: {{ lesson.subject }}
   Abbreviation: {{ lesson.subject_abbreviation }}  
@@ -603,7 +603,7 @@ template:
 
 Always use fallbacks in templates:
 ```yaml
-{% set lessons = (state_attr('sensor.lessons_today_student_name','lessons') or []) %}
+{% set lessons = (state_attr('sensor.student_name_lessons_today','lessons') or []) %}
 ```
 
 All examples use the new unified sensor attributes and the `subject_sanitized` field for optimal user-friendliness! 🎯

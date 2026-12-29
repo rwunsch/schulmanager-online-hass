@@ -191,13 +191,13 @@ The integration talks to `login.schulmanager-online.de`. To learn the current ve
 type: entities
 title: School
 entities:
-  - entity: sensor.current_lesson_your_student
+  - entity: sensor.your_student_current_lesson
     name: Current lesson
-  - entity: sensor.next_lesson_your_student
+  - entity: sensor.your_student_next_lesson
     name: Next lesson
-  - entity: sensor.lessons_today_your_student
+  - entity: sensor.your_student_lessons_today
     name: Lessons today
-  - entity: sensor.lessons_changes_today_your_student
+  - entity: sensor.your_student_changes_today
     name: Changes today
 ```
 
@@ -207,7 +207,7 @@ entities:
 type: entities
 title: Next week
 entities:
-  - entity: sensor.lessons_next_week_your_student
+  - entity: sensor.your_student_lessons_next_week
     name: Lessons, events, and cancellations
     secondary_info: last-changed
 ```
@@ -217,7 +217,7 @@ To build a grid or a custom card, use the sensor's `lessons` attribute. Each row
 For example, a template can show the event periods without counting the cancelled originals again:
 
 ```jinja
-{% set events = state_attr('sensor.lessons_next_week_your_student', 'events') or [] %}
+{% set events = state_attr('sensor.your_student_lessons_next_week', 'events') or [] %}
 {% for event in events %}
 {{ event.title }} on {{ event.date }}: periods {{ event.periods | join(', ') }}
 {% endfor %}
@@ -229,9 +229,9 @@ For example, a template can show the event periods without counting the cancelle
 type: calendar
 initial_view: listWeek
 entities:
-  - calendar.lessons_your_student
-  - calendar.homework_your_student
-  - calendar.exams_your_student
+  - calendar.your_student_lessons
+  - calendar.your_student_homework
+  - calendar.your_student_exams
 ```
 
 Homework and exam calendar entities only exist when their options are enabled.
@@ -254,13 +254,13 @@ Notify when the state of the next-week summary changes:
 alias: School schedule update
 triggers:
   - trigger: state
-    entity_id: sensor.lessons_next_week_your_student
+    entity_id: sensor.your_student_lessons_next_week
 actions:
   - action: notify.mobile_app_phone
     data:
       title: School timetable update
       message: >-
-        {{ states('sensor.lessons_next_week_your_student') }}
+        {{ states('sensor.your_student_lessons_next_week') }}
 mode: single
 ```
 
@@ -320,7 +320,7 @@ This project is not affiliated with Schulmanager Online. Licensed under the [Apa
 - **Robert Wunsch ([@rwunsch](https://github.com/rwunsch))** — the original integration.
 - **[@tkarle](https://github.com/tkarle)** — the fork merged in v2.0: independent updates per school and module, original lesson values, grades, calendar fixes, dashboard gallery, tests and much of the documentation.
 - **[@cpetry](https://github.com/cpetry)** — asynchronous-operation and logging improvements, additional checks, and the correction to the tomorrow lesson count.
-- **[MrIcemanLE/Schulmanager-homeassistant](https://github.com/MrIcemanLE/Schulmanager-homeassistant)** — an independent integration that worked out the two-factor login and the login by user ID. The code here was written separately.
-- **[MichelFR/ha-schulmanager-online](https://github.com/MichelFR/ha-schulmanager-online)** — an independent integration whose endpoints and formats the school-account sign-in and the absence statistics follow (MIT, see `NOTICE`).
+- **[MrIcemanLE/Schulmanager-homeassistant](https://github.com/MrIcemanLE/Schulmanager-homeassistant)** — an independent integration that worked out the two-factor login and the login by user ID. Several parts here follow its code: the schedule export, the homework and grade events, the actions, the calendar highlighting, the sick-note and class-book requests, the teacher timetable and the to-do lists (MIT, see `NOTICE`).
+- **[MichelFR/ha-schulmanager-online](https://github.com/MichelFR/ha-schulmanager-online)** — an independent integration whose endpoints and formats the school-account sign-in, the absence statistics and the school calendar follow (MIT, see `NOTICE`).
 
 Thank you to everyone who contributes code, reports issues, tests changes or improves the documentation. The complete history is on the [contributors page](https://github.com/rwunsch/schulmanager-online-hass/graphs/contributors) and in the Git history.

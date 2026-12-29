@@ -42,6 +42,19 @@ from the file of the same name in MrIcemanLE/Schulmanager-homeassistant
 of it, used under the MIT License reproduced above (Copyright (c) 2025
 Schulmanager Home Assistant Integration).
 
+The following also follow MrIcemanLE/Schulmanager-homeassistant
+(https://github.com/MrIcemanLE/Schulmanager-homeassistant), used under the MIT
+License reproduced above (Copyright (c) 2025 Schulmanager Home Assistant
+Integration):
+- custom_components/schulmanager_online/schedule_export.py: its schedule_export.py
+  (time conversion, duplicate lesson IDs, special-lesson changes, teachers);
+- the events schulmanager_homework_new and schulmanager_grade_new and their
+  detection in coordinator.py (seen sets, homework keys, seeding);
+- the clear_cache and refresh actions with their cooldown;
+- the calendar options schedule_highlight and
+  schedule_hide_cancelled_no_highlight and their handling in calendar.py;
+- the Sick Today binary sensor in sensitive_entities.py.
+
 The absence statistics in custom_components/schulmanager_online/sensitive.py follow
 the request shapes and the summation of MichelFR/ha-schulmanager-online
 (https://github.com/MichelFR/ha-schulmanager-online), used under the MIT License
@@ -75,3 +88,9 @@ License:
   LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
   OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
   SOFTWARE.
+
+The school calendar (custom_components/schulmanager_online/school_calendar.py and
+the school event parsing in the aioschulmanager library) follows the requests,
+the SchoolEvent model and the holiday category of MichelFR/ha-schulmanager-online
+(https://github.com/MichelFR/ha-schulmanager-online), used under the MIT License
+reproduced above (Copyright (c) 2026 Michel Ferreira Ribeiro).

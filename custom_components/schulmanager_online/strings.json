@@ -26,7 +26,9 @@
           "include_exams": "Include exams/tests",
           "include_letters": "Include letters/messages",
           "include_grades": "Include grades (experimental)",
-          "include_messages": "Include unread messages"
+          "include_messages": "Include unread messages",
+          "schedule_highlight": "Highlight schedule changes (use emojis)",
+          "schedule_hide_cancelled_no_highlight": "Hide cancellations when highlight is off"
         }
       },
       "reauth_confirm": {
@@ -112,7 +114,9 @@
           "excluded_subjects": "Exclude subjects from the schedule (comma-separated abbreviations)",
           "include_sick_notes": "Load sick notes (sensitive)",
           "include_classbook": "Load class book entries (sensitive)",
-          "include_absences": "Load absence statistics (sensitive)"
+          "include_absences": "Load absence statistics (sensitive)",
+          "schedule_highlight": "Highlight schedule changes (use emojis)",
+          "schedule_hide_cancelled_no_highlight": "Hide cancellations when highlight is off"
         },
         "data_description": {
           "include_learning": "Shows the number of new learning units per course. Only the course list and the new-unit counts are read; a unit is never opened, so nothing is marked as seen.",

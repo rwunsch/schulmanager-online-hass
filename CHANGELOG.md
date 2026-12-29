@@ -24,7 +24,9 @@ Changes from the review for the HACS default list.
 ### Documentation
 
 - README: installation starts with the HACS search; the card section describes the served card; a new section lists the servers the integration contacts.
-- `NOTICE` credits MrIcemanLE/Schulmanager-homeassistant for `todo.py`.
+- `NOTICE` credits MrIcemanLE/Schulmanager-homeassistant for `todo.py`, the schedule export, the homework and grade events, the actions, the calendar highlighting and the Sick Today sensor, and MichelFR/ha-schulmanager-online for the school calendar. The README no longer says the code was written separately.
+- The troubleshooting guide is rewritten for the current version; the sensor reference lists all platforms; the old configuration guide is marked as history; examples use the entity IDs a new installation creates.
+- `strings.json` has the two calendar highlight option labels that the translations already had.
 
 ## 2.0.0-beta.6 (2026-12-23)
 

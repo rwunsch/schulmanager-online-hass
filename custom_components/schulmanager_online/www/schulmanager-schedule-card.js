@@ -19,6 +19,9 @@
  * @author Fixed for column flow and sensor data
  */
 
+// Translation key of the integration's "This week" sensor (const.SENSOR_THIS_WEEK).
+const WEEK_TRANSLATION_KEY = 'lessons_this_week';
+
 class SchulmanagerScheduleCard extends HTMLElement {
   constructor() {
     super();
@@ -84,7 +87,7 @@ class SchulmanagerScheduleCard extends HTMLElement {
    */
   static getStubConfig(hass) {
     const week = Object.values((hass && hass.entities) || {}).find(entry =>
-      entry.platform === 'schulmanager_online' && entry.translation_key === 'this_week');
+      entry.platform === 'schulmanager_online' && entry.translation_key === WEEK_TRANSLATION_KEY);
     return { entity: week ? week.entity_id : '' };
   }
 
@@ -268,11 +271,11 @@ class SchulmanagerScheduleCard extends HTMLElement {
     const registry = (this._hass && this._hass.entities) || {};
     const entry = registry[configured];
     if (entry && entry.platform === 'schulmanager_online' && entry.device_id &&
-        entry.translation_key !== 'this_week') {
+        entry.translation_key !== WEEK_TRANSLATION_KEY) {
       const week = Object.values(registry).find(other =>
         other.platform === 'schulmanager_online' &&
         other.device_id === entry.device_id &&
-        other.translation_key === 'this_week');
+        other.translation_key === WEEK_TRANSLATION_KEY);
       if (week) ids.push(week.entity_id);
     }
     return ids;

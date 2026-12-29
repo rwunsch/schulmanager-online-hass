@@ -35,7 +35,7 @@ it. The entity ID below is only a placeholder:
 
 ```yaml
 type: custom:schulmanager-schedule-card
-entity: sensor.schulmanager_your_student_this_week
+entity: sensor.your_student_lessons_this_week
 view: weekly_matrix
 title: School timetable
 ```

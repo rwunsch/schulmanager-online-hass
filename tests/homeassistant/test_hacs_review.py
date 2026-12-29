@@ -130,3 +130,12 @@ async def test_old_entry_with_upper_case_address_is_keyed_in_lower_case(hass, se
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
     assert entry.unique_id == "a@example.com"
+
+
+def test_card_looks_for_the_real_week_sensor_key():
+    from custom_components.schulmanager_online.const import SENSOR_THIS_WEEK
+
+    card = (
+        Path(__file__).parents[2] / "custom_components" / "schulmanager_online" / "www" / CARD_FILENAME
+    ).read_text(encoding="utf-8")
+    assert f"const WEEK_TRANSLATION_KEY = '{SENSOR_THIS_WEEK}';" in card
