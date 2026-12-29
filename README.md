@@ -148,7 +148,7 @@ If the search finds nothing, the integration is not in the HACS default list yet
 
 ### Manual
 
-Copy `custom_components/schulmanager_online` from a release into `<config>/custom_components/schulmanager_online`, then restart Home Assistant and add the integration from **Settings → Devices & services**.
+Download `schulmanager_online.zip` from a [release](https://github.com/rwunsch/schulmanager-online-hass/releases) and unpack it into `<config>/custom_components/schulmanager_online` (the ZIP holds the folder's contents), then restart Home Assistant and add the integration from **Settings → Devices & services**.
 
 ## Setup and options
 
@@ -314,6 +314,7 @@ This project is not affiliated with Schulmanager Online. Licensed under the [Apa
 1. Prepare the version in the integration manifest and the matching section in `CHANGELOG.md` in a pull request.
 2. After merging, confirm that HACS, Hassfest and the offline tests pass on the release commit on `main`. Create and push the tag `vX.Y.Z` at that exact commit.
 3. Publish the GitHub release with the title **Schulmanager Online vX.Y.Z** and the notes from the matching changelog section at the tagged commit. With GitHub CLI, use `gh release create vX.Y.Z --verify-tag --title "Schulmanager Online vX.Y.Z" --notes-file release-notes.md`.
+4. The workflow **Attach the integration ZIP to the release** then adds `schulmanager_online.zip`, which HACS installs (`zip_release` in `hacs.json`). It stops if the manifest version does not match the tag. Check that the file is on the release; to add it to an existing release, run the workflow by hand with the tag.
 
 ## Authors and acknowledgements
 

@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.0.1 (2026-12-29)
+
+No changes to the integration itself.
+
+### Changed
+
+- **HACS installs the integration from `schulmanager_online.zip`.** Each release now carries this file, built by a workflow from the integration folder. HACS downloads it instead of the single files (`zip_release` in `hacs.json`), and GitHub counts the downloads, so HACS can show how often it was installed. For a manual installation, unpack the ZIP into `<config>/custom_components/schulmanager_online`.
+
 ## 2.0.0 (2026-12-29)
 
 The first full release of version 2.0. It contains all changes of 2.0.0-beta.1 to 2.0.0-beta.7 below; there are no code changes since beta.7.
