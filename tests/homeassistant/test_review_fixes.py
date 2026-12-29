@@ -257,3 +257,5 @@ async def test_new_homework_event_only_after_a_successful_first_fetch(hass, serv
     freezer.move_to(local(2027, 1, 11, 9, 0))  # the server now lists Monday's homework
     await refresh(hass, entry)
     assert [e.data["date"] for e in events] == ["2027-01-11"]
+    # No name and no other personal fields in the recorded event.
+    assert set(events[0].data) == {"student_id", "subject", "homework", "date"}

@@ -14,6 +14,7 @@ Changes from the review for the HACS default list.
 
 ### Removed
 
+- **Breaking: `student_name` is no longer in the `schulmanager_homework_new` and `schulmanager_grade_new` events, and `grade` is no longer in `schulmanager_grade_new`.** Home Assistant stores events in its history database. Use `student_id` to tell students apart and the grade sensors for the value; see [the events guide](documentation/Integration_Events.md).
 - **The `clear_debug` action.** The integration has not written debug files for a long time, so the action had nothing to do.
 
 ### Fixed

@@ -1017,16 +1017,17 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
         return fresh
 
     async def _detect_and_fire_events(self, data: Dict[str, Any]) -> None:
-        """Detect new homework and grades and fire Home Assistant events."""
+        """Detect new homework and grades and fire Home Assistant events.
+
+        Events land in the recorder's events table: no names and no grade values.
+        Automations get the student from student_id and the grade from the sensors.
+        """
         for student_id, student_data in data.get("students", {}).items():
-            info = student_data.get("info", {})
-            name = f"{info.get('firstname', '')} {info.get('lastname', '')}".strip()
             for item in self._fresh_items(student_id, student_data, "homework"):
                 self.hass.bus.async_fire(
                     "schulmanager_homework_new",
                     {
                         "student_id": student_id,
-                        "student_name": name,
                         "subject": homework_subject(item),
                         "homework": homework_text(item),
                         "date": item.get("date", ""),
@@ -1043,9 +1044,7 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
                     "schulmanager_grade_new",
                     {
                         "student_id": student_id,
-                        "student_name": name,
                         "subject": subject_name,
-                        "grade": g.get("value", ""),
                     },
                 )
                 _LOGGER.debug("Fired schulmanager_grade_new event")

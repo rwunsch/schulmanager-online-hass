@@ -68,10 +68,9 @@ entry types `{name, entries: [{date, text, teacher, taughtLesson: {subject}}]}`.
 
 Home Assistant's recorder stores every event in its `events` table, so an event
 payload ends up in the history database and in backups. The class book event
-therefore carries no names and no text. Two older events do carry personal data:
-`schulmanager_grade_new` (`student_name`, `subject`, `grade`) and
-`schulmanager_homework_new` (`student_name`, `subject`, `homework` text), see
-[Homework and grade events](Integration_Events.md). To keep any of them out of the
+therefore carries no names and no text. Since 2.0.0 the grade and homework events
+carry no names or grade values either; `schulmanager_homework_new` still carries
+the homework text, see [Homework and grade events](Integration_Events.md). To keep any of them out of the
 database, exclude the event types in `configuration.yaml`:
 
 ```yaml

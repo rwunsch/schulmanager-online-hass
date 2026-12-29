@@ -268,7 +268,7 @@ For detailed changes, read the `changes` attribute from the **Changes Detected**
 
 ### New homework and grade events
 
-The integration also fires `schulmanager_homework_new` and `schulmanager_grade_new` on Home Assistant's event bus. Both include `student_id`, `student_name` and `subject`; homework events add `homework` and `date`, while grade events add `grade`. Grade fetching must be enabled for grade events.
+The integration also fires `schulmanager_homework_new` and `schulmanager_grade_new` on Home Assistant's event bus. Both include `student_id` and `subject`; homework events add `homework` and `date`. They carry no student name and no grade value, because Home Assistant stores events in its history database; read the grade from the grade sensors. Grade fetching must be enabled for grade events.
 
 The first successful load seeds the known items without notifying about existing homework or grades. Later refreshes emit events for newly seen keys. This tracking is held in memory and starts again after the integration restarts. The events do not create notifications by themselves. See [event payloads and notification examples](documentation/Integration_Events.md).
 
