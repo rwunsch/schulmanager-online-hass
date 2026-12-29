@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.0.0 (2026-12-29)
+
+The first full release of version 2.0. It contains all changes of 2.0.0-beta.1 to 2.0.0-beta.7 below; there are no code changes since beta.7.
+
+Highlights: two-factor login, several schools under one e-mail address, school-account (single sign-on) login (experimental), homework to-do lists, sensors for unread letters and messages, school calendar with holidays, opt-in sick notes, class book and absences, the API client in the separate library aioschulmanager, and the changes from the review for the HACS default list (beta.7).
+
+**Breaking changes since 1.x:** the `schulmanager_homework_new` and `schulmanager_grade_new` events no longer carry `student_name`, and the grade event no longer carries `grade` (beta.7); the `clear_debug` action is gone (beta.7); the timetable card is served from `/schulmanager_online/schulmanager-schedule-card.js` instead of `/local/` (beta.7); "Homework Overdue" reports `unknown`, because Schulmanager has no due date or completed state, and the homework `date` is the lesson date (beta.2); friendly names are shorter, while existing entity IDs stay the same (beta.2). Read the beta sections below before updating from 1.x.
+
 ## 2.0.0-beta.7 (2026-12-29)
 
 Changes from the review for the HACS default list. Requires aioschulmanager 0.2.1 (adds its `NOTICE`, no code changes).
