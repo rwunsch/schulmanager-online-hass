@@ -137,10 +137,6 @@
       "name": "Opdater data nu",
       "description": "Anmoder om øjeblikkelig opdatering (5-minutters afkølingsperiode mellem manuelle opdateringer)."
     },
-    "clear_debug": {
-      "name": "Slet fejlfindingsfiler",
-      "description": "Sletter fejlfindingsdumps gemt af integrationen på værten."
-    },
     "get_schedule": {
       "name": "Hent skema",
       "description": "Returnerer den strukturerede ugeplan (lektioner pr. dag, perioder, ændringer), som integrationen allerede har, f.eks. til Stundenplan Card. Kontakter ikke Schulmanager.",

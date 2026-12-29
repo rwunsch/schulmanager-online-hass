@@ -137,10 +137,6 @@
       "name": "Daten jetzt aktualisieren",
       "description": "Fordert sofort eine Aktualisierung an (5 Minuten Abkühlzeit zwischen manuellen Aktualisierungen)."
     },
-    "clear_debug": {
-      "name": "Debug-Dateien löschen",
-      "description": "Löscht von der Integration erstellte Debug-Dumps auf dem Host."
-    },
     "get_schedule": {
       "name": "Stundenplan abrufen",
       "description": "Liefert den strukturierten Wochenplan (Stunden je Tag, Stundenraster, Änderungen), den die Integration bereits hat, z. B. für die Stundenplan Card. Fragt Schulmanager nicht ab.",

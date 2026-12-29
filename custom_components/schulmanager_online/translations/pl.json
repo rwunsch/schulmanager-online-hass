@@ -137,10 +137,6 @@
       "name": "Odśwież dane teraz",
       "description": "Żąda natychmiastowej aktualizacji (5 minut przerwy między ręcznymi aktualizacjami)."
     },
-    "clear_debug": {
-      "name": "Wyczyść pliki debugowania",
-      "description": "Usuwa zrzuty debugowania zapisane przez integrację na hoście."
-    },
     "get_schedule": {
       "name": "Pobierz plan lekcji",
       "description": "Zwraca uporządkowany plan tygodnia (lekcje na dzień, godziny lekcyjne, zmiany), który integracja już ma, np. dla Stundenplan Card. Nie łączy się z Schulmanager.",

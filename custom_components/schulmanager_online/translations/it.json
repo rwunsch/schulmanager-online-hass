@@ -137,10 +137,6 @@
       "name": "Aggiorna dati ora",
       "description": "Richiede un aggiornamento immediato (raffreddamento di 5 minuti tra aggiornamenti manuali)."
     },
-    "clear_debug": {
-      "name": "Cancella file di debug",
-      "description": "Elimina i dump di debug salvati dall'integrazione sull'host."
-    },
     "get_schedule": {
       "name": "Ottieni orario",
       "description": "Restituisce il piano settimanale strutturato (lezioni per giorno, ore, modifiche) già disponibile nell'integrazione, ad es. per la Stundenplan Card. Non contatta Schulmanager.",

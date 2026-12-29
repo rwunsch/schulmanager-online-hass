@@ -1,5 +1,31 @@
 # Changelog
 
+## 2.0.0 (unreleased)
+
+Changes from the review for the HACS default list.
+
+### Changed
+
+- **The timetable card is served from the integration's own folder** (`/schulmanager_online/schulmanager-schedule-card.js`) instead of being copied to `<config>/www` and loaded from `/local/`. Nothing is written to your configuration folder any more. The old copy is deleted once, and only if it is this card. If you added `/local/schulmanager-schedule-card.js` as a dashboard resource by hand, remove it.
+- **The card shows your real timetable.** It reads the configured sensor and finds the student's **This week** sensor through the entity registry instead of guessing entity IDs, which did not match the integration's entities. The card picker suggests a **This week** sensor.
+- **Hidden input for secrets:** the password (setup, reauthentication, reconfigure) and the pasted single sign-on address are typed into hidden fields.
+- **One account per e-mail address, whatever the case:** `A@x.de` and `a@x.de` are the same account; existing entries are keyed in lower case on the next start.
+- **Less personal data in the history database:** the student's name, class and school details are no longer recorded with every sensor and calendar state (they stay visible as attributes and on the device).
+
+### Removed
+
+- **The `clear_debug` action.** The integration has not written debug files for a long time, so the action had nothing to do.
+
+### Fixed
+
+- A calendar error no longer puts the error text into the entity's attributes, only its type.
+- Sign-in method names from the server are shown as plain text in the single sign-on dialog.
+
+### Documentation
+
+- README: installation starts with the HACS search; the card section describes the served card; a new section lists the servers the integration contacts.
+- `NOTICE` credits MrIcemanLE/Schulmanager-homeassistant for `todo.py`.
+
 ## 2.0.0-beta.6 (2026-12-23)
 
 ### Changed

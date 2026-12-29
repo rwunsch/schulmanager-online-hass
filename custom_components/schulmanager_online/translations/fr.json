@@ -137,10 +137,6 @@
       "name": "Actualiser les données maintenant",
       "description": "Demande une mise à jour immédiate (refroidissement de 5 minutes entre les actualisations manuelles)."
     },
-    "clear_debug": {
-      "name": "Supprimer les fichiers de débogage",
-      "description": "Supprime les fichiers de débogage enregistrés par l'intégration sur l'hôte."
-    },
     "get_schedule": {
       "name": "Obtenir l'emploi du temps",
       "description": "Renvoie le planning hebdomadaire structuré (cours par jour, créneaux, modifications) dont l'intégration dispose déjà, par ex. pour la Stundenplan Card. Ne contacte pas Schulmanager.",

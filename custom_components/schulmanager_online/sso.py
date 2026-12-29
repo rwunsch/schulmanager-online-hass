@@ -30,6 +30,7 @@ import voluptuous as vol
 from homeassistant import config_entries
 from homeassistant.data_entry_flow import FlowResult
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.selector import TextSelector, TextSelectorConfig, TextSelectorType
 
 from .accounts import async_load_school
 from aioschulmanager import (
@@ -230,7 +231,12 @@ def links_markdown(methods: List[SsoMethod]) -> str:
     """The sign-in links for the dialog, or the generic start page."""
     if not methods:
         return f"- [{API_BASE_URL}]({API_BASE_URL})"
-    return "\n".join(f"- [{method.label}]({method.url})" for method in methods)
+    return "\n".join(f"- [{_markdown_text(method.label)}]({method.url})" for method in methods)
+
+
+def _markdown_text(text: str) -> str:
+    """A label from the server as plain text in a Markdown link (no nested links)."""
+    return re.sub(r"([\\`*_\[\]()<>#!|])", r"\\\1", text)
 
 
 @dataclass
@@ -288,7 +294,10 @@ def _error_key(err: Exception) -> str:
 
 
 STEP_SSO_SCHEMA = vol.Schema({vol.Optional(CONF_SCHOOL_QUERY): str})
-STEP_SSO_URL_SCHEMA = vol.Schema({vol.Required(CONF_SSO_URL): str})
+# The pasted address signs in without a password: typed into a hidden field.
+STEP_SSO_URL_SCHEMA = vol.Schema({
+    vol.Required(CONF_SSO_URL): TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD))
+})
 
 
 if TYPE_CHECKING:

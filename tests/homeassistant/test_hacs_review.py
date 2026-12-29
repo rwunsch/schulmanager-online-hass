@@ -6,6 +6,8 @@ import pytest
 
 from homeassistant.helpers.selector import TextSelector, TextSelectorType
 
+from test_http import add, server  # noqa: F401  (fixture)
+
 from custom_components.schulmanager_online import (
     CARD_FILENAME,
     CARD_REGISTERED,
@@ -90,3 +92,41 @@ def test_password_fields_are_hidden():
         field = next(value for key, value in schema.schema.items() if str(key) == "password")
         assert isinstance(field, TextSelector)
         assert field.config["type"] == TextSelectorType.PASSWORD
+
+
+def test_sso_address_field_is_hidden():
+    from custom_components.schulmanager_online.sso import STEP_SSO_URL_SCHEMA
+
+    (field,) = STEP_SSO_URL_SCHEMA.schema.values()
+    assert isinstance(field, TextSelector)
+    assert field.config["type"] == TextSelectorType.PASSWORD
+
+
+def test_server_labels_cannot_add_links_to_the_dialog():
+    from custom_components.schulmanager_online.sso import _markdown_text
+
+    assert _markdown_text("x](https://phish") == "x\\]\\(https://phish"
+    assert _markdown_text("IServ") == "IServ"
+
+
+async def test_same_address_in_other_case_is_the_same_account(hass, enable_custom_integrations):
+    from homeassistant.data_entry_flow import FlowResultType
+    from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+    MockConfigEntry(domain="schulmanager_online", unique_id="parent@example.org", data={}).add_to_hass(hass)
+    result = await hass.config_entries.flow.async_init("schulmanager_online", context={"source": "user"})
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {"next_step_id": "credentials"})
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"email": " Parent@Example.org ", "password": "x"}
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+
+
+async def test_old_entry_with_upper_case_address_is_keyed_in_lower_case(hass, server):  # noqa: F811
+    entry = await add(hass)
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    hass.config_entries.async_update_entry(entry, unique_id="A@Example.com")
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.unique_id == "a@example.com"

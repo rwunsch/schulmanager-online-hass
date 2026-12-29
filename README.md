@@ -152,7 +152,7 @@ Copy `custom_components/schulmanager_online` from a release into `<config>/custo
 
 ## Setup and options
 
-Sign in with the email address and password for your Schulmanager Online account. To connect another account with a different email address, use **Add integration** again. If one login already gives you access to several schools, setup discovers the schools and their students in a single entry.
+Sign in with the email address and password for your Schulmanager Online account. To connect another account with a different email address, use **Add integration** again; the same address in other upper or lower case counts as the same account. If one login already gives you access to several schools, setup discovers the schools and their students in a single entry.
 
 If your account uses two-factor login, setup asks for the code from the e-mail or your authenticator app, one school at a time. You normally need it only once.
 
@@ -178,6 +178,10 @@ In the integration's **Configure** dialog, you can set:
 | Load sick notes / class book entries / absence statistics (sensitive) | Sensitive data about your child, see [Sensitive modules](documentation/Sensitive_Modules.md) | Off |
 
 The integration polls Schulmanager Online every 15 minutes. Timetable sensor calculations use Home Assistant's configured local time zone.
+
+### Which servers it contacts
+
+The integration talks to `login.schulmanager-online.de`. To learn the current version of the Schulmanager web app, which the API expects, it also downloads that web app's public JavaScript files from the addresses the Schulmanager login page names (these can be on a content delivery network). These downloads carry no login, cookie or personal data. Nothing is sent anywhere else.
 
 ## Dashboard examples
 
@@ -274,7 +278,6 @@ The integration provides these `schulmanager_online` services:
 
 - `refresh`: request an immediate data refresh; limited to once every five minutes.
 - `clear_cache`: clear cached authentication tokens so the next update authenticates again.
-- `clear_debug`: remove debug dump files created by the integration.
 - `get_schedule`: response-only; returns the structured week plan the integration already has (lessons per day with times, period, subject, course, teachers, rooms, status and changes), optionally for one `config_entry_id` or `student_id`. It does not contact Schulmanager. The format follows the `get_schedule` contract of the [Stundenplan Suite](https://github.com/fabel-smith/stundenplan-suite); the suite currently calls this action only under the domain `schulmanager`, see [School calendar](documentation/School_Calendar.md#schulmanager_onlineget_schedule).
 
 ## Troubleshooting

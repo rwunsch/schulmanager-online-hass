@@ -124,6 +124,16 @@ def _count_device_refusal(hass: HomeAssistant, entry: ConfigEntry, school_id: An
 async def async_setup_entry(hass: HomeAssistant, entry: SchulmanagerConfigEntry) -> bool:
     """Set up Schulmanager Online from a config entry."""
     email = entry.data[CONF_EMAIL]
+    # Password entries are keyed by the e-mail address without case (since 2.0.0).
+    unique_id = getattr(entry, "unique_id", None)
+    if (
+        isinstance(unique_id, str)
+        and not unique_id.startswith("sso_")
+        and unique_id != unique_id.casefold()
+        and hass.config_entries.async_entry_for_domain_unique_id(DOMAIN, unique_id.casefold())
+        is None
+    ):
+        hass.config_entries.async_update_entry(entry, unique_id=unique_id.casefold())
     password = entry.data[CONF_PASSWORD]
     # Entries from before the school list only knew one school, or none by ID.
     schools = [dict(school) for school in entry.data.get("schools") or []] or [{
@@ -660,28 +670,8 @@ def _async_register_services(hass: HomeAssistant) -> None:
         for entry in async_loaded_entries(hass):
             await async_manual_refresh(entry.runtime_data.coordinator)
 
-    def _clear_debug_files() -> None:
-        """Runs in the executor: file system calls block."""
-        from pathlib import Path
-        p = Path(hass.config.path("custom_components", "schulmanager_online", "debug"))
-        if p.exists():
-            for child in p.glob("*"):
-                try:
-                    if child.is_file():
-                        child.unlink()
-                except Exception:
-                    pass
-
-    async def _svc_clear_debug(call: ServiceCall) -> None:
-        # Works on the integration's own debug folder, so it needs no loaded entry.
-        try:
-            await hass.async_add_executor_job(_clear_debug_files)
-        except Exception:
-            _LOGGER.debug("Clear debug failed")
-
     hass.services.async_register(DOMAIN, "clear_cache", _svc_clear_cache)
     hass.services.async_register(DOMAIN, "refresh", _svc_refresh)
-    hass.services.async_register(DOMAIN, "clear_debug", _svc_clear_debug)
 
     # Imported here: __init__ stays importable without the platform modules' imports
     # (the offline tests load it with a minimal set of Home Assistant stubs).

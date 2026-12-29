@@ -133,10 +133,6 @@
       "name": "Refresh data now",
       "description": "Requests an immediate update (5-minute cooldown between manual refreshes)."
     },
-    "clear_debug": {
-      "name": "Clear debug files",
-      "description": "Deletes debug dumps stored by the integration on the host."
-    },
     "get_schedule": {
       "name": "Get schedule",
       "description": "Returns the structured week plan (lessons per day, periods, changes) that the integration already has, e.g. for the Stundenplan Card. Does not contact Schulmanager.",
