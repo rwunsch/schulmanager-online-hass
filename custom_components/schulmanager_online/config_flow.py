@@ -11,6 +11,11 @@ from homeassistant.const import CONF_EMAIL, CONF_PASSWORD
 from homeassistant.data_entry_flow import FlowResult
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.selector import (
+    TextSelector,
+    TextSelectorConfig,
+    TextSelectorType,
+)
 
 from .accounts import AccountLogin, async_update_school, login_issue_id
 from aioschulmanager import SchulmanagerTwoFactorError, failure_reason
@@ -29,15 +34,23 @@ _LOGGER = logging.getLogger(__name__)
 
 CONF_CODE = "code"
 
+# The password is typed into a hidden field; the e-mail field offers address autofill.
+PASSWORD_SELECTOR = TextSelector(
+    TextSelectorConfig(type=TextSelectorType.PASSWORD, autocomplete="current-password")
+)
+EMAIL_SELECTOR = TextSelector(
+    TextSelectorConfig(type=TextSelectorType.EMAIL, autocomplete="username")
+)
+
 STEP_USER_DATA_SCHEMA = vol.Schema(
     {
-        vol.Required(CONF_EMAIL): str,
-        vol.Required(CONF_PASSWORD): str,
+        vol.Required(CONF_EMAIL): EMAIL_SELECTOR,
+        vol.Required(CONF_PASSWORD): PASSWORD_SELECTOR,
     }
 )
 
 # An empty password keeps the stored one, for example to enter a new code only.
-STEP_PASSWORD_DATA_SCHEMA = vol.Schema({vol.Optional(CONF_PASSWORD): str})
+STEP_PASSWORD_DATA_SCHEMA = vol.Schema({vol.Optional(CONF_PASSWORD): PASSWORD_SELECTOR})
 STEP_CODE_DATA_SCHEMA = vol.Schema({vol.Required(CONF_CODE): str})
 
 STEP_OPTIONS_DATA_SCHEMA = vol.Schema(

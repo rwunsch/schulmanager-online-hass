@@ -79,6 +79,16 @@ class SchulmanagerScheduleCard extends HTMLElement {
   }
 
   /**
+   * Suggested configuration for the card picker: the first "This week" sensor.
+   * @param {Object} hass - Home Assistant object
+   */
+  static getStubConfig(hass) {
+    const week = Object.values((hass && hass.entities) || {}).find(entry =>
+      entry.platform === 'schulmanager_online' && entry.translation_key === 'this_week');
+    return { entity: week ? week.entity_id : '' };
+  }
+
+  /**
    * Set the card configuration
    * @param {Object} config - Card configuration
    */
@@ -104,11 +114,11 @@ class SchulmanagerScheduleCard extends HTMLElement {
       ...config
     };
 
-    const student = this._extractStudentFromEntity();
-    this._scheduleEntityIds = student
-      ? ['this_week', 'schedule', 'lessons'].map(type => `sensor.schulmanager_${student}_${type}`)
-      : [];
-    if (this._hass) this._scheduleData = this._extractScheduleData();
+    this._scheduleEntityIds = [];
+    if (this._hass) {
+      this._scheduleEntityIds = this._resolveScheduleEntities();
+      this._scheduleData = this._extractScheduleData();
+    }
     this._isInitialized = true;
     this._scheduleRender();
   }
@@ -125,8 +135,11 @@ class SchulmanagerScheduleCard extends HTMLElement {
     // Update column size first
     this._updateColumnSize();
     
-    // Check if relevant entities changed
-    if (this._hasRelevantChanges(oldHass, hass)) {
+    // The entity registry changed (or this is the first hass): look the sources up again
+    if (!oldHass || oldHass.entities !== hass.entities) {
+      this._scheduleEntityIds = this._resolveScheduleEntities();
+      this._scheduleData = this._extractScheduleData();
+    } else if (this._hasRelevantChanges(oldHass, hass)) {
       this._scheduleData = this._extractScheduleData();
       this._scheduleRender();
     }
@@ -244,27 +257,25 @@ class SchulmanagerScheduleCard extends HTMLElement {
   }
 
   /**
-   * Extract student name from configured entity
-   * @returns {string|null} Student name
+   * The entities to read lessons from: the configured one first, then the
+   * "This week" sensor of the same student, found through the entity registry
+   * (device and translation key), never by guessing entity IDs.
+   * @returns {string[]} Entity IDs in priority order
    */
-  _extractStudentFromEntity() {
-    const entityId = this._config.entity;
-    
-    // Try different patterns to extract student name
-    const patterns = [
-      /sensor\.schulmanager_(.+)_schedule/,
-      /sensor\.schulmanager_(.+)_this_week/,
-      /sensor\.schulmanager_(.+)/
-    ];
-    
-    for (const pattern of patterns) {
-      const match = entityId.match(pattern);
-      if (match) {
-        return match[1];
-      }
+  _resolveScheduleEntities() {
+    const configured = this._config.entity;
+    const ids = [configured];
+    const registry = (this._hass && this._hass.entities) || {};
+    const entry = registry[configured];
+    if (entry && entry.platform === 'schulmanager_online' && entry.device_id &&
+        entry.translation_key !== 'this_week') {
+      const week = Object.values(registry).find(other =>
+        other.platform === 'schulmanager_online' &&
+        other.device_id === entry.device_id &&
+        other.translation_key === 'this_week');
+      if (week) ids.push(week.entity_id);
     }
-    
-    return null;
+    return ids;
   }
 
   _isUnavailable(entity) {
@@ -1190,15 +1201,15 @@ class SchulmanagerScheduleCard extends HTMLElement {
   }
 }
 
-// Register the custom element
-customElements.define('schulmanager-schedule-card', SchulmanagerScheduleCard);
+// Register the custom element once, also when an old copy loads it a second time
+if (!customElements.get('schulmanager-schedule-card')) {
+  customElements.define('schulmanager-schedule-card', SchulmanagerScheduleCard);
 
-// Register with Home Assistant
-window.customCards = window.customCards || [];
-window.customCards.push({
-  type: 'schulmanager-schedule-card',
-  name: 'Schulmanager Schedule Card',
-  description: 'A responsive schedule card for Schulmanager Online integration'
-});
-
-console.log('🎯 Schulmanager Schedule Card v3.1.0 loaded successfully');
+  // Register with Home Assistant's card picker
+  window.customCards = window.customCards || [];
+  window.customCards.push({
+    type: 'schulmanager-schedule-card',
+    name: 'Schulmanager Schedule Card',
+    description: 'Weekly timetable from a Schulmanager Online "This week" sensor'
+  });
+}

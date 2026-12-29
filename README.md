@@ -1,7 +1,7 @@
 # Schulmanager Online for Home Assistant
 
 [![Latest release](https://img.shields.io/github/v/release/rwunsch/schulmanager-online-hass)](https://github.com/rwunsch/schulmanager-online-hass/releases)
-[![HACS custom repository](https://img.shields.io/badge/HACS-Custom-orange.svg)](https://hacs.xyz/)
+[![HACS](https://img.shields.io/badge/HACS-Integration-orange.svg)](https://hacs.xyz/)
 [![License](https://img.shields.io/github/license/rwunsch/schulmanager-online-hass)](LICENSE)
 
 A custom Home Assistant integration for [Schulmanager Online](https://login.schulmanager-online.de/). It provides timetable, change, homework and exam sensors, calendars, and a bundled Lovelace timetable card. You can connect several accounts in one Home Assistant instance and monitor students from multiple schools.
@@ -132,7 +132,7 @@ The [dashboard extensions guide](documentation/Dashboard_Extensions.md) includes
 
 ### Lovelace timetable card
 
-The integration bundles `schulmanager-schedule-card`, with weekly matrix, weekly list, daily list, and compact views. Home Assistant copies it to `/local/` and registers it when the integration starts. The card is experimental and uses legacy entity-name discovery. It shows an empty state or an entity status when timetable data is unavailable. Use the extended dashboard for external-calendar `Action` rules. See the [bundled card reference](documentation/Custom_Card_Documentation.md).
+The integration bundles `schulmanager-schedule-card`, with weekly matrix, weekly list, daily list, and compact views. Home Assistant serves it from the integration's own folder and loads it when the integration starts; nothing is written to your configuration folder. Point the card at a student's **This week** sensor. The card is experimental. It shows an empty state or an entity status when timetable data is unavailable, never sample data. Use the extended dashboard for external-calendar `Action` rules. See the [bundled card reference](documentation/Custom_Card_Documentation.md).
 
 The examples below use placeholder entity IDs. Select the actual IDs created for your student under **Settings → Devices & services → Schulmanager Online**.
 
@@ -140,10 +140,11 @@ The examples below use placeholder entity IDs. Select the actual IDs created for
 
 ### HACS
 
-1. In HACS, open **Integrations → ⋮ → Custom repositories**.
-2. Add `https://github.com/rwunsch/schulmanager-online-hass` and choose **Integration**.
-3. Download **Schulmanager Online** and restart Home Assistant.
-4. Open **Settings → Devices & services → Add integration**, search for **Schulmanager Online**, and sign in.
+1. In HACS, search for **Schulmanager Online**.
+2. Download it and restart Home Assistant.
+3. Open **Settings → Devices & services → Add integration**, search for **Schulmanager Online**, and sign in.
+
+If the search finds nothing, the integration is not in the HACS default list yet. Add it as a custom repository instead: in HACS, open **⋮ → Custom repositories**, add `https://github.com/rwunsch/schulmanager-online-hass` with the type **Integration**, then continue with step 2.
 
 ### Manual
 

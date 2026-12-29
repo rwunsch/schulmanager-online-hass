@@ -2,7 +2,8 @@
 
 The integration includes `custom:schulmanager-schedule-card` in
 `custom_components/schulmanager_online/www/schulmanager-schedule-card.js`.
-At startup it copies/registers the JavaScript resource for Lovelace. This card
+Home Assistant serves the file from the integration's own folder and loads it in
+the frontend; nothing is written to your configuration folder. This card
 is experimental and separate from the extended school dashboard built using
 `custom:button-card` and HA helper templates.
 
@@ -10,13 +11,14 @@ For additional lessons, manual period hiding/replacement, school-event helpers
 and the extended day/week plans, use the [dashboard extensions guide](Dashboard_Extensions.md).
 Those features are not implemented by this bundled card.
 
-## First installation
+## Installation
 
-The integration registers the card at `/local/schulmanager-schedule-card.js`.
-If the browser reports HTTP 404 for that URL after installation, check whether
-Home Assistant started before the `www` folder existed in its configuration
-directory. Restart Home Assistant after the integration creates the folder,
-then reload the dashboard.
+Nothing to install: when the integration starts, Home Assistant serves the card
+at `/schulmanager_online/schulmanager-schedule-card.js` and loads it in every
+dashboard. Versions before 2.0.0 copied the card to `<config>/www` and loaded it
+from `/local/`; version 2.0.0 deletes that old copy (only if it is this card).
+If you added `/local/schulmanager-schedule-card.js` as a dashboard resource by
+hand, remove that resource.
 
 ## Views and configuration
 
@@ -28,7 +30,8 @@ then reload the dashboard.
 | `compact` | Compact lesson display |
 
 The card requires an `entity` and supports `title`, `view` and a `column_size`
-override. Select your real entity ID; the following is only a placeholder:
+override. Choose the student's **This week** sensor; the card picker suggests
+it. The entity ID below is only a placeholder:
 
 ```yaml
 type: custom:schulmanager-schedule-card
@@ -44,18 +47,16 @@ those configuration fields. They should not be advertised as working controls.
 Source-defined display styles and substitution markers still exist independently
 of those unused settings.
 
-## Entity discovery and empty states
+## Where the lessons come from
 
-The card extracts a student identifier from legacy entity-name patterns and then
-looks for sensors such as `sensor.schulmanager_<student>_this_week`. Current HA
-entity names can differ, especially after migrations or user renames. Pointing
-`entity` at a valid sensor does not guarantee that all related sensors will be
-found.
+The card reads the `lessons` attribute of the configured entity (the **This
+week** sensor has the whole week). If you configure another sensor of the same
+student, the card finds that student's **This week** sensor through Home
+Assistant's entity registry (same device, same integration), so renamed entity
+IDs still work. It never guesses entity IDs and never shows sample data.
 
-The card reads lesson arrays under `lessons`, `schedule`, `data` or `items`
-from discovered sensors. It shows an empty state when no lessons are available.
-If the configured entity is missing or unavailable, the card displays a notice
-and continues to show usable lessons from the other discovered sensors.
+Without lessons it shows "No lessons available"; if the configured entity is
+missing or unavailable, it says so.
 
 For a dependable display with current entities, standard HA calendar/entities
 cards can consume the integration directly. The separate extended dashboard

@@ -36,6 +36,12 @@ MrIcemanLE/Schulmanager-homeassistant
 License reproduced above (Copyright (c) 2025 Schulmanager Home Assistant
 Integration). teacher.py follows the same project's teacher timetable request.
 
+custom_components/schulmanager_online/todo.py (the homework to-do lists) started
+from the file of the same name in MrIcemanLE/Schulmanager-homeassistant
+(https://github.com/MrIcemanLE/Schulmanager-homeassistant) and still follows parts
+of it, used under the MIT License reproduced above (Copyright (c) 2025
+Schulmanager Home Assistant Integration).
+
 The absence statistics in custom_components/schulmanager_online/sensitive.py follow
 the request shapes and the summation of MichelFR/ha-schulmanager-online
 (https://github.com/MichelFR/ha-schulmanager-online), used under the MIT License
