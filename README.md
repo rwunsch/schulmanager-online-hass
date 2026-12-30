@@ -177,7 +177,7 @@ In the integration's **Configure** dialog, you can set:
 | Exclude subjects from the schedule | Comma-separated subject abbreviations or names (e.g. `Ku, Mu`) left out of all timetable sensors, calendars and `get_schedule` | Empty |
 | Load sick notes / class book entries / absence statistics (sensitive) | Sensitive data about your child, see [Sensitive modules](documentation/Sensitive_Modules.md) | Off |
 
-The integration polls Schulmanager Online every 15 minutes. Timetable sensor calculations use Home Assistant's configured local time zone.
+The integration polls Schulmanager Online every 15 minutes. With the default options that is about 820 requests a day for one school; see [Load on the Schulmanager backend](documentation/Backend_Load.md). Timetable sensor calculations use Home Assistant's configured local time zone.
 
 ### Which servers it contacts
 
