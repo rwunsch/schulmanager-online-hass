@@ -53,7 +53,10 @@ Integration):
 - the clear_cache and refresh actions with their cooldown;
 - the calendar options schedule_highlight and
   schedule_hide_cancelled_no_highlight and their handling in calendar.py;
-- the Sick Today binary sensor in sensitive_entities.py.
+- the Sick Today binary sensor in sensitive_entities.py;
+- the letter fields read in custom_components/schulmanager_online/letters.py
+  (title, sentDate, answerDeadline, text, attachments of the unread-letters
+  widget) and turning the letter text into plain text.
 
 The absence statistics in custom_components/schulmanager_online/sensitive.py follow
 the request shapes and the summation of MichelFR/ha-schulmanager-online

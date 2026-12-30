@@ -257,11 +257,24 @@ async def test_absences_totals_and_graceful_skip(hass, server):
     assert request["parameters"]["start"] == (today() - timedelta(days=100)).isoformat()
     state = hass.states.get(eid(hass, "sensor", "schulmanager_absences_101"))
     assert float(state.state) == 3
+    assert state.attributes["state_counts"] == "days"
     assert {k: state.attributes[k] for k in ("excused_days", "unexcused_days", "absent_lessons",
                                               "excused_lessons", "unexcused_lessons", "total_lessons")} == {
         "excused_days": 2, "unexcused_days": 1, "absent_lessons": 6, "excused_lessons": 4,
         "unexcused_lessons": 2, "total_lessons": 60}
     assert [row["subject"] for row in state.attributes["by_subject"]] == ["Mathe"]
+
+
+async def test_absences_without_day_totals_count_lessons(hass, server):
+    # Seen live: a school that answers the lesson statistics but no day totals.
+    server.handlers.update({"get-current-term": term, "get-statistics": statistics})
+    server.failing.add("get-student-absence-statistic")
+    entry = await add(hass)
+    await enable(hass, entry, include_absences=True)
+    state = hass.states.get(eid(hass, "sensor", "schulmanager_absences_101"))
+    assert float(state.state) == 6
+    assert state.attributes["state_counts"] == "lessons"
+    assert state.attributes["absent_days"] is None and state.attributes["absent_lessons"] == 6
 
 
 async def test_absences_unanswered_endpoints_are_skipped(hass, server):

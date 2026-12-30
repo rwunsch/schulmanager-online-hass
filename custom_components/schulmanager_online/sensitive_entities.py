@@ -152,9 +152,20 @@ class AbsencesSensor(_SensitiveEntity, SensorEntity):
     _attr_state_class = SensorStateClass.MEASUREMENT
     _unrecorded_attributes = frozenset({"by_subject"})
 
+    def _state_counts(self) -> Optional[str]:
+        """What the state counts: days, or lessons when the school gives no day totals."""
+        payload = self._payload() or {}
+        for key, counts in (("absent_days", "days"), ("absent_lessons", "lessons")):
+            if isinstance(payload.get(key), (int, float)):
+                return counts
+        return None
+
     @property
     def native_value(self) -> Optional[float]:
-        value = (self._payload() or {}).get("absent_days")
+        counts = self._state_counts()
+        if counts is None:
+            return None
+        value = (self._payload() or {}).get(f"absent_{counts}")
         return value if isinstance(value, (int, float)) else None
 
     @property
@@ -165,6 +176,7 @@ class AbsencesSensor(_SensitiveEntity, SensorEntity):
                 "absent_days", "excused_days", "unexcused_days",
                 "absent_lessons", "excused_lessons", "unexcused_lessons", "total_lessons",
             )},
+            "state_counts": self._state_counts(),
             "availability": self._availability(),
             "by_subject": payload.get("by_subject") or [],
         }

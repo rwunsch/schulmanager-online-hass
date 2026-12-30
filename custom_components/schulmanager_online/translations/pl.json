@@ -122,7 +122,7 @@
           "include_learning": "Shows the number of new learning units per course. Only the course list and the new-unit counts are read; a unit is never opened, so nothing is marked as seen.",
           "excluded_subjects": "Lekcje tych przedmiotów (skrót lub nazwa, np. \"Ku, Mu\") są pomijane we wszystkich sensorach planu lekcji, kalendarzach i get_schedule. Pozostaw puste, aby pokazać wszystkie.",
           "include_sick_notes": "Loads your children's sick notes from Schulmanager into Home Assistant: a \"Sick Today\" binary sensor and a \"Sick Notes\" calendar. These are health data about your child. Home Assistant stores them in its history database and in backups, and every Home Assistant user can see them. Off by default.",
-          "include_classbook": "Loads your children's class book entries (for example remarks on behaviour) into Home Assistant: a \"Class Book\" calendar, a counter for the school year and the event schulmanager_online_classbook_new with the entry text. These are sensitive data about your child. Home Assistant stores them in its history database and in backups, and every Home Assistant user can see them. Off by default.",
+          "include_classbook": "Loads your children's class book entries (for example remarks on behaviour) into Home Assistant: a \"Class Book\" calendar, a counter for the school year and the event schulmanager_online_classbook_new for each new entry (without its text). These are sensitive data about your child. Home Assistant stores them in its history database and in backups, and every Home Assistant user can see them. Off by default.",
           "include_absences": "Loads your children's absence totals for the school year (days and lessons, excused and unexcused) into Home Assistant as an \"Absences\" sensor. These are sensitive data about your child. Home Assistant stores them in its history database and in backups, and every Home Assistant user can see them. Off by default."
         }
       }
@@ -148,6 +148,24 @@
         "student_id": {
           "name": "ID ucznia",
           "description": "Tylko ten uczeń."
+        }
+      }
+    },
+    "get_letter": {
+      "name": "Get parent letter",
+      "description": "Returns one parent letter that the integration already has: title, dates, number of attachments and the text, if Schulmanager delivers it. Does not contact Schulmanager and does not mark the letter as read. Use the letter_id of the schulmanager_online_letter_new event.",
+      "fields": {
+        "letter_id": {
+          "name": "Letter ID",
+          "description": "The letter_id from the schulmanager_online_letter_new event."
+        },
+        "institution_id": {
+          "name": "School ID",
+          "description": "The institution_id from the event; only needed when two schools use the same letter ID."
+        },
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "Only letters of this Schulmanager entry."
         }
       }
     }
@@ -323,6 +341,9 @@
     },
     "no_loaded_entry": {
       "message": "Żaden wpis Schulmanager nie jest załadowany."
+    },
+    "letter_not_found": {
+      "message": "No parent letter with ID {letter_id} is known. The integration only knows the letters of its last update."
     }
   }
 }

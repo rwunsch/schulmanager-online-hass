@@ -86,9 +86,12 @@ Automations still receive excluded events; only storing them is skipped.
 
 ## Absences ("Load absence statistics (sensitive)")
 
-Sensor **Absences** (`absences`): state = days absent in the current school year. Attributes:
+Sensor **Absences** (`absences`): state = days absent in the current school year; when the
+school gives no day totals but lesson statistics, the state is the number of absent lessons
+instead, and `state_counts` says which (`days` or `lessons`). Seen live on 2026-12-30: one
+school answered the lesson statistics without day totals. Attributes:
 `absent_days`, `excused_days`, `unexcused_days`, `absent_lessons`, `excused_lessons`,
-`unexcused_lessons`, `total_lessons`, `by_subject` (**not recorded**), `availability`.
+`unexcused_lessons`, `total_lessons`, `state_counts`, `by_subject` (**not recorded**), `availability`.
 Excused = absent − unexcused, only when both are known; a part that is not answered stays
 `null`.
 

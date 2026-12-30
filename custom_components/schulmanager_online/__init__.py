@@ -678,3 +678,7 @@ def _async_register_services(hass: HomeAssistant) -> None:
     from .schedule_export import async_register_get_schedule
 
     async_register_get_schedule(hass)
+
+    from .letters import async_register_get_letter
+
+    async_register_get_letter(hass)

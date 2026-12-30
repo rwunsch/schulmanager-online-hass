@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.1.0 (2026-12-30)
+
+### Added
+
+- **New parent letters are announced.** With *Include letters/messages* on, each new letter fires `schulmanager_online_letter_new` once, with the school, letter ID, title, sent date, reply deadline and number of attachments, but no text and no names (Home Assistant stores events). Existing letters and letters that arrive while Home Assistant is stopped are not announced. See [New parent letters](README.md#new-parent-letters).
+- **Action `schulmanager_online.get_letter`** (response only): one letter the integration already has, with its text as plain text if Schulmanager delivers it. It does not contact Schulmanager, and the letter stays unread there.
+- **Blueprint "Parent letter summary"**: an AI Task of your choice summarises each new letter (what to do and by when first) and the summary goes to your phone. The letter's text goes to that AI Task's provider. Without a text, or when the AI Task fails, the message has the title and the reply deadline.
+
+### Fixed
+
+- **Absences showed "unknown" when the school gives no day totals.** Seen live: a school answered the lesson statistics but no day totals. The state is now the number of absent lessons in that case, and the new attribute `state_counts` says whether it counts days or lessons.
+- The option description of the class book said its event carries the entry text; it does not, and now says so.
+
 ## 2.0.1 (2026-12-29)
 
 No changes to the integration itself.
