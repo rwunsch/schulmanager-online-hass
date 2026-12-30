@@ -22,3 +22,23 @@ get_schedule:
       example: "101"
       selector:
         text:
+
+get_letter:
+  name: Get letter
+  description: Returns one parent letter the integration already has, with its text (response only, no request to Schulmanager; the letter stays unread).
+  fields:
+    letter_id:
+      required: true
+      example: "4711"
+      selector:
+        text:
+    institution_id:
+      required: false
+      example: "1"
+      selector:
+        text:
+    config_entry_id:
+      required: false
+      selector:
+        config_entry:
+          integration: schulmanager_online

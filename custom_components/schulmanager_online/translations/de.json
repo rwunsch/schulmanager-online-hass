@@ -122,7 +122,7 @@
           "include_learning": "Zeigt die Zahl neuer Lerneinheiten je Kurs. Gelesen werden nur die Kursliste und die Zahl neuer Einheiten; eine Einheit wird nie geöffnet, daher wird nichts als gesehen markiert.",
           "excluded_subjects": "Stunden dieser Fächer (Kürzel oder Name, z. B. \"Ku, Mu\") fehlen in allen Stundenplan-Sensoren, Kalendern und in get_schedule. Leer lassen, um alle zu zeigen.",
           "include_sick_notes": "Lädt die Krankmeldungen Ihrer Kinder aus Schulmanager in Home Assistant: Binärsensor „Krank heute“ und Kalender „Krankmeldungen“. Das sind Gesundheitsdaten Ihres Kindes. Home Assistant speichert sie in seiner Verlaufsdatenbank und in Backups, und alle Benutzer von Home Assistant können sie sehen. Standardmäßig aus.",
-          "include_classbook": "Lädt die Klassenbucheinträge Ihrer Kinder (zum Beispiel Vermerke zum Verhalten) in Home Assistant: Kalender „Klassenbuch“, ein Zähler für das Schuljahr und das Ereignis schulmanager_online_classbook_new mit dem Text des Eintrags. Das sind sensible Daten über Ihr Kind. Home Assistant speichert sie in seiner Verlaufsdatenbank und in Backups, und alle Benutzer von Home Assistant können sie sehen. Standardmäßig aus.",
+          "include_classbook": "Lädt die Klassenbucheinträge Ihrer Kinder (zum Beispiel Vermerke zum Verhalten) in Home Assistant: Kalender „Klassenbuch“, ein Zähler für das Schuljahr und das Ereignis schulmanager_online_classbook_new für jeden neuen Eintrag (ohne dessen Text). Das sind sensible Daten über Ihr Kind. Home Assistant speichert sie in seiner Verlaufsdatenbank und in Backups, und alle Benutzer von Home Assistant können sie sehen. Standardmäßig aus.",
           "include_absences": "Lädt die Fehlzeiten Ihrer Kinder im Schuljahr (Tage und Stunden, entschuldigt und unentschuldigt) als Sensor „Fehlzeiten“ in Home Assistant. Das sind sensible Daten über Ihr Kind. Home Assistant speichert sie in seiner Verlaufsdatenbank und in Backups, und alle Benutzer von Home Assistant können sie sehen. Standardmäßig aus."
         }
       }
@@ -148,6 +148,24 @@
         "student_id": {
           "name": "Schüler-ID",
           "description": "Nur dieser Schüler."
+        }
+      }
+    },
+    "get_letter": {
+      "name": "Elternbrief abrufen",
+      "description": "Gibt einen Elternbrief zurück, den die Integration schon hat: Titel, Daten, Zahl der Anhänge und den Text, sofern Schulmanager ihn liefert. Fragt Schulmanager nicht an und markiert den Brief nicht als gelesen. Verwende die letter_id aus dem Ereignis schulmanager_online_letter_new.",
+      "fields": {
+        "letter_id": {
+          "name": "Brief-ID",
+          "description": "Die letter_id aus dem Ereignis schulmanager_online_letter_new."
+        },
+        "institution_id": {
+          "name": "Schul-ID",
+          "description": "Die institution_id aus dem Ereignis; nur nötig, wenn zwei Schulen dieselbe Brief-ID verwenden."
+        },
+        "config_entry_id": {
+          "name": "Konfigurationseintrag",
+          "description": "Nur Briefe dieses Schulmanager-Eintrags."
         }
       }
     }
@@ -323,6 +341,9 @@
     },
     "no_loaded_entry": {
       "message": "Es ist kein Schulmanager-Eintrag geladen."
+    },
+    "letter_not_found": {
+      "message": "Kein Elternbrief mit der ID {letter_id} bekannt. Die Integration kennt nur die Briefe ihrer letzten Aktualisierung."
     }
   }
 }

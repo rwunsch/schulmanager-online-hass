@@ -1,0 +1,101 @@
+blueprint:
+  name: Schulmanager Online – parent letter summary
+  description: >-
+    When a new parent letter arrives, an AI Task of your choice summarises it and the
+    summary is sent as a message: what you have to do and by when first, then the
+    rest. The letter's text goes to the AI Task's provider; choose a local one if it
+    must not leave your home. The automation's traces keep the letter text and the
+    summary, like any response. Without a text from Schulmanager (for example when
+    the letter was already read in the app), or when the AI Task fails, the message
+    has the title and the reply deadline. The letter stays unread in Schulmanager.
+    Restarting Home Assistant does not send anything.
+  domain: automation
+  source_url: https://github.com/rwunsch/schulmanager-online-hass/blob/main/blueprints/automation/schulmanager_online/letter_summary.yaml
+  homeassistant:
+    min_version: 2026.10.0
+  input:
+    ai_task:
+      name: AI Task
+      description: The AI Task entity that writes the summary.
+      selector:
+        entity:
+          filter:
+            - domain: ai_task
+    instructions:
+      name: Instructions
+      description: What the AI Task is asked to do. The letter follows them.
+      default: >-
+        Fasse diesen Elternbrief der Schule auf Deutsch in höchstens fünf kurzen
+        Sätzen zusammen. Nenne zuerst, was die Eltern tun müssen und bis wann, dann
+        das Wichtigste vom Rest. Keine Anrede, kein Gruß, keine Einleitung.
+      selector:
+        text:
+          multiline: true
+    notification:
+      name: Notification
+      icon: mdi:cellphone-message
+      input:
+        notify_action:
+          name: Notify action
+          description: >-
+            A notify action, for example notify.mobile_app_my_phone (the Companion
+            app of a phone). The summary of the letter goes there.
+          selector:
+            text: {}
+        title_prefix:
+          name: Title prefix
+          default: "Elternbrief: "
+          selector:
+            text: {}
+
+mode: queued
+max: 10
+
+trigger:
+  - trigger: event
+    event_type: schulmanager_online_letter_new
+
+variables:
+  notify_action: !input notify_action
+  title_prefix: !input title_prefix
+  ai_task: !input ai_task
+  instructions: !input instructions
+  letter_id: "{{ trigger.event.data.letter_id }}"
+  institution_id: "{{ trigger.event.data.institution_id }}"
+
+action:
+  - action: schulmanager_online.get_letter
+    data:
+      letter_id: "{{ letter_id }}"
+      institution_id: "{{ institution_id }}"
+    response_variable: letter
+    continue_on_error: true
+  - variables:
+      title: "{{ ((letter.title if letter is defined and letter.title else trigger.event.data.title) or 'Neuer Elternbrief') | string }}"
+      deadline: "{{ ((letter.answer_deadline if letter is defined else trigger.event.data.answer_deadline) or '') | string }}"
+      text: "{{ (letter.text if letter is defined and letter.text else '') | string }}"
+      fallback: >-
+        {{ 'Antwort bis ' ~ (deadline | string)[:10] ~ '. ' if deadline | string | length > 0 else '' }}Bitte in Schulmanager lesen.
+  - if:
+      - condition: template
+        value_template: "{{ text | string | length > 0 }}"
+    then:
+      - action: ai_task.generate_data
+        data:
+          task_name: Schulmanager parent letter
+          entity_id: "{{ ai_task }}"
+          instructions: |-
+            {{ instructions }}
+
+            Titel: {{ title }}
+            {% if deadline %}Antwortfrist: {{ deadline }}
+            {% endif %}
+            {{ text }}
+        response_variable: summary
+        continue_on_error: true
+  - variables:
+      message: "{{ summary.data if summary is defined and summary.data else fallback }}"
+  - action: "{{ notify_action }}"
+    data:
+      title: "{{ title_prefix }}{{ title }}"
+      message: "{{ message }}"
