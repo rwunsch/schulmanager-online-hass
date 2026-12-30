@@ -275,7 +275,7 @@ The first successful load seeds the known items without notifying about existing
 
 ### New parent letters
 
-With **Include letters/messages** on, each new parent letter fires `schulmanager_online_letter_new` once, with `institution_id`, `letter_id`, `title`, `sent`, `answer_deadline` and the number of `attachments`. The event carries no text and no names, because Home Assistant stores events. The response-only action `schulmanager_online.get_letter` returns the letter with its `text` (plain text, if Schulmanager delivers one), for automations that need it. Neither opens the letter in Schulmanager: it stays unread there. Letters that already exist, or that arrive while Home Assistant is stopped, are not announced. The blueprint **Parent letter summary** has an AI Task summarise each new letter and sends the summary to a phone (see [Blueprints](#blueprints)).
+With **Include letters/messages** on, each new parent letter fires `schulmanager_online_letter_new` once, with `institution_id`, `letter_id`, `title`, `sent`, `answer_deadline` and the number of `attachments`. The event carries no letter text and no student fields, because Home Assistant stores events; the title is passed on as the school wrote it. The response-only action `schulmanager_online.get_letter` returns the letter with its `text` (plain text, while the letter is unread, if Schulmanager delivers one), for automations that need it. Its answer is not written to the history database, but the traces of an automation that uses it keep it. Neither opens the letter in Schulmanager: it stays unread there. Letters that already exist, or that arrive while Home Assistant is stopped, are not announced, and neither are more than five from one school at once (that points to an incomplete earlier list). The blueprint **Parent letter summary** has an AI Task summarise each new letter and sends the summary to a phone (see [Blueprints](#blueprints)).
 
 ## Services
 
@@ -283,7 +283,7 @@ The integration provides these `schulmanager_online` services:
 
 - `refresh`: request an immediate data refresh; limited to once every five minutes.
 - `clear_cache`: clear cached authentication tokens so the next update authenticates again.
-- `get_letter`: response-only; returns one parent letter the integration already has (title, dates, number of attachments and plain `text`), by the `letter_id` of the `schulmanager_online_letter_new` event, optionally with its `institution_id`. It does not contact Schulmanager and does not mark the letter as read.
+- `get_letter`: response-only; returns one parent letter the integration already has (title, dates, number of attachments and plain `text` while the letter is unread), by the `letter_id` of the `schulmanager_online_letter_new` event, optionally with its `institution_id`. It does not contact Schulmanager and does not mark the letter as read.
 - `get_schedule`: response-only; returns the structured week plan the integration already has (lessons per day with times, period, subject, course, teachers, rooms, status and changes), optionally for one `config_entry_id` or `student_id`. It does not contact Schulmanager. The format follows the `get_schedule` contract of the [Stundenplan Suite](https://github.com/fabel-smith/stundenplan-suite); the suite currently calls this action only under the domain `schulmanager`, see [School calendar](documentation/School_Calendar.md#schulmanager_onlineget_schedule).
 
 ## Troubleshooting

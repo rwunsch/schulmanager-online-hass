@@ -277,6 +277,22 @@ async def test_absences_without_day_totals_count_lessons(hass, server):
     assert state.attributes["absent_days"] is None and state.attributes["absent_lessons"] == 6
 
 
+async def test_absences_keep_counting_days_after_a_failed_day_total(hass, server):
+    server.handlers.update({"get-current-term": term, "get-student-absence-statistic": absence_days,
+                            "get-statistics": statistics})
+    entry = await add(hass)
+    await enable(hass, entry, include_absences=True)
+    sensor = eid(hass, "sensor", "schulmanager_absences_101")
+    assert float(hass.states.get(sensor).state) == 3
+    server.failing.add("get-student-absence-statistic")
+    age(hass, entry)
+    await coordinator(hass, entry).async_refresh()
+    await hass.async_block_till_done()
+    state = hass.states.get(sensor)
+    assert state.state == "unknown"  # never switches to lessons in the same statistic
+    assert state.attributes["state_counts"] is None and state.attributes["absent_lessons"] == 6
+
+
 async def test_absences_unanswered_endpoints_are_skipped(hass, server):
     server.handlers["get-current-term"] = term
     server.blocked |= {"get-student-absence-statistic", "get-statistics"}

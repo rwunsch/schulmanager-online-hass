@@ -12,12 +12,16 @@ or dashboard updates. These are event-bus messages, separate from calendar entri
 | `schulmanager_grade_new` | `student_id`, `subject` |
 | `schulmanager_online_letter_new` | `institution_id`, `letter_id`, `title`, `sent`, `answer_deadline`, `attachments` (number) |
 
-The letter event carries no text and no names. For the text, call the response-only
-action `schulmanager_online.get_letter` with the event's `letter_id` (and
-`institution_id`); its answer adds `text` (plain text, or `null` when Schulmanager
-delivered none) and `text_truncated`, and is not stored. Nothing opens the letter in
-Schulmanager, so it stays unread there. Letters are compared per school, only after a
-successful fetch of that school's letter list; the first one only seeds.
+The letter event carries no letter text and no student fields; the title is passed on
+as the school wrote it. For the text, call the response-only action
+`schulmanager_online.get_letter` with the event's `letter_id` (and `institution_id`);
+its answer adds `text` (plain text, or `null` when Schulmanager delivered none, for
+example after the letter was read in the app) and `text_truncated`. The answer is not
+written to the history database; the traces of an automation that uses it keep it.
+Nothing opens the letter in Schulmanager, so it stays unread there. Letters are
+compared per school, only after a successful fetch of that school's letter list; the
+first one only seeds, and more than five new letters from one school at once are
+marked seen without events (an incomplete earlier list).
 
 Home Assistant stores every event in its history database. Since 2.0.0 the events
 therefore carry no student name and no grade value: use `student_id` to tell the

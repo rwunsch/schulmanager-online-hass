@@ -4,9 +4,11 @@ blueprint:
     When a new parent letter arrives, an AI Task of your choice summarises it and the
     summary is sent as a message: what you have to do and by when first, then the
     rest. The letter's text goes to the AI Task's provider; choose a local one if it
-    must not leave your home. Without a text from Schulmanager, or when the AI Task
-    fails, the message has the title and the reply deadline. The letter stays unread
-    in Schulmanager. Restarting Home Assistant does not send anything.
+    must not leave your home. The automation's traces keep the letter text and the
+    summary, like any response. Without a text from Schulmanager (for example when
+    the letter was already read in the app), or when the AI Task fails, the message
+    has the title and the reply deadline. The letter stays unread in Schulmanager.
+    Restarting Home Assistant does not send anything.
   domain: automation
   source_url: https://github.com/rwunsch/schulmanager-online-hass/blob/main/blueprints/automation/schulmanager_online/letter_summary.yaml
   homeassistant:
@@ -37,8 +39,7 @@ blueprint:
           name: Notify action
           description: >-
             A notify action, for example notify.mobile_app_my_phone (the Companion
-            app of a phone) or notify.notify.
-          default: notify.notify
+            app of a phone). The summary of the letter goes there.
           selector:
             text: {}
         title_prefix:
@@ -70,14 +71,14 @@ action:
     response_variable: letter
     continue_on_error: true
   - variables:
-      title: "{{ (letter.title if letter is defined and letter.title else trigger.event.data.title) or 'Neuer Elternbrief' }}"
-      deadline: "{{ (letter.answer_deadline if letter is defined else trigger.event.data.answer_deadline) or '' }}"
-      text: "{{ letter.text if letter is defined and letter.text else '' }}"
+      title: "{{ ((letter.title if letter is defined and letter.title else trigger.event.data.title) or 'Neuer Elternbrief') | string }}"
+      deadline: "{{ ((letter.answer_deadline if letter is defined else trigger.event.data.answer_deadline) or '') | string }}"
+      text: "{{ (letter.text if letter is defined and letter.text else '') | string }}"
       fallback: >-
-        {{ 'Antwort bis ' ~ deadline[:10] ~ '. ' if deadline else '' }}Bitte in Schulmanager lesen.
+        {{ 'Antwort bis ' ~ (deadline | string)[:10] ~ '. ' if deadline | string | length > 0 else '' }}Bitte in Schulmanager lesen.
   - if:
       - condition: template
-        value_template: "{{ text | length > 0 }}"
+        value_template: "{{ text | string | length > 0 }}"
     then:
       - action: ai_task.generate_data
         data:

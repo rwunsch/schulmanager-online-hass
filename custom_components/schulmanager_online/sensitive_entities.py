@@ -152,12 +152,20 @@ class AbsencesSensor(_SensitiveEntity, SensorEntity):
     _attr_state_class = SensorStateClass.MEASUREMENT
     _unrecorded_attributes = frozenset({"by_subject"})
 
+    _days_seen = False
+
     def _state_counts(self) -> Optional[str]:
-        """What the state counts: days, or lessons when the school gives no day totals."""
+        """What the state counts: days, or lessons for a school that gives no day totals.
+
+        Once day totals were delivered, a refresh without them leaves the state
+        unknown instead of switching to lessons, so one statistic never mixes both.
+        """
         payload = self._payload() or {}
-        for key, counts in (("absent_days", "days"), ("absent_lessons", "lessons")):
-            if isinstance(payload.get(key), (int, float)):
-                return counts
+        if isinstance(payload.get("absent_days"), (int, float)):
+            self._days_seen = True
+            return "days"
+        if not self._days_seen and isinstance(payload.get("absent_lessons"), (int, float)):
+            return "lessons"
         return None
 
     @property

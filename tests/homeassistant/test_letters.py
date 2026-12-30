@@ -91,6 +91,36 @@ async def test_get_letter_for_an_unknown_letter(hass, server, letters):
     assert answer["title"] == "Alt" and answer["text"] is None
 
 
+async def test_same_letter_id_at_two_schools(hass, server, letters):
+    entry = await add(hass)
+    events = async_capture_events(hass, EVENT)
+    c = coordinator(hass, entry)
+    letters.listed[901].append({"id": 5, "title": "Schule eins"})
+    letters.listed[902].append({"id": 5, "title": "Schule zwei"})
+    await c.async_refresh()
+    await hass.async_block_till_done()
+    assert sorted((e.data["institution_id"], e.data["title"]) for e in events) == [
+        (1, "Schule eins"), (2, "Schule zwei")]
+    answer = await get_letter(hass, letter_id="5", institution_id="2")
+    assert answer["title"] == "Schule zwei"
+    answer = await get_letter(hass, letter_id="5", config_entry_id=entry.entry_id, institution_id=1)
+    assert answer["title"] == "Schule eins"
+
+
+async def test_many_letters_at_once_are_not_announced(hass, server, letters):
+    entry = await add(hass)
+    events = async_capture_events(hass, EVENT)
+    c = coordinator(hass, entry)
+    letters.listed[901] += [{"id": 100 + n, "title": f"Brief {n}"} for n in range(6)]
+    await c.async_refresh()
+    await hass.async_block_till_done()
+    assert not events
+    letters.listed[901].append({"id": 200, "title": "Danach"})
+    await c.async_refresh()
+    await hass.async_block_till_done()
+    assert [e.data["letter_id"] for e in events] == [200]
+
+
 # --- Blueprint: parent letter summary ------------------------------------------------
 
 from homeassistant.core import SupportsResponse  # noqa: E402

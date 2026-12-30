@@ -34,7 +34,7 @@ from aioschulmanager.parsing import (
 from .const import DEFAULT_LOOKAHEAD_WEEKS, DOMAIN, UPDATE_INTERVAL
 from . import module_status
 from .student_utils import get_api_for_student, student_key
-from .letters import EVENT_LETTER_NEW, letter_event_data, letter_key
+from .letters import EVENT_LETTER_NEW, MAX_NEW_LETTERS_PER_REFRESH, letter_event_data, letter_key
 from .sensitive import SensitiveModules
 from .teacher import TeacherTimetables, account_teachers
 
@@ -1062,7 +1062,13 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
                 )
                 _LOGGER.debug("Fired schulmanager_grade_new event")
         for school_id in sorted(self._letters_fetched, key=str):
-            for letter in self._fresh_letters(school_id):
+            fresh = self._fresh_letters(school_id)
+            if len(fresh) > MAX_NEW_LETTERS_PER_REFRESH:
+                # Schools send a letter or two at a time; this many at once means the
+                # earlier list was incomplete. Mark them seen without announcing them.
+                _LOGGER.debug("Not announcing %d letters that appeared at once", len(fresh))
+                continue
+            for letter in fresh:
                 self.hass.bus.async_fire(EVENT_LETTER_NEW, letter_event_data(school_id, letter))
                 _LOGGER.debug("Fired %s event", EVENT_LETTER_NEW)
 

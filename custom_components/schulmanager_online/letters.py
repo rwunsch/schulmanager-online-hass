@@ -2,9 +2,14 @@
 
 A letter that appears in a school's letter list fires ``schulmanager_online_letter_new``
 once. Home Assistant keeps events in its history database, so the event carries only
-the letter's ID, title, dates and number of attachments: no text and no names. An
-automation that wants the text, for example to have it summarised, asks the
-response-only action ``schulmanager_online.get_letter``, whose answer is not stored.
+the letter's ID, title (as the school wrote it), dates and number of attachments: no
+text and no student fields. An automation that wants the text, for example to have
+it summarised, asks the response-only action ``schulmanager_online.get_letter``. Its
+answer is not written to the history database; the traces of an automation that
+uses it do keep it, like any response variable.
+
+The text comes from the unread-letters widget: once a letter was read in the app,
+the action returns no text for it.
 
 Both read letters the integration already has. Nothing here opens a letter in
 Schulmanager, so a letter stays unread there until someone reads it in the app.
@@ -23,6 +28,8 @@ EVENT_LETTER_NEW = "schulmanager_online_letter_new"
 SERVICE_GET_LETTER = "get_letter"
 # Longest text the action returns; a longer letter is cut and marked as cut.
 MAX_TEXT_LENGTH = 20000
+# More new letters than this from one school in one refresh are not announced.
+MAX_NEW_LETTERS_PER_REFRESH = 5
 
 _BLOCK_TAGS = {"p", "div", "br", "li", "tr", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "table"}
 
@@ -159,6 +166,8 @@ def async_register_get_letter(hass: HomeAssistant) -> None:
                 translation_key="config_entry_not_loaded",
                 translation_placeholders={"entry_id": entry_id},
             )
+        if not entries:
+            raise ServiceValidationError(translation_domain=DOMAIN, translation_key="no_loaded_entry")
         for entry in entries:
             coordinator = entry.runtime_data.coordinator
             for school_id, found in coordinator.letter_entries(wanted, institution_id).items():
