@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.2.1 (2026-12-31)
+
+### Fixed
+
+- **Parent-teacher meetings were dropped when the Schulmanager session expired.** A 401 (in the HTTP response or in a single result) now keeps the last meetings and the next refresh asks again; only a 403 counts as a refusal that pauses the request for six hours and drops its data. Thanks to @tkarle (#29).
+
 ## 2.2.0 (2026-12-31)
 
 ### Changed
