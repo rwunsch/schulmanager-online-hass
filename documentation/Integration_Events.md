@@ -40,7 +40,8 @@ Later refreshes emit an event when an item has a previously unseen key:
 
 An edit that changes that key can therefore appear as a new item. Known keys are
 held in memory and are re-seeded after the integration restarts. The integration
-polls every 15 minutes; these are refresh-driven notifications, not server push.
+polls every 15 minutes by day and hourly from 22:00 to 06:00; these are
+refresh-driven notifications, not server push.
 Enable homework/grade fetching in the integration options for the corresponding
 data to be available. Grade fetching is experimental and off by default.
 

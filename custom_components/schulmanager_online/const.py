@@ -1,6 +1,7 @@
 """Constants for the Schulmanager Online integration."""
 from __future__ import annotations
 
+from datetime import timedelta
 from typing import Final
 
 from homeassistant.const import Platform
@@ -40,6 +41,12 @@ CALLS_URL: Final = f"{API_BASE_URL}/api/calls"
 # Token and session management
 TOKEN_REFRESH_INTERVAL: Final = 3600  # 1 hour
 UPDATE_INTERVAL: Final = 900  # 15 minutes
+# At night (local time, NIGHT_START_HOUR to NIGHT_END_HOUR) refresh at most hourly.
+NIGHT_START_HOUR: Final = 22
+NIGHT_END_HOUR: Final = 6
+NIGHT_UPDATE_INTERVAL: Final = 3600  # 1 hour
+# Lesson times (get-class-hours) change rarely: fetched once a day per school.
+CLASS_HOURS_TTL: Final = timedelta(hours=24)
 
 # Entity types
 ENTITY_TYPE_SENSOR: Final = "sensor"

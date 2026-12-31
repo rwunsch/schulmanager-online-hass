@@ -566,6 +566,7 @@ class PartialUpdateTest(unittest.IsolatedAsyncioTestCase):
         await self.refresh(coordinator, self.T1)
         api.get_letters.return_value = {"status": 200, "data": []}
         api.get_class_hours.side_effect = self.error()
+        coordinator._class_hours_fetched.clear()  # lesson times are kept a day: make them due
         data = await self.refresh(coordinator, self.T2)
         self.assertEqual(data["letters"]["data"], [])
         self.assertEqual(data["class_hours"], [{"number": 1}])
@@ -637,13 +638,33 @@ class PartialUpdateTest(unittest.IsolatedAsyncioTestCase):
         await self.refresh(coordinator, self.T1)
         api.get_schedule.side_effect = self.error()
         api.get_class_hours.return_value = [{"number": 1, "from": "08:10"}]
+        coordinator._class_hours_fetched.clear()  # lesson times are kept a day: make them due
         data = await self.refresh(coordinator, self.T2)
         self.assertEqual(data["class_hours"], [{"number": 1, "from": "08:10"}])
         self.assertEqual(data["sources"]["class_hours"][1]["last_success"], self.T2.isoformat())
         api.get_class_hours.side_effect = self.error()
+        coordinator._class_hours_fetched.clear()  # lesson times are kept a day: make them due
         data = await self.refresh(coordinator, self.T3)
         self.assertEqual(data["class_hours"], [{"number": 1, "from": "08:10"}])      # last valid grid
         self.assertEqual(data["sources"]["class_hours"][1]["last_success"], self.T2.isoformat())
+
+    async def test_lesson_times_are_fetched_once_a_day(self):
+        api = self.fake_api()
+        coordinator = self.coordinator_for({1: api}, [{"id": 5, "_institution_id": 1}])
+        await self.refresh(coordinator, self.T1)
+        await self.refresh(coordinator, self.T2)
+        self.assertEqual(api.get_class_hours.await_count, 1)
+        coordinator._class_hours_fetched[1] -= self.coordinator_module.CLASS_HOURS_TTL
+        await self.refresh(coordinator, self.T3)
+        self.assertEqual(api.get_class_hours.await_count, 2)
+
+    async def test_two_students_of_one_school_share_one_module_read(self):
+        api = self.fake_api()
+        api.get_module_availability = AsyncMock(return_value={"active_modules": None, "settings": None})
+        coordinator = self.coordinator_for({1: api}, [{"id": 5, "_institution_id": 1}, {"id": 6, "_institution_id": 1}])
+        await self.refresh(coordinator, self.T1)
+        self.assertEqual(api.get_module_availability.await_count, 1)
+        self.assertEqual(api.get_class_hours.await_count, 1)
 
     async def test_schedule_request_error_does_not_block_modules_but_connection_error_does(self):
         api = self.fake_api()
@@ -811,6 +832,7 @@ class LessonTimesTest(unittest.IsolatedAsyncioTestCase):
                 failed.get_class_hours.side_effect = self.api_module.SchulmanagerAPIError(
                     "synthetic failure", reason="module_error")
                 other.get_class_hours.return_value = a_later if failing == 2 else b_later
+                coordinator._class_hours_fetched.clear()  # lesson times are kept a day: make them due
                 with self.assertLogs(self.coordinator_module._LOGGER, "WARNING"):
                     data = await self.refresh(coordinator, self.T2)
                 old = {1: ("09:10:00", "09:55:00"), 2: ("10:00:00", "10:45:00")}

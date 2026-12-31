@@ -1,8 +1,10 @@
 """Data update coordinator for Schulmanager Online."""
 from __future__ import annotations
 
+import asyncio
 import copy
 import logging
+from contextlib import AsyncExitStack
 from datetime import UTC, datetime, timedelta
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 
@@ -31,7 +33,15 @@ from aioschulmanager.parsing import (
     time_derived_fields,
 )
 
-from .const import DEFAULT_LOOKAHEAD_WEEKS, DOMAIN, UPDATE_INTERVAL
+from .const import (
+    CLASS_HOURS_TTL,
+    DEFAULT_LOOKAHEAD_WEEKS,
+    DOMAIN,
+    NIGHT_END_HOUR,
+    NIGHT_START_HOUR,
+    NIGHT_UPDATE_INTERVAL,
+    UPDATE_INTERVAL,
+)
 from . import module_status
 from .student_utils import get_api_for_student, student_key
 from .letters import EVENT_LETTER_NEW, MAX_NEW_LETTERS_PER_REFRESH, letter_event_data, letter_key
@@ -56,7 +66,24 @@ UNLISTED_PROBE_INTERVAL = timedelta(hours=24)
 _UNLISTED_MODULES = "schulmanager_online_unlisted_modules"
 # A school that failed at setup is probed with a full login; the gap doubles up to the maximum.
 PENDING_PROBE_FIRST_GAP = timedelta(minutes=15)
+
 PENDING_PROBE_MAX_GAP = timedelta(hours=6)
+
+
+def refresh_interval(now: datetime) -> timedelta:
+    """Time until the next refresh: 15 minutes by day, at most an hour at night.
+
+    At night (NIGHT_START_HOUR to NIGHT_END_HOUR, local time) the integration asks
+    hourly; the last night refresh is timed so the first day refresh comes at
+    NIGHT_END_HOUR, or at most 15 minutes after it.
+    """
+    day = timedelta(seconds=UPDATE_INTERVAL)
+    if NIGHT_END_HOUR <= now.hour < NIGHT_START_HOUR:
+        return day
+    morning = now.replace(hour=NIGHT_END_HOUR, minute=0, second=0, microsecond=0)
+    if now >= morning:
+        morning += timedelta(days=1)
+    return max(day, min(timedelta(seconds=NIGHT_UPDATE_INTERVAL), morning - now))
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -116,6 +143,8 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
         # Per pending school: (earliest next probe, current gap); see PENDING_PROBE_*.
         self._pending_backoff: Dict[Any, tuple] = {}
         self._last_class_hours: Dict[Any, Any] = {}
+        # When each school's lesson times were last fetched; see CLASS_HOURS_TTL.
+        self._class_hours_fetched: Dict[Any, datetime] = {}
         self._last_letters: Dict[Any, List[Dict[str, Any]]] = {}
         # Unread letters from the widget endpoint; may carry fields the list lacks.
         self._last_unread_letters: Dict[Any, List[Dict[str, Any]]] = {}
@@ -135,6 +164,8 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
         # Per school: active modules and release settings, re-read at most once per
         # MODULE_STATUS_TTL. A failed read keeps the last valid parts.
         self._module_info: Dict[Any, Dict[str, Any]] = {}
+        # A read of a school's module info under way, shared by its students.
+        self._module_info_reads: Dict[Any, asyncio.Future[Dict[str, Any]]] = {}
         # Which modules the platforms found blocked when they created their entities;
         # a later change reloads the entry once so entities match the school again.
         self._blocked_seen: Dict[tuple, bool] = {}
@@ -173,6 +204,8 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
     
     async def _async_update_data(self) -> Dict[str, Any]:
         """Update data via library."""
+        # The next refresh: hourly at night (set first, so a failed refresh keeps it).
+        self.update_interval = refresh_interval(_now_local())
         self._raise_if_auth_rejected()
         await self._async_resume_pending_schools()
         try:
@@ -212,150 +245,36 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
             
             data: Dict[str, Any] = {"students": {}, "last_update": _now_local().isoformat()}
 
-            # Class hours (period-to-time grid) are institution-wide, not
-            # per-student, so fetch each institution's grid at most once per
-            # refresh cycle instead of once per student.
-            class_hours_by_institution: Dict[Any, Any] = {}
+            ctx: Dict[str, Any] = {
+                "today": today, "start_date": start_date, "end_date": end_date,
+                "include_homework": include_homework, "include_grades": include_grades,
+                "include_exams": include_exams,
+                # One lesson-time fetch per school and refresh, shared by its students.
+                "class_hours": {},
+            }
+            include_letters = self.options.get("include_letters", True)
+            self._letters_fetched = set()
+            # The requests of one refresh start together, so each school's client sends
+            # them in as few POSTs as possible (aioschulmanager batched()). Every source
+            # still succeeds or fails on its own and keeps its last valid content.
+            async with AsyncExitStack() as stack:
+                for api in self.api_instances.values():
+                    batched = getattr(api, "batched", None)
+                    context = batched() if callable(batched) else None
+                    if hasattr(type(context), "__aenter__"):
+                        await stack.enter_async_context(context)
+                *student_results, letters, unread = await asyncio.gather(
+                    *(self._async_update_student(student, ctx) for student in self.students),
+                    self._async_get_letters(include_letters),
+                    self._async_get_unread_counts(include_letters),
+                )
 
-            # Every source (schedule, homework, grades, exams per student; class
-            # hours and letters per school) succeeds or fails on its own. A failed
-            # source keeps its last valid content and last success time.
-            for student in self.students:
-                student_id = student.get("id")
-
-                if not student_id:
+            for result in student_results:
+                if result is None:
                     continue
-
-                key = student_key(student)
-                cache_key = self._student_key(student)
-                previous = self._last_successful_student_data.get(cache_key)
-                sources = copy.deepcopy((previous or {}).get("_sources", {}))
-                student_api = None
-                student_data: Optional[Dict[str, Any]] = None
-                outage: Optional[str] = None
-
-                try:
-                    # Get the correct API instance for this student
-                    student_api = get_api_for_student(student, self.api_instances)
-
-                    schedule_error: Optional[Exception] = None
-                    schedule_data = None
-                    try:
-                        schedule_data = await student_api.get_schedule(
-                            student_id, start_date, end_date
-                        )
-                    except Exception as e:
-                        schedule_error = e
-
-                    # Class hours (free hour detection) belong to the school, not to this
-                    # student's schedule: fetch them once per school and refresh, even when
-                    # the schedule failed, unless the connection itself is down. A failed
-                    # fetch reuses the last valid grid of the same school.
-                    institution_id = student.get("_institution_id")
-                    skip_class_hours = schedule_error is not None and _is_connection_outage(schedule_error)
-                    if institution_id not in class_hours_by_institution:
-                        hours = copy.deepcopy(self._last_class_hours.get(institution_id, []))
-                        if skip_class_hours:
-                            self._record_account_source(
-                                "class_hours", institution_id, failure_reason(schedule_error)
-                            )
-                        else:
-                            try:
-                                hours = await student_api.get_class_hours()
-                                self._last_class_hours[institution_id] = copy.deepcopy(hours)
-                                self._record_account_source("class_hours", institution_id, None)
-                            except Exception as e:
-                                _LOGGER.warning("Failed to fetch class hours (%s)", failure_reason(e))
-                                self._record_account_source(
-                                    "class_hours", institution_id, failure_reason(e),
-                                    failure_api_status(e),
-                                )
-                            class_hours_by_institution[institution_id] = hours
-                    # The grid of this student's own school, from this refresh (or its last
-                    # valid one). Lesson times and free hours below both use exactly this
-                    # grid; neither reads the previous refresh's data or another school's.
-                    if institution_id in class_hours_by_institution:
-                        class_hours = class_hours_by_institution[institution_id]
-                        data["class_hours"] = class_hours
-                    elif institution_id in self._last_class_hours:
-                        class_hours = copy.deepcopy(self._last_class_hours[institution_id])
-                        data["class_hours"] = class_hours
-                    else:
-                        class_hours = []
-
-                    if schedule_error is not None:
-                        raise schedule_error
-
-                    # Process regular schedule data
-                    processed_schedule = process_schedule(schedule_data, class_hours, self.options)
-
-                    # Add free hours using centralized utility
-                    processed_schedule = add_free_hours_to_schedule(
-                        processed_schedule, class_hours, start_date, end_date
-                    )
-
-                    student_data = self._build_student_data(student, processed_schedule, "loaded", "")
-                    self._record_source(sources, "schedule", None)
-                except SchulmanagerAPIError as e:
-                    _LOGGER.error("Failed to update a student schedule (%s)", failure_reason(e))
-                    student_data = self._get_fallback_student_data(
-                        student, f"schedule: API request failed ({failure_reason(e)})"
-                    )
-                    self._record_source(
-                        sources, "schedule", failure_reason(e), failure_api_status(e)
-                    )
-                    if _is_connection_outage(e):
-                        outage = failure_reason(e)
-                except Exception as e:
-                    _LOGGER.error("Unexpected error updating student data (%s)", failure_reason(e))
-                    student_data = self._get_fallback_student_data(
-                        student, f"Student update failed ({failure_reason(e)})"
-                    )
-                    self._record_source(
-                        sources, "schedule", failure_reason(e), failure_api_status(e)
-                    )
-                    if _is_connection_outage(e):
-                        outage = failure_reason(e)
-
-                # Optional modules are independent of the schedule and of each other.
-                # A valid empty answer replaces the previous content; only a failure
-                # keeps it (already present from the fallback copy or fetched below).
-                if outage is not None:
-                    # Connection outage: do not queue three more timeouts per student;
-                    # the enabled modules keep their last valid content and are marked stale.
-                    for module, enabled in (("homework", include_homework),
-                                            ("grades", include_grades),
-                                            ("exams", include_exams)):
-                        if enabled:
-                            self._record_source(sources, module, outage)
-                elif student_api is not None:
-                    module_info = None
-                    if include_homework or include_grades:
-                        module_info = await self._module_info_for(
-                            student.get("_institution_id"), student_api
-                        )
-                    if include_homework:
-                        await self._update_module(
-                            student_data, sources, cache_key, "homework", {"homeworks": []},
-                            lambda: student_api.get_homework(student_id),
-                            module_info=module_info, school=student.get("_institution_id"),
-                        )
-                    if include_grades:
-                        await self._update_module(
-                            student_data, sources, cache_key, "grades", {"grades": []},
-                            lambda: student_api.get_grades(student_id, today),
-                            module_info=module_info, school=student.get("_institution_id"),
-                        )
-                    if include_exams:
-                        # Extended range (8 weeks) for better coverage, including last week
-                        exam_start_date = today - timedelta(weeks=1)
-                        exam_end_date = start_date + timedelta(weeks=8)
-                        await self._update_module(
-                            student_data, sources, cache_key, "exams", {"exams": [], "data": []},
-                            lambda: student_api.get_exams(student_id, exam_start_date, exam_end_date),
-                        )
-
-                student_data["_sources"] = sources
+                key, cache_key, student_data, class_hours = result
+                if class_hours is not None:
+                    data["class_hours"] = class_hours
                 if key in data["students"] and not self._duplicate_student_id_logged:
                     # The published mapping is keyed by student ID; entities and devices
                     # rely on it. Caches stay separate per school, but one ID shown twice
@@ -364,40 +283,9 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
                     _LOGGER.warning("The same student ID occurs at more than one school")
                 data["students"][key] = student_data
                 self._last_successful_student_data[cache_key] = copy.deepcopy(student_data)
-
-            # Get letters (Elternbriefe) - these are account-wide, not per student.
-            # Each school succeeds or fails on its own and keeps its last valid letters.
-            include_letters = self.options.get("include_letters", True)
-            self._letters_fetched = set()
-            if include_letters:
-                all_letters = []
-                for institution_id, api in self.api_instances.items():
-                    if _login_suspended(api):
-                        # Like a connection outage: no request, the last letters stay.
-                        all_letters.extend(copy.deepcopy(self._last_letters.get(institution_id, [])))
-                        self._record_account_source("letters", institution_id, "untrusted_network")
-                        continue
-                    try:
-                        letters_data = await api.get_letters()
-                        letters_list = letters_data.get("data", [])
-                        # Add institution info to each letter to avoid duplicates
-                        for letter in letters_list:
-                            letter["_institution_id"] = institution_id
-                        self._last_letters[institution_id] = copy.deepcopy(letters_list)
-                        self._letters_fetched.add(institution_id)
-                        self._record_account_source("letters", institution_id, None)
-                    except Exception as e:
-                        _LOGGER.warning("Failed to get letters from a school (%s)", failure_reason(e))
-                        letters_list = copy.deepcopy(self._last_letters.get(institution_id, []))
-                        self._record_account_source(
-                            "letters", institution_id, failure_reason(e), failure_api_status(e)
-                        )
-                    all_letters.extend(letters_list)
-
-                data["letters"] = {"data": all_letters}
-                _LOGGER.debug("Retrieved %d letters across all schools", len(all_letters))
-
-            data["unread"] = await self._async_get_unread_counts(include_letters)
+            if letters is not None:
+                data["letters"] = letters
+            data["unread"] = unread
             await self.sensitive.async_update(data)
             await self.teachers.async_update(data)
 
@@ -433,6 +321,186 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
             raise
         except Exception as e:
             raise UpdateFailed(f"Schulmanager update failed ({failure_reason(e)})") from None
+
+    async def _async_update_student(
+        self, student: Dict[str, Any], ctx: Dict[str, Any]
+    ) -> Optional[tuple]:
+        """One student's schedule and modules: (key, cache key, data, lesson times)."""
+        student_id = student.get("id")
+        if not student_id:
+            return None
+        today, start_date, end_date = ctx["today"], ctx["start_date"], ctx["end_date"]
+        include_homework = ctx["include_homework"]
+        include_grades = ctx["include_grades"]
+        include_exams = ctx["include_exams"]
+
+        key = student_key(student)
+        cache_key = self._student_key(student)
+        previous = self._last_successful_student_data.get(cache_key)
+        sources = copy.deepcopy((previous or {}).get("_sources", {}))
+        student_api = None
+        student_data: Optional[Dict[str, Any]] = None
+        outage: Optional[str] = None
+        class_hours_out: Any = None
+
+        try:
+            # Get the correct API instance for this student
+            student_api = get_api_for_student(student, self.api_instances)
+
+            schedule_error: Optional[Exception] = None
+            schedule_data = None
+            try:
+                schedule_data = await student_api.get_schedule(student_id, start_date, end_date)
+            except Exception as e:
+                schedule_error = e
+
+            # Lesson times (free hour detection) belong to the school, not to this
+            # student's schedule: one fetch per school and refresh, shared by its
+            # students, even when the schedule failed, unless the connection itself is
+            # down. They change rarely and are fetched once per CLASS_HOURS_TTL; a failed
+            # fetch reuses the last valid grid of the same school.
+            institution_id = student.get("_institution_id")
+            shared = ctx["class_hours"]
+            if institution_id not in shared:
+                skip = schedule_error is not None and _is_connection_outage(schedule_error)
+                shared[institution_id] = asyncio.ensure_future(
+                    self._async_class_hours(institution_id, student_api, schedule_error if skip else None)
+                )
+            class_hours = copy.deepcopy(await asyncio.shield(shared[institution_id]))
+            class_hours_out = class_hours
+
+            if schedule_error is not None:
+                raise schedule_error
+
+            processed_schedule = process_schedule(schedule_data, class_hours, self.options)
+            processed_schedule = add_free_hours_to_schedule(
+                processed_schedule, class_hours, start_date, end_date
+            )
+
+            student_data = self._build_student_data(student, processed_schedule, "loaded", "")
+            self._record_source(sources, "schedule", None)
+        except SchulmanagerAPIError as e:
+            _LOGGER.error("Failed to update a student schedule (%s)", failure_reason(e))
+            student_data = self._get_fallback_student_data(
+                student, f"schedule: API request failed ({failure_reason(e)})"
+            )
+            self._record_source(sources, "schedule", failure_reason(e), failure_api_status(e))
+            if _is_connection_outage(e):
+                outage = failure_reason(e)
+        except Exception as e:
+            _LOGGER.error("Unexpected error updating student data (%s)", failure_reason(e))
+            student_data = self._get_fallback_student_data(
+                student, f"Student update failed ({failure_reason(e)})"
+            )
+            self._record_source(sources, "schedule", failure_reason(e), failure_api_status(e))
+            if _is_connection_outage(e):
+                outage = failure_reason(e)
+
+        # Optional modules are independent of the schedule and of each other, and are
+        # asked together. A valid empty answer replaces the previous content; only a
+        # failure keeps it (already present from the fallback copy or fetched below).
+        if outage is not None:
+            # Connection outage: do not queue three more timeouts per student;
+            # the enabled modules keep their last valid content and are marked stale.
+            for module, enabled in (("homework", include_homework),
+                                    ("grades", include_grades),
+                                    ("exams", include_exams)):
+                if enabled:
+                    self._record_source(sources, module, outage)
+        elif student_api is not None:
+            api = student_api
+            module_info = None
+            if include_homework or include_grades:
+                module_info = await self._module_info_for(student.get("_institution_id"), api)
+            updates = []
+            if include_homework:
+                updates.append(self._update_module(
+                    student_data, sources, cache_key, "homework", {"homeworks": []},
+                    lambda: api.get_homework(student_id),
+                    module_info=module_info, school=student.get("_institution_id"),
+                ))
+            if include_grades:
+                updates.append(self._update_module(
+                    student_data, sources, cache_key, "grades", {"grades": []},
+                    lambda: api.get_grades(student_id, today),
+                    module_info=module_info, school=student.get("_institution_id"),
+                ))
+            if include_exams:
+                # Extended range (8 weeks) for better coverage, including last week
+                exam_start_date = today - timedelta(weeks=1)
+                exam_end_date = start_date + timedelta(weeks=8)
+                updates.append(self._update_module(
+                    student_data, sources, cache_key, "exams", {"exams": [], "data": []},
+                    lambda: api.get_exams(student_id, exam_start_date, exam_end_date),
+                ))
+            if updates:
+                await asyncio.gather(*updates)
+
+        if student_data is None:  # every branch above sets it
+            return None
+        student_data["_sources"] = sources
+        return key, cache_key, student_data, class_hours_out
+
+    async def _async_class_hours(
+        self, institution_id: Any, api: Any, outage: Optional[Exception]
+    ) -> Any:
+        """A school's lesson times: cached for CLASS_HOURS_TTL, else fetched once."""
+        cached = copy.deepcopy(self._last_class_hours.get(institution_id, []))
+        if outage is not None:
+            self._record_account_source("class_hours", institution_id, failure_reason(outage))
+            return cached
+        fetched = self._class_hours_fetched.get(institution_id)
+        if cached and fetched is not None and datetime.now(UTC) - fetched < CLASS_HOURS_TTL:
+            return cached
+        try:
+            hours = await api.get_class_hours()
+        except Exception as e:
+            _LOGGER.warning("Failed to fetch class hours (%s)", failure_reason(e))
+            self._record_account_source(
+                "class_hours", institution_id, failure_reason(e), failure_api_status(e)
+            )
+            return cached
+        self._last_class_hours[institution_id] = copy.deepcopy(hours)
+        self._class_hours_fetched[institution_id] = datetime.now(UTC)
+        self._record_account_source("class_hours", institution_id, None)
+        return hours
+
+    async def _async_get_letters(self, include_letters: bool) -> Optional[Dict[str, Any]]:
+        """Letters (Elternbriefe) of every school, which are account-wide, not per student.
+
+        Each school succeeds or fails on its own and keeps its last valid letters.
+        """
+        if not include_letters:
+            return None
+
+        async def one_school(institution_id: Any, api: Any) -> List[Dict[str, Any]]:
+            if _login_suspended(api):
+                # Like a connection outage: no request, the last letters stay.
+                self._record_account_source("letters", institution_id, "untrusted_network")
+                return copy.deepcopy(self._last_letters.get(institution_id, []))
+            try:
+                letters_data = await api.get_letters()
+                letters_list = letters_data.get("data", [])
+                # Add institution info to each letter to avoid duplicates
+                for letter in letters_list:
+                    letter["_institution_id"] = institution_id
+                self._last_letters[institution_id] = copy.deepcopy(letters_list)
+                self._letters_fetched.add(institution_id)
+                self._record_account_source("letters", institution_id, None)
+                return letters_list
+            except Exception as e:
+                _LOGGER.warning("Failed to get letters from a school (%s)", failure_reason(e))
+                self._record_account_source(
+                    "letters", institution_id, failure_reason(e), failure_api_status(e)
+                )
+                return copy.deepcopy(self._last_letters.get(institution_id, []))
+
+        per_school = await asyncio.gather(
+            *(one_school(school, api) for school, api in self.api_instances.items())
+        )
+        all_letters = [letter for letters in per_school for letter in letters]
+        _LOGGER.debug("Retrieved %d letters across all schools", len(all_letters))
+        return {"data": all_letters}
 
     def _record_source(
         self,
@@ -483,6 +551,17 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
         )
 
     async def _module_info_for(self, institution_id: Any, api: Any) -> Dict[str, Any]:
+        """Module availability of a school; students asking together share one read."""
+        info = self._module_info.get(institution_id)
+        if info is not None and _now_local() - info["checked"] < MODULE_STATUS_TTL:
+            return info
+        pending = self._module_info_reads.get(institution_id)
+        if pending is None or pending.done():
+            pending = asyncio.ensure_future(self._read_module_info(institution_id, api))
+            self._module_info_reads[institution_id] = pending
+        return await asyncio.shield(pending)
+
+    async def _read_module_info(self, institution_id: Any, api: Any) -> Dict[str, Any]:
         """Active modules and release settings of one school, cached for MODULE_STATUS_TTL.
 
         One read per school and period, shared by all its students. Parts that cannot
@@ -606,31 +685,35 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
         """Unread letters and messages per school; a failed count is left out."""
         counts: Dict[str, Dict[Any, int]] = {"letters": {}, "messages": {}}
         include_messages = self.options.get("include_messages", True)
-        for school_id, api in self.api_instances.items():
-            for kind, enabled in (("letters", include_letters), ("messages", include_messages)):
-                if not enabled:
-                    continue
-                source = f"unread_{kind}"
-                if _login_suspended(api):
-                    self._record_account_source(source, school_id, "untrusted_network")
-                    continue
-                try:
-                    if kind == "letters":
-                        unread = await api.get_unread_letters()
-                        self._last_unread_letters[school_id] = copy.deepcopy(
-                            [letter for letter in unread if isinstance(letter, dict)]
-                        )
-                        counts[kind][school_id] = len(unread)
-                    else:
-                        counts[kind][school_id] = await api.get_unread_message_count()
-                    self._record_account_source(source, school_id, None)
-                except Exception as e:
-                    _LOGGER.debug("Failed to get %s (%s)", source, failure_reason(e))
-                    self._record_account_source(
-                        source, school_id, failure_reason(e), failure_api_status(e)
+
+        async def one(school_id: Any, api: Any, kind: str) -> None:
+            source = f"unread_{kind}"
+            if _login_suspended(api):
+                self._record_account_source(source, school_id, "untrusted_network")
+                return
+            try:
+                if kind == "letters":
+                    unread = await api.get_unread_letters()
+                    self._last_unread_letters[school_id] = copy.deepcopy(
+                        [letter for letter in unread if isinstance(letter, dict)]
                     )
-                    if _is_connection_outage(e):
-                        break  # do not wait for a second timeout
+                    counts[kind][school_id] = len(unread)
+                else:
+                    counts[kind][school_id] = await api.get_unread_message_count()
+                self._record_account_source(source, school_id, None)
+            except Exception as e:
+                _LOGGER.debug("Failed to get %s (%s)", source, failure_reason(e))
+                self._record_account_source(
+                    source, school_id, failure_reason(e), failure_api_status(e)
+                )
+
+        # Both counts of every school are asked together (one POST per school).
+        await asyncio.gather(*(
+            one(school_id, api, kind)
+            for school_id, api in self.api_instances.items()
+            for kind, enabled in (("letters", include_letters), ("messages", include_messages))
+            if enabled
+        ))
         return counts
 
     @staticmethod

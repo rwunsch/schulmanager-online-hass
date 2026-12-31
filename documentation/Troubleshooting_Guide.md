@@ -46,7 +46,8 @@ to share a reviewed result and relevant log lines.
 
 ### Sensors are unavailable or empty
 
-- The integration fetches the timetable every 15 minutes; homework, exams and
+- The integration fetches the timetable every 15 minutes (hourly from 22:00 to
+  06:00); homework, exams and
   other modules have their own, longer intervals. After setup, wait for the
   first fetch or press the account's **Refresh** button (at most once every
   five minutes).
