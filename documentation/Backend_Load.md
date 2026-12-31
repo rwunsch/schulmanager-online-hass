@@ -42,7 +42,8 @@ school was not measured.
 
 1. **Fewer refreshes at night.** From 22:00 to 06:00 local time the integration
    refreshes hourly instead of every 15 minutes; the last night refresh is timed so
-   the first day refresh comes at 06:00. 72 refreshes a day instead of 96.
+   the first day refresh comes at 06:00, or at most 15 minutes after it. 72
+   refreshes a day instead of 96.
    (`coordinator.py`, `refresh_interval`; `const.py`, `NIGHT_*`.)
 2. **Rarely changing data once a day.** Lesson times (`get-class-hours`) are fetched
    once per school and day, and again after a restart (`CLASS_HOURS_TTL`). The
@@ -52,8 +53,11 @@ school was not measured.
    aioschulmanager 0.3.0 (`batched()`) sends those of one school in one POST: the
    timetable, letters, unread letters and message count first, then homework and
    exams (they wait for the timetable, so a connection outage does not queue more
-   timeouts). Each request still succeeds or fails on its own; a POST the server
-   refuses as a whole (other than 401/403) is sent again one request at a time.
+   timeouts). Each request still succeeds or fails on its own. A POST the server
+   refuses as a whole with 403 or another 4xx (except 401, 408 and 429) is sent
+   again one request at a time; a server error, timeout or rate limit is not, so an
+   outage never leads to more POSTs. Students of the same school share one read of
+   the lesson times and of the module list.
    Only one login runs at a time, so a session that expired during a round leads
    to one login, not one per request.
 

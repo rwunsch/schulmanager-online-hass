@@ -67,13 +67,15 @@ _UNLISTED_MODULES = "schulmanager_online_unlisted_modules"
 # A school that failed at setup is probed with a full login; the gap doubles up to the maximum.
 PENDING_PROBE_FIRST_GAP = timedelta(minutes=15)
 
+PENDING_PROBE_MAX_GAP = timedelta(hours=6)
+
 
 def refresh_interval(now: datetime) -> timedelta:
     """Time until the next refresh: 15 minutes by day, at most an hour at night.
 
     At night (NIGHT_START_HOUR to NIGHT_END_HOUR, local time) the integration asks
-    hourly, and the last night refresh is timed so the first day refresh comes at
-    NIGHT_END_HOUR, never later.
+    hourly; the last night refresh is timed so the first day refresh comes at
+    NIGHT_END_HOUR, or at most 15 minutes after it.
     """
     day = timedelta(seconds=UPDATE_INTERVAL)
     if NIGHT_END_HOUR <= now.hour < NIGHT_START_HOUR:
@@ -82,7 +84,6 @@ def refresh_interval(now: datetime) -> timedelta:
     if now >= morning:
         morning += timedelta(days=1)
     return max(day, min(timedelta(seconds=NIGHT_UPDATE_INTERVAL), morning - now))
-PENDING_PROBE_MAX_GAP = timedelta(hours=6)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -163,6 +164,8 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
         # Per school: active modules and release settings, re-read at most once per
         # MODULE_STATUS_TTL. A failed read keeps the last valid parts.
         self._module_info: Dict[Any, Dict[str, Any]] = {}
+        # A read of a school's module info under way, shared by its students.
+        self._module_info_reads: Dict[Any, asyncio.Future[Dict[str, Any]]] = {}
         # Which modules the platforms found blocked when they created their entities;
         # a later change reloads the entry once so entities match the school again.
         self._blocked_seen: Dict[tuple, bool] = {}
@@ -363,7 +366,7 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
                 shared[institution_id] = asyncio.ensure_future(
                     self._async_class_hours(institution_id, student_api, schedule_error if skip else None)
                 )
-            class_hours = copy.deepcopy(await shared[institution_id])
+            class_hours = copy.deepcopy(await asyncio.shield(shared[institution_id]))
             class_hours_out = class_hours
 
             if schedule_error is not None:
@@ -433,7 +436,8 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
             if updates:
                 await asyncio.gather(*updates)
 
-        assert student_data is not None
+        if student_data is None:  # every branch above sets it
+            return None
         student_data["_sources"] = sources
         return key, cache_key, student_data, class_hours_out
 
@@ -547,6 +551,17 @@ class SchulmanagerDataUpdateCoordinator(DataUpdateCoordinator):
         )
 
     async def _module_info_for(self, institution_id: Any, api: Any) -> Dict[str, Any]:
+        """Module availability of a school; students asking together share one read."""
+        info = self._module_info.get(institution_id)
+        if info is not None and _now_local() - info["checked"] < MODULE_STATUS_TTL:
+            return info
+        pending = self._module_info_reads.get(institution_id)
+        if pending is None or pending.done():
+            pending = asyncio.ensure_future(self._read_module_info(institution_id, api))
+            self._module_info_reads[institution_id] = pending
+        return await asyncio.shield(pending)
+
+    async def _read_module_info(self, institution_id: Any, api: Any) -> Dict[str, Any]:
         """Active modules and release settings of one school, cached for MODULE_STATUS_TTL.
 
         One read per school and period, shared by all its students. Parts that cannot

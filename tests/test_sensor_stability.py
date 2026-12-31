@@ -658,6 +658,14 @@ class PartialUpdateTest(unittest.IsolatedAsyncioTestCase):
         await self.refresh(coordinator, self.T3)
         self.assertEqual(api.get_class_hours.await_count, 2)
 
+    async def test_two_students_of_one_school_share_one_module_read(self):
+        api = self.fake_api()
+        api.get_module_availability = AsyncMock(return_value={"active_modules": None, "settings": None})
+        coordinator = self.coordinator_for({1: api}, [{"id": 5, "_institution_id": 1}, {"id": 6, "_institution_id": 1}])
+        await self.refresh(coordinator, self.T1)
+        self.assertEqual(api.get_module_availability.await_count, 1)
+        self.assertEqual(api.get_class_hours.await_count, 1)
+
     async def test_schedule_request_error_does_not_block_modules_but_connection_error_does(self):
         api = self.fake_api()
         coordinator = self.coordinator_for({1: api}, [{"id": 5, "_institution_id": 1}])
