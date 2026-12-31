@@ -121,6 +121,36 @@ async def test_refused_part_is_skipped_for_six_hours(hass, server):
     assert coordinator(hass, entry).last_update_success
 
 
+async def test_nested_401_keeps_meetings_and_allows_the_next_refresh(hass, server):
+    now = dt_util.now()
+    server.modules = MEETING_MODULES
+    server.answers.update(answers(now))
+    entry = await add(hass)
+    data = meetings(hass, entry)
+    before = data.appointments(1, 101)
+    assert before and len(before) == 3
+    logins = len(server.logins)
+
+    # The simulated server returns HTTP 200 with a 401 for each result of school 1.
+    server.expired.add(901)
+    await data.async_refresh(force=True)
+
+    assert data.appointments(1, 101) == before
+    assert data.source_states(1)["meetings"] == "error"
+    assert data.source_states(2)["meetings"] == "ok"
+    assert len(server.logins) == logins
+
+    server.expired.remove(901)
+    server.calls.clear()
+    server.answers[("meetings", "get-booked-meetings")] = []
+    await data.async_refresh(force=True)
+
+    assert any(uid == 901 and request["endpointName"] == "get-booked-meetings" for uid, request in server.calls)
+    assert data.source_states(1)["meetings"] == "ok"
+    assert data.appointments(1, 101) == before[1:]
+    assert len(server.logins) == logins
+
+
 async def test_odd_answer_keeps_previous_data_and_never_breaks(hass, server):
     server.modules = MEETING_MODULES
     server.answers.update(answers(dt_util.now()))
