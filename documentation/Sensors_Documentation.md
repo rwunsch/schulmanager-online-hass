@@ -3,8 +3,9 @@
 This reference describes the sensor platform of version 2.0.
 There are **eleven timetable sensors**, plus **four homework** and **four exam
 sensors when enabled**, per student. Experimental grade averages are optional.
-The coordinator polls every **15 minutes**; there are no separate five-minute
-or hourly polling schedules for individual sensors.
+The coordinator polls every **15 minutes** by day and hourly from 22:00 to 06:00
+(local time); there are no separate five-minute polling schedules for individual
+sensors. See [Backend_Load.md](Backend_Load.md).
 
 Entity IDs are assigned by Home Assistant and can retain older names or user
 renames. Select the actual entities under **Settings → Devices & services →

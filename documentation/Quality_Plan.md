@@ -33,7 +33,7 @@ Each status was checked against this repository on the same day.
 | unique-config-entry | ✅ | `async_set_unique_id` and `_abort_if_unique_id_configured` in the flow. |
 | test-before-configure | ✅ | The flow logs in before creating the entry. |
 | test-before-setup | ✅ | Setup raises `ConfigEntryNotReady` or `ConfigEntryAuthFailed`. |
-| appropriate-polling | ✅ | 15 minutes. |
+| appropriate-polling | ✅ | 15 minutes by day, hourly 22:00-06:00; lesson times daily ([Backend_Load.md](Backend_Load.md)). |
 | has-entity-name | ✅ | Used by all entity classes. |
 | entity-unique-id | ✅ | Every entity sets one. |
 | docs-conditions, docs-triggers | n/a | No custom conditions or triggers. |

@@ -473,7 +473,7 @@ class ResultValidationTests(unittest.IsolatedAsyncioTestCase):
                 result = await self.calls(client)[name]()
                 payload = result if isinstance(result, list) else result.get("data", result.get("lessons", []))
                 self.assertEqual(payload, [])
-        client = self.client(Response(data={"results": [{"status": 200}, {"status": 200, "data": []}]}))
+        client = self.client(Response(data={"results": [{"status": 200, "data": []}]}))
         self.assertEqual((await client.get_letters())["data"], [])
 
     async def test_known_nested_and_top_level_shapes_are_accepted_unchanged(self):
@@ -512,7 +512,7 @@ class ResultValidationTests(unittest.IsolatedAsyncioTestCase):
                         await self.calls(client)[name]()
                     self.assertEqual(caught.exception.reason, reason)
                     self.assertNotIn("private", str(caught.exception))
-        client = self.client(Response(data={"results": [{"status": 200}]}))
+        client = self.client(Response(data={"results": []}))
         with self.assertRaises(api_module.SchulmanagerAPIError) as caught:
             await client.get_letters()
         self.assertEqual(caught.exception.reason, "missing_result")
@@ -530,7 +530,7 @@ class ResultValidationTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(caught.exception.api_status, code)
                     self.assertEqual(api_module.failure_api_status(caught.exception), code)
                     self.assertEqual(len(client.session.posts), 1)  # no extra call or retry
-        client = self.client(Response(data={"results": [{"status": 200}, {"status": 500}]}))
+        client = self.client(Response(data={"results": [{"status": 500}]}))
         with self.assertRaises(api_module.SchulmanagerAPIError) as caught:
             await client.get_letters()
         self.assertEqual((caught.exception.reason, caught.exception.api_status), ("module_error", 500))

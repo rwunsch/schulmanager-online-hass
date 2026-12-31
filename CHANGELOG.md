@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.2.0 (2026-12-31)
+
+### Changed
+
+- **Less load on Schulmanager.** With the default options one school now gets about 480 requests in about 170 HTTP calls a day, instead of about 820 in 700 (see [Load on the Schulmanager backend](documentation/Backend_Load.md)):
+  - From 22:00 to 06:00 (local time) the integration refreshes hourly instead of every 15 minutes. Something that arrives at night appears up to an hour later.
+  - Lesson times are fetched once a day instead of every 15 minutes, and a notification request whose answer was never used is no longer sent.
+  - The requests of a refresh go to Schulmanager together, in about two HTTP calls per school instead of seven. Each still succeeds or fails on its own.
+- Requires aioschulmanager 0.3.0.
+
 ## 2.1.0 (2026-12-30)
 
 ### Added
